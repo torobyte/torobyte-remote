@@ -9,23 +9,33 @@ on:
   workflow_dispatch:
     inputs:
       desktop_version:
-        description: "Versión manual para builds de rama (ej. 1.7.8). Vacío usa la versión del código."
+        description: "Versión manual para builds de rama (ej. 1.7.9). Vacío usa la versión del código."
         required: false
         type: string
       patch:
         description: "Número de parche (0 para build normal)."
         required: false
         default: "0"
-      build_macos:
-        description: "Compilar macOS (Apple Silicon arm64 e Intel x64)"
+      build_macos_arm64:
+        description: "Compilar macOS Apple Silicon (arm64)"
         required: false
         type: boolean
         default: true
-      build_windows:
-        description: "Compilar Windows (x64 y x86, instalador y portable)"
+      build_macos_x64:
+        description: "Compilar macOS Intel (x64)"
+        required: false
+        type: boolean
+        default: false
+      build_windows_x64:
+        description: "Compilar Windows 64 bits (x64)"
         required: false
         type: boolean
         default: true
+      build_windows_x86:
+        description: "Compilar Windows 32 bits (x86)"
+        required: false
+        type: boolean
+        default: false
       sign_macos:
         description: "Firmar y notarizar macOS (requiere secretos Apple Developer ID)"
         required: false
@@ -44,10 +54,14 @@ env:
 
 jobs:
   prepare-version:
-    name: Resolver versión y validar traducciones
+    name: Resolver versión y matriz de compilación
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      macos_matrix: ${{ steps.matrix.outputs.macos_matrix }}
+      has_macos: ${{ steps.matrix.outputs.has_macos }}
+      windows_matrix: ${{ steps.matrix.outputs.windows_matrix }}
+      has_windows: ${{ steps.matrix.outputs.has_windows }}
     steps:
       - uses: actions/checkout@v5
 
@@ -56,6 +70,70 @@ jobs:
 
       - name: Verify localization catalog sync
         run: python3 localization/generate.py --check
+
+      - name: Resolve build matrix
+        id: matrix
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IN_MAC_ARM64: ${{ inputs.build_macos_arm64 }}
+          IN_MAC_X64: ${{ inputs.build_macos_x64 }}
+          IN_WIN_X64: ${{ inputs.build_windows_x64 }}
+          IN_WIN_X86: ${{ inputs.build_windows_x86 }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          ref = os.environ.get("GITHUB_REF", "")
+          event = os.environ.get("EVENT_NAME", "")
+          is_tag = ref.startswith("refs/tags/v")
+
+          if is_tag:
+              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = True
+          elif event == "workflow_dispatch":
+              want_mac_arm64 = os.environ.get("IN_MAC_ARM64") == "true"
+              want_mac_x64 = os.environ.get("IN_MAC_X64") == "true"
+              want_win_x64 = os.environ.get("IN_WIN_X64") == "true"
+              want_win_x86 = os.environ.get("IN_WIN_X86") == "true"
+          else:
+              # Fast branch builds: Apple Silicon + Windows 64-bit
+              want_mac_arm64 = True
+              want_mac_x64 = False
+              want_win_x64 = True
+              want_win_x86 = False
+
+          mac = []
+          if want_mac_arm64:
+              mac.append({
+                  "arch": "arm64",
+                  "binary_arch": "arm64",
+                  "runner": "macos-15",
+                  "cache_key": "arm-macos15-min14",
+                  "package_script": "./apps/desktop/scripts/macos/pkg_arm64.sh",
+              })
+          if want_mac_x64:
+              mac.append({
+                  "arch": "x64",
+                  "binary_arch": "x86_64",
+                  "runner": "macos-26-intel",
+                  "cache_key": "intel-macos26-min14",
+                  "package_script": "./apps/desktop/scripts/macos/pkg_x64.sh",
+              })
+
+          win = []
+          if want_win_x64:
+              win.append({"arch": "x64", "cuda": "true", "cache": "x64"})
+          if want_win_x86:
+              win.append({"arch": "x86", "cuda": "false", "cache": "x86"})
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"macos_matrix={json.dumps({'include': mac})}\n")
+              out.write(f"has_macos={'true' if mac else 'false'}\n")
+              out.write(f"windows_matrix={json.dumps({'include': win})}\n")
+              out.write(f"has_windows={'true' if win else 'false'}\n")
+          print("macOS matrix:", [m["arch"] for m in mac])
+          print("Windows matrix:", [w["arch"] for w in win])
+          PY
 
       - name: Resolve desktop version
         id: version
@@ -109,7 +187,7 @@ jobs:
   build-macos:
     name: Compilar macOS (${{ matrix.arch }})
     needs: prepare-version
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_macos }}
+    if: needs.prepare-version.outputs.has_macos == 'true'
     runs-on: ${{ matrix.runner }}
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
@@ -117,18 +195,7 @@ jobs:
       MACOS_SIGNING_REQUIRED: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_macos }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            binary_arch: x86_64
-            runner: macos-26-intel
-            cache-key: intel-macos26-min14
-            package_script: ./apps/desktop/scripts/macos/pkg_x64.sh
-          - arch: arm64
-            binary_arch: arm64
-            runner: macos-15
-            cache-key: arm-macos15-min14
-            package_script: ./apps/desktop/scripts/macos/pkg_arm64.sh
+      matrix: ${{ fromJson(needs.prepare-version.outputs.macos_matrix) }}
 
     steps:
       - name: Validate macOS signing secrets
@@ -164,13 +231,15 @@ jobs:
           echo "sdk_version=${SDK_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Detected macOS SDK: ${SDK_VERSION}"
 
-      - name: Cache xmake dependencies
+      - name: Cache xmake dependencies & ccache
         uses: actions/cache@v5
         with:
-          path: ~/.xmake/packages
-          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-${{ github.run_id }}"
+          path: |
+            ~/.xmake/packages
+            ~/Library/Caches/ccache
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/thirdparty/**/*.lua') }}"
           restore-keys: |
-            ${{ runner.os }}-xmake-deps-${{ matrix.cache-key }}-
+            ${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -256,17 +325,10 @@ jobs:
   build-windows:
     name: Compilar Windows (${{ matrix.arch }})
     needs: prepare-version
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
+    if: needs.prepare-version.outputs.has_windows == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            cuda: "true"
-            cache: x64
-          - arch: x86
-            cuda: "false"
-            cache: x86
+      matrix: ${{ fromJson(needs.prepare-version.outputs.windows_matrix) }}
     runs-on: windows-2022
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
@@ -279,7 +341,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: D:\xmake_global\.xmake\packages
-          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache }}-${{ github.run_id }}"
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/thirdparty/**/*.lua') }}"
           restore-keys: |
             ${{ runner.os }}-xmake-deps-${{ matrix.cache }}-
 
@@ -392,7 +454,7 @@ jobs:
           body: |
             ## Torobyte Remote (${{ needs.prepare-version.outputs.version }})
 
-            Compilación personalizada en español basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
+            Compilación personalizada en español preconfigurada para `remoto.torobyte.com:9099`, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
 
             ### Descargas incluidas
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`
