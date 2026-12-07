@@ -1,0 +1,437 @@
+#include "account_client.h"
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+#include "rd_log.h"
+
+namespace crossdesk::account {
+namespace {
+
+constexpr char kSessionFileName[] = "torobyte_account.json";
+
+std::string CleanServerHost(std::string host) {
+  auto pos = host.find("://");
+  if (pos != std::string::npos) {
+    host = host.substr(pos + 3);
+  }
+  auto slash = host.find('/');
+  if (slash != std::string::npos) {
+    host = host.substr(0, slash);
+  }
+  while (!host.empty() && (host.back() == ' ' || host.back() == '\t')) {
+    host.pop_back();
+  }
+  return host;
+}
+
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
+void ConfigureLinuxCaCerts(httplib::Client* cli) {
+  auto exists = [](const std::string& p) {
+    if (p.empty()) return false;
+    std::error_code ec;
+    return std::filesystem::exists(p, ec);
+  };
+  std::string ca_file;
+  if (const char* env = std::getenv("SSL_CERT_FILE"); env && exists(env)) {
+    ca_file = env;
+  } else {
+    for (const char* c : {"/etc/ssl/certs/ca-certificates.crt",
+                          "/etc/pki/tls/certs/ca-bundle.crt",
+                          "/etc/ssl/cert.pem"}) {
+      if (exists(c)) {
+        ca_file = c;
+        break;
+      }
+    }
+  }
+  std::string ca_dir;
+  if (const char* env = std::getenv("SSL_CERT_DIR"); env && exists(env)) {
+    ca_dir = env;
+  } else if (exists("/etc/ssl/certs")) {
+    ca_dir = "/etc/ssl/certs";
+  }
+  if (!ca_file.empty() || !ca_dir.empty()) {
+    cli->set_ca_cert_path(ca_file, ca_dir);
+  }
+}
+#endif
+
+httplib::Client MakeClient(const std::string& host, int port) {
+  std::string clean_host = CleanServerHost(host);
+  if (clean_host.empty()) clean_host = "remoto.torobyte.com";
+  if (port <= 0 || port > 65535) port = 9099;
+  std::string base_url =
+      "https://" + clean_host + ":" + std::to_string(port);
+  httplib::Client cli(base_url);
+  cli.set_connection_timeout(6);
+  cli.set_read_timeout(12);
+  cli.set_write_timeout(10);
+  cli.set_max_timeout(std::chrono::seconds(20));
+  cli.set_follow_location(false);
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
+  ConfigureLinuxCaCerts(&cli);
+#endif
+  return cli;
+}
+
+httplib::Headers AuthHeaders(const std::string& token) {
+  httplib::Headers headers;
+  if (!token.empty()) {
+    headers.emplace("Authorization", "Bearer " + token);
+  }
+  return headers;
+}
+
+ApiError ExtractError(const httplib::Result& res) {
+  ApiError err;
+  if (!res) {
+    err.code = "network_error";
+    err.message = httplib::to_string(res.error());
+    LOG_WARN("Account API request failed: {}", err.message);
+    return err;
+  }
+  err.http_status = res->status;
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (parsed.is_object() && parsed.contains("error") &&
+      parsed["error"].is_string()) {
+    err.code = parsed["error"].get<std::string>();
+  } else {
+    err.code = "http_" + std::to_string(res->status);
+  }
+  return err;
+}
+
+UserInfo ParseUser(const nlohmann::json& j) {
+  UserInfo u;
+  u.id = j.value("id", int64_t{0});
+  u.username = j.value("username", "");
+  u.display_name = j.value("display_name", "");
+  return u;
+}
+
+MutationResponse DoPostMutation(const std::string& host, int port,
+                                const std::string& token,
+                                const std::string& path,
+                                const nlohmann::json& payload) {
+  MutationResponse out;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Post(path, AuthHeaders(token), payload.dump(),
+                      "application/json; charset=utf-8");
+  if (!res || res->status < 200 || res->status >= 300) {
+    out.error = ExtractError(res);
+    return out;
+  }
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  out.ok = true;
+  if (parsed.is_object()) {
+    out.created_id = parsed.value("id", int64_t{0});
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<SavedSession> LoadSession(const std::string& cache_path) {
+  if (cache_path.empty()) return std::nullopt;
+  std::filesystem::path file_path =
+      std::filesystem::path(cache_path) / kSessionFileName;
+  std::ifstream in(file_path, std::ios::binary);
+  if (!in) return std::nullopt;
+  auto parsed = nlohmann::json::parse(in, nullptr, false);
+  if (!parsed.is_object()) return std::nullopt;
+  SavedSession s;
+  s.server_host = parsed.value("server_host", "");
+  s.server_port = parsed.value("server_port", 9099);
+  s.token = parsed.value("token", "");
+  if (s.token.empty()) return std::nullopt;
+  if (parsed.contains("user") && parsed["user"].is_object()) {
+    s.user = ParseUser(parsed["user"]);
+  }
+  return s;
+}
+
+bool SaveSession(const std::string& cache_path, const SavedSession& session) {
+  if (cache_path.empty()) return false;
+  std::error_code ec;
+  std::filesystem::create_directories(cache_path, ec);
+  std::filesystem::path file_path =
+      std::filesystem::path(cache_path) / kSessionFileName;
+  nlohmann::json doc = {
+      {"server_host", session.server_host},
+      {"server_port", session.server_port},
+      {"token", session.token},
+      {"user",
+       {{"id", session.user.id},
+        {"username", session.user.username},
+        {"display_name", session.user.display_name}}}};
+  std::ofstream out(file_path, std::ios::binary | std::ios::trunc);
+  if (!out) return false;
+  out << doc.dump(2);
+  out.close();
+#ifndef _WIN32
+  chmod(file_path.c_str(), 0600);
+#endif
+  return true;
+}
+
+void ClearSession(const std::string& cache_path) {
+  if (cache_path.empty()) return;
+  std::error_code ec;
+  std::filesystem::remove(std::filesystem::path(cache_path) / kSessionFileName,
+                          ec);
+}
+
+LoginResponse Login(const std::string& host, int port,
+                    const std::string& username, const std::string& password) {
+  LoginResponse out;
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {{"username", username}, {"password", password}};
+  auto res = cli.Post("/api/account/login", body.dump(),
+                      "application/json; charset=utf-8");
+  if (!res || res->status != 200) {
+    out.error = ExtractError(res);
+    return out;
+  }
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (!parsed.is_object() || !parsed.contains("token") ||
+      !parsed["token"].is_string()) {
+    out.error = {res->status, "invalid_response", ""};
+    return out;
+  }
+  out.ok = true;
+  out.session.server_host = CleanServerHost(host);
+  out.session.server_port = port;
+  out.session.token = parsed["token"].get<std::string>();
+  if (parsed.contains("user") && parsed["user"].is_object()) {
+    out.session.user = ParseUser(parsed["user"]);
+  }
+  return out;
+}
+
+void Logout(const std::string& host, int port, const std::string& token) {
+  if (token.empty()) return;
+  auto cli = MakeClient(host, port);
+  (void)cli.Post("/api/account/logout", AuthHeaders(token), "{}",
+                 "application/json; charset=utf-8");
+}
+
+AddressBookResponse FetchAddressBook(const std::string& host, int port,
+                                     const std::string& token) {
+  AddressBookResponse out;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get("/api/account/addressbook", AuthHeaders(token));
+  if (!res || res->status != 200) {
+    out.error = ExtractError(res);
+    return out;
+  }
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (!parsed.is_object()) {
+    out.error = {res->status, "invalid_response", ""};
+    return out;
+  }
+  if (parsed.contains("user") && parsed["user"].is_object()) {
+    out.user = ParseUser(parsed["user"]);
+  }
+  if (parsed.contains("folders") && parsed["folders"].is_array()) {
+    for (const auto& fj : parsed["folders"]) {
+      if (!fj.is_object()) continue;
+      FolderInfo f;
+      f.id = fj.value("id", int64_t{0});
+      f.name = fj.value("name", "");
+      f.owned = fj.value("owned", false);
+      f.permission = fj.value("permission", "view");
+      f.owner_username = fj.value("owner_username", "");
+      f.owner_display_name = fj.value("owner_display_name", "");
+      if (fj.contains("shares") && fj["shares"].is_array()) {
+        for (const auto& sj : fj["shares"]) {
+          if (!sj.is_object()) continue;
+          ShareInfo sh;
+          sh.user_id = sj.value("user_id", int64_t{0});
+          sh.username = sj.value("username", "");
+          sh.display_name = sj.value("display_name", "");
+          sh.permission = sj.value("permission", "view");
+          f.shares.push_back(std::move(sh));
+        }
+      }
+      if (fj.contains("devices") && fj["devices"].is_array()) {
+        for (const auto& dj : fj["devices"]) {
+          if (!dj.is_object()) continue;
+          DeviceInfo d;
+          d.id = dj.value("id", int64_t{0});
+          d.folder_id = dj.value("folder_id", f.id);
+          d.name = dj.value("name", "");
+          d.device_id = dj.value("device_id", "");
+          d.password = dj.value("password", "");
+          d.has_password = dj.value("has_password", !d.password.empty());
+          d.notes = dj.value("notes", "");
+          d.online = dj.value("online", false);
+          f.devices.push_back(std::move(d));
+        }
+      }
+      out.folders.push_back(std::move(f));
+    }
+  }
+  out.ok = true;
+  return out;
+}
+
+TechniciansResponse FetchTechnicians(const std::string& host, int port,
+                                     const std::string& token) {
+  TechniciansResponse out;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get("/api/account/users", AuthHeaders(token));
+  if (!res || res->status != 200) {
+    out.error = ExtractError(res);
+    return out;
+  }
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (!parsed.is_object()) {
+    out.error = {res->status, "invalid_response", ""};
+    return out;
+  }
+  if (parsed.contains("users") && parsed["users"].is_array()) {
+    for (const auto& uj : parsed["users"]) {
+      if (uj.is_object()) out.users.push_back(ParseUser(uj));
+    }
+  }
+  out.ok = true;
+  return out;
+}
+
+MutationResponse CreateFolder(const std::string& host, int port,
+                              const std::string& token,
+                              const std::string& name) {
+  return DoPostMutation(host, port, token, "/api/account/folders",
+                        {{"name", name}});
+}
+
+MutationResponse RenameFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/folders/" + std::to_string(folder_id) + "/rename",
+      {{"name", name}});
+}
+
+MutationResponse DeleteFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/folders/" + std::to_string(folder_id) + "/delete",
+      nlohmann::json::object());
+}
+
+MutationResponse ShareFolder(const std::string& host, int port,
+                             const std::string& token, int64_t folder_id,
+                             const std::string& target_username,
+                             const std::string& permission) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/folders/" + std::to_string(folder_id) + "/shares",
+      {{"username", target_username}, {"permission", permission}});
+}
+
+MutationResponse UnshareFolder(const std::string& host, int port,
+                               const std::string& token, int64_t folder_id,
+                               int64_t target_user_id) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/folders/" + std::to_string(folder_id) + "/shares/" +
+          std::to_string(target_user_id) + "/delete",
+      nlohmann::json::object());
+}
+
+MutationResponse CreateDevice(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name,
+                              const std::string& device_id,
+                              const std::string& password,
+                              const std::string& notes) {
+  return DoPostMutation(host, port, token, "/api/account/devices",
+                        {{"folder_id", folder_id},
+                         {"name", name},
+                         {"device_id", device_id},
+                         {"password", password},
+                         {"notes", notes}});
+}
+
+MutationResponse UpdateDevice(const std::string& host, int port,
+                              const std::string& token, int64_t device_row_id,
+                              int64_t folder_id, const std::string& name,
+                              const std::string& device_id,
+                              const std::string& password, bool keep_password,
+                              const std::string& notes) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/devices/" + std::to_string(device_row_id) + "/update",
+      {{"folder_id", folder_id},
+       {"name", name},
+       {"device_id", device_id},
+       {"password", password},
+       {"keep_password", keep_password},
+       {"notes", notes}});
+}
+
+MutationResponse DeleteDevice(const std::string& host, int port,
+                              const std::string& token, int64_t device_row_id) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/devices/" + std::to_string(device_row_id) + "/delete",
+      nlohmann::json::object());
+}
+
+std::string TranslateErrorSpanish(const ApiError& error) {
+  if (error.code == "invalid_credentials") {
+    return "Usuario o contraseña incorrectos.";
+  }
+  if (error.code == "account_disabled") {
+    return "Esta cuenta está deshabilitada. Contacta al administrador.";
+  }
+  if (error.code == "too_many_attempts") {
+    return "Demasiados intentos fallidos. Espera unos minutos.";
+  }
+  if (error.code == "unauthorized") {
+    return "Tu sesión expiró. Vuelve a iniciar sesión.";
+  }
+  if (error.code == "forbidden") {
+    return "No tienes permisos para modificar esta carpeta.";
+  }
+  if (error.code == "user_not_found") {
+    return "No se encontró un técnico activo con ese usuario.";
+  }
+  if (error.code == "cannot_share_with_self") {
+    return "No puedes compartir una carpeta contigo mismo.";
+  }
+  if (error.code == "invalid_folder_name") {
+    return "Ingresa un nombre válido para la empresa o carpeta.";
+  }
+  if (error.code == "invalid_device_name") {
+    return "Ingresa un nombre válido para el equipo.";
+  }
+  if (error.code == "invalid_device_id") {
+    return "El ID del equipo debe tener exactamente 9 dígitos.";
+  }
+  if (error.code == "invalid_device_password") {
+    return "La contraseña del equipo puede tener hasta 32 caracteres.";
+  }
+  if (error.code == "network_error") {
+    return "No se pudo conectar con el servidor de Torobyte. Revisa tu conexión.";
+  }
+  return "No se pudo completar la operación (" + error.code + ").";
+}
+
+}  // namespace crossdesk::account

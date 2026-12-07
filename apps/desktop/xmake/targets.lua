@@ -685,6 +685,18 @@ function setup_targets()
             add_frameworks("Security", "CoreFoundation")
         end
 
+    target("account_client")
+        set_kind("object")
+        add_packages("cpp-httplib")
+        add_packages("nlohmann_json", {public = true})
+        add_deps("rd_log")
+        add_files("apps/desktop/src/gui/features/account/*.cpp")
+        add_includedirs("apps/desktop/src/gui/features/account", {public = true})
+        if is_os("macosx") then
+            add_defines("CPPHTTPLIB_USE_CERTS_FROM_MACOSX_KEYCHAIN")
+            add_frameworks("Security", "CoreFoundation")
+        end
+
     target("tools")
         set_kind("object")
         add_deps("rd_log", "desktop_common", "crossdesk_wire")
@@ -735,7 +747,7 @@ function setup_targets()
         add_deps("rd_log", "desktop_common", "assets", "config_center", "minirtc",
             "single_instance",
             "path_manager", "screen_capturer", "speaker_capturer",
-            "device_controller", "thumbnail", "version_checker", "tools",
+            "device_controller", "thumbnail", "version_checker", "account_client", "tools",
             "crossdesk_wire", "crossdesk_file_browser", "privacy", "crossdesk_ui")
         add_files("apps/desktop/src/gui/render.cpp", "apps/desktop/src/gui/application/gui_application.cpp",
             "apps/desktop/src/gui/rendering/*.cpp",

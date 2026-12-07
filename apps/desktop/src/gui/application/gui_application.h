@@ -172,6 +172,13 @@ private:
   void JoinPortableWindowsServiceInstallThread();
 #endif
   void ConnectFromUi(const std::string &remote_id);
+  void InitAccountSession();
+  void OpenAddressBookWindow();
+  void RefreshAddressBook();
+  void RenderAddressBook();
+  void ConnectFromAddressBook(int64_t device_row_id);
+  void SyncAccountMainBadge();
+  std::pair<std::string, int> ActiveAccountServer() const;
   void DisconnectSession(const std::string &remote_id);
   void CloseDisconnectedSessions();
   void ResetPointerMotion();

@@ -13,6 +13,7 @@
 namespace crossdesk::credential_cache {
 inline constexpr uint32_t kMagic = 0x33444358;
 inline constexpr uint32_t kVersion = 3;
+inline constexpr uint32_t kVersionV4 = 4;
 
 struct CacheV1 {
   char client_id_with_password[17];
@@ -56,6 +57,22 @@ struct CacheV3 {
 };
 
 
+struct CacheV4 {
+  uint32_t magic;
+  uint32_t version;
+  char client_id_with_password[64];
+  char self_hosted_id[64];
+  char pending_identity[64];
+  char pending_server_host[256];
+  int pending_server_port;
+  bool pending_self_hosted;
+  char pending_request_id[64];
+  unsigned char key[16];
+  unsigned char iv[16];
+  uint32_t checksum;
+};
+
+
 inline uint32_t Checksum(const void* data, size_t size) {
   const auto* bytes = static_cast<const unsigned char*>(data);
   uint32_t hash = 2166136261u;
@@ -65,6 +82,10 @@ inline uint32_t Checksum(const void* data, size_t size) {
 inline bool Valid(const CacheV3& cache) {
   return cache.magic == kMagic && cache.version == kVersion &&
       cache.checksum == Checksum(&cache, offsetof(CacheV3, checksum));
+}
+inline bool Valid(const CacheV4& cache) {
+  return cache.magic == kMagic && cache.version == kVersionV4 &&
+      cache.checksum == Checksum(&cache, offsetof(CacheV4, checksum));
 }
 }  // namespace crossdesk::credential_cache
 

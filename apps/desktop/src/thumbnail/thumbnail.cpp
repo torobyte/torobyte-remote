@@ -243,7 +243,7 @@ std::string CredentialBinding(const Thumbnail::RecentConnection& connection) {
 bool ValidConnectionPassword(const Thumbnail::RecentConnection& connection) {
   const auto& password = connection.password;
   if (!connection.lan.address.empty()) return lan::ValidPassword(password);
-  return !password.empty() && password.size() <= 6 &&
+  return !password.empty() && password.size() <= 32 &&
          password.find('\0') == std::string::npos;
 }
 

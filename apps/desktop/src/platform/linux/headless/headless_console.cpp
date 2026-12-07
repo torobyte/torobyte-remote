@@ -19,7 +19,7 @@
 namespace crossdesk {
 namespace {
 bool ValidPassword(const std::string& password) {
-  if (password.size() != 6) return false;
+  if (password.size() < 6 || password.size() > 32) return false;
   for (unsigned char c : password) {
     if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
           (c >= '0' && c <= '9'))) return false;

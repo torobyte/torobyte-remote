@@ -492,6 +492,9 @@ export component MainWindow inherits Window {
     // Fixed role for this window instance; opening DeskHub creates another window.
     in property <bool> gallery-mode: false;
     in property <bool> host-only-mode: false;
+    in property <bool> account-logged-in: false;
+    in property <string> account-user-label: "";
+    callback open-address-book();
     callback toggle-host-autostart(bool);
     in-out property <bool> gallery-simplified: false;
     changed gallery-simplified => {
@@ -595,7 +598,7 @@ export component MainWindow inherits Window {
     out property <length> minimum-window-width: root.host-only-mode ? 440px : 640px;
     out property <length> minimum-window-height:
         (root.host-only-mode ? 442px + config-notice.height
-            : (root.gallery-mode ? 448px : 472px + config-notice.height)) + root.titlebar-height;
+            : (root.gallery-mode ? 448px : 546px + config-notice.height)) + root.titlebar-height;
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
     in-out property <bool> controller-panel-open: false;
@@ -786,7 +789,7 @@ export component MainWindow inherits Window {
     in-out property <string> lan-prompt-endpoint;
     function submit-connection-password() {
         if root.lan-open {
-            if root.lan-connecting || root.lan-retry-after > 0 || root.lan-access-password.character-count != 6 { return; }
+            if root.lan-connecting || root.lan-retry-after > 0 || root.lan-access-password.character-count < 6 { return; }
             root.lan-connect(root.lan-remote-address, root.lan-remote-port, root.lan-access-password, root.lan-remember-password);
             root.lan-access-password = "";
         } else { root.connection-submit-password(root.connection-password, root.connection-remember-password); }
@@ -1497,17 +1500,20 @@ export component MainWindow inherits Window {
 
         Rectangle {
             y: 0px; height: parent.height - 28px; visible: !root.gallery-mode;
-        // Branded Torobyte header shown in Host-only mode.
-        if root.host-only-mode: WorkbenchCard {
-            x: 20px; y: 40px; width: parent.width - 40px; height: 74px;
+        // Branded Torobyte header shown in both Host and Full modes.
+        WorkbenchCard {
+            x: 20px; y: 40px; width: parent.width - 40px; height: root.host-only-mode ? 74px : 64px;
             Image {
-                x: 16px; y: 12px; width: parent.width - 120px; height: 50px;
+                x: 16px;
+                y: root.host-only-mode ? 12px : 11px;
+                width: root.host-only-mode ? parent.width - 120px : 190px;
+                height: root.host-only-mode ? 50px : 42px;
                 source: @image-url("icons/torobyte-logo.png");
                 image-fit: contain;
                 horizontal-alignment: left;
                 accessible-role: none;
             }
-            Rectangle {
+            if root.host-only-mode: Rectangle {
                 x: parent.width - 88px; y: 23px; width: 72px; height: 28px;
                 border-radius: 14px;
                 background: #e8f3ff;
@@ -1523,10 +1529,43 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
             }
+            if !root.host-only-mode: Rectangle {
+                x: parent.width - self.width - 14px;
+                y: (parent.height - self.height) / 2;
+                width: ab-btn-layout.preferred-width + 24px;
+                height: 34px;
+                border-radius: 17px;
+                background: ab-touch.pressed ? #d3e7ff : ab-touch.has-hover ? #e3f0ff : #eff6ff;
+                border-width: 1px;
+                border-color: root.account-logged-in ? #86efac : #93c5fd;
+                ab-btn-layout := HorizontalLayout {
+                    x: 12px;
+                    spacing: 7px;
+                    Rectangle {
+                        width: 8px; height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: root.account-logged-in ? #16a34a : #0077cc;
+                    }
+                    Text {
+                        text: root.account-logged-in
+                            ? root.account-user-label + " · Libreta"
+                            : "Iniciar sesión · Libreta";
+                        color: #005b9e;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                ab-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-address-book(); }
+                }
+            }
         }
         // Two balanced cards keep identity and connection actions distinct.
         Rectangle {
-            x: 20px; y: root.host-only-mode ? 124px : 40px; width: parent.width - 40px; height: 208px;
+            x: 20px; y: root.host-only-mode ? 124px : 114px; width: parent.width - 40px; height: 208px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
             local-card := WorkbenchCard {
@@ -1860,7 +1899,7 @@ export component MainWindow inherits Window {
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
             visible: !root.host-only-mode;
-            y: 260px;
+            y: 334px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
@@ -2742,7 +2781,7 @@ export component MainWindow inherits Window {
                 PasswordInput {
                     width: parent.width - 48px; height: 38px; text-size: 16px;
                     text <=> root.new-password-input;
-                    max-length: 6;
+                    max-length: 32;
                     error: root.reset-password-invalid;
                 }
                 if root.reset-password-invalid: Text {
@@ -3182,7 +3221,7 @@ export component MainWindow inherits Window {
             }
             if root.lan-open && !root.lan-connecting: PasswordInput {
                 x: (parent.width - self.width) / 2; y: connection-prompt-text.y + connection-prompt-text.height + 16px;
-                width: 164px; height: 36px; text-size: 16px; max-length: 6;
+                width: 220px; height: 36px; text-size: 16px; max-length: 32;
                 border-radius: UiRadius.control;
                 text <=> root.lan-access-password;
                 accepted => { root.submit-connection-password(); }
@@ -3218,7 +3257,7 @@ export component MainWindow inherits Window {
                 }
                 if root.prompt-password-required && !root.prompt-validating: WorkbenchButton {
                     primary: true; text: root.lan-open && root.lan-key-change != "" ? GalleryStrings.texts[223] : UiStrings.ok;
-                    enabled: !root.lan-open || (root.lan-retry-after == 0 && root.lan-access-password.character-count == 6);
+                    enabled: !root.lan-open || (root.lan-retry-after == 0 && root.lan-access-password.character-count >= 6);
                     clicked => { root.submit-connection-password(); }
                 }
                 if !root.prompt-password-required && !root.prompt-pending: WorkbenchButton {

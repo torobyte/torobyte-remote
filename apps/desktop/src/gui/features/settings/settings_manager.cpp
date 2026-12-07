@@ -40,7 +40,8 @@ namespace {
 
 #if defined(__linux__) && !defined(__OHOS__)
 constexpr const char *kCredentialCacheNames[] = {
-    "secure_cache_v3.enc", "secure_cache_v2.enc", "secure_cache.enc"};
+    "secure_cache_v4.enc", "secure_cache_v3.enc", "secure_cache_v2.enc",
+    "secure_cache.enc"};
 
 bool RestrictCachePermissions(const std::filesystem::path &path,
                               bool directory = false) {
@@ -250,7 +251,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
 SettingsManager::SettingsManager(GuiRuntime &owner) : owner_(owner) {}
 
 bool SettingsManager::ApplyHostIdentity(const std::string& identity, bool self_hosted) {
-  if (identity.size() != 16 || identity[9] != '@' ||
+  if (identity.size() < 16 || identity.size() > 42 || identity[9] != '@' ||
       identity.substr(0, 9).find_first_not_of("0123456789") != std::string::npos)
     return false;
   std::lock_guard lock(cache_mutex_);
@@ -264,6 +265,27 @@ int SettingsManager::Save() {
 }
 
 int SettingsManager::SaveLocked() {
+  cache_v4_.magic = credential_cache::kMagic;
+  cache_v4_.version = credential_cache::kVersionV4;
+  CopyString(cache_v4_.client_id_with_password,
+             owner_.client_id_with_password_);
+  CopyString(cache_v4_.self_hosted_id, owner_.self_hosted_id_);
+  std::memcpy(cache_v4_.key, owner_.aes128_key_, sizeof(owner_.aes128_key_));
+  std::memcpy(cache_v4_.iv, owner_.aes128_iv_, sizeof(owner_.aes128_iv_));
+  cache_v4_.pending_identity[sizeof(cache_v4_.pending_identity) - 1] = '\0';
+  cache_v4_.pending_server_host[sizeof(cache_v4_.pending_server_host) - 1] =
+      '\0';
+  cache_v4_.pending_request_id[sizeof(cache_v4_.pending_request_id) - 1] =
+      '\0';
+  cache_v4_.checksum =
+      credential_cache::Checksum(&cache_v4_, offsetof(CacheV4, checksum));
+
+  if (!WriteFileAtomically(owner_.cache_path_ + "/secure_cache_v4.enc",
+                           &cache_v4_, sizeof(cache_v4_))) {
+    return -1;
+  }
+
+  // Keep writing legacy caches for older tooling/installations when possible.
   CopyString(cache_v2_.client_id_with_password,
              owner_.client_id_with_password_);
   std::memcpy(cache_v2_.key, owner_.aes128_key_, sizeof(owner_.aes128_key_));
@@ -273,17 +295,17 @@ int SettingsManager::SaveLocked() {
   cache_v3_.magic = credential_cache::kMagic;
   cache_v3_.version = credential_cache::kVersion;
   cache_v3_.base = cache_v2_;
-  cache_v3_.pending_identity[sizeof(cache_v3_.pending_identity) - 1] = '\0';
-  cache_v3_.pending_server_host[sizeof(cache_v3_.pending_server_host) - 1] =
-      '\0';
-  cache_v3_.pending_request_id[sizeof(cache_v3_.pending_request_id) - 1] =
-      '\0';
+  CopyString(cache_v3_.pending_identity, cache_v4_.pending_identity);
+  CopyString(cache_v3_.pending_server_host, cache_v4_.pending_server_host);
+  cache_v3_.pending_server_port = cache_v4_.pending_server_port;
+  cache_v3_.pending_self_hosted = cache_v4_.pending_self_hosted;
+  CopyString(cache_v3_.pending_request_id, cache_v4_.pending_request_id);
   cache_v3_.checksum =
       credential_cache::Checksum(&cache_v3_, offsetof(CacheV3, checksum));
 
   if (!WriteFileAtomically(owner_.cache_path_ + "/secure_cache_v3.enc",
                            &cache_v3_, sizeof(cache_v3_))) {
-    return -1;
+    LOG_WARN("Failed to update legacy v3 credential cache");
   }
 
   if (!WriteFileAtomically(owner_.cache_path_ + "/secure_cache_v2.enc",
@@ -291,7 +313,6 @@ int SettingsManager::SaveLocked() {
     LOG_WARN("Failed to update legacy v2 credential cache");
   }
 
-  // Keep writing the legacy cache while older installations may still read it.
   CopyString(cache_v1_.client_id_with_password,
              owner_.client_id_with_password_);
   std::memcpy(cache_v1_.key, owner_.aes128_key_, sizeof(owner_.aes128_key_));
@@ -302,6 +323,41 @@ int SettingsManager::SaveLocked() {
   }
 
   return owner_.PublishSharedIdentity() ? 0 : -1;
+}
+
+bool SettingsManager::ReadV4Locked() {
+  CacheV4 loaded{};
+#if defined(__linux__) && !defined(__OHOS__)
+  if (!ReadCredentialCache(owner_.cache_path_ + "/secure_cache_v4.enc",
+                           &loaded, sizeof(loaded))) {
+    return false;
+  }
+#else
+  std::ifstream cache_file(owner_.cache_path_ + "/secure_cache_v4.enc",
+                           std::ios::binary);
+  if (!cache_file) {
+    return false;
+  }
+
+  cache_file.read(reinterpret_cast<char *>(&loaded), sizeof(loaded));
+  if (cache_file.gcount() != static_cast<std::streamsize>(sizeof(loaded))) {
+    LOG_WARN("Ignore invalid v4 credential cache");
+    return false;
+  }
+#endif
+  if (!credential_cache::Valid(loaded)) {
+    LOG_WARN("Ignore invalid v4 credential cache");
+    return false;
+  }
+
+  loaded.client_id_with_password[sizeof(loaded.client_id_with_password) - 1] =
+      '\0';
+  loaded.self_hosted_id[sizeof(loaded.self_hosted_id) - 1] = '\0';
+  loaded.pending_identity[sizeof(loaded.pending_identity) - 1] = '\0';
+  loaded.pending_server_host[sizeof(loaded.pending_server_host) - 1] = '\0';
+  loaded.pending_request_id[sizeof(loaded.pending_request_id) - 1] = '\0';
+  cache_v4_ = loaded;
+  return true;
 }
 
 bool SettingsManager::ReadV3Locked() {
@@ -368,35 +424,45 @@ bool SettingsManager::ReadV2Locked() {
 std::string SettingsManager::ActiveIdentity() const {
   std::lock_guard<std::mutex> lock(cache_mutex_);
   return owner_.config_center_->IsSelfHosted()
-             ? cache_v2_.self_hosted_id
-             : cache_v2_.client_id_with_password;
+             ? cache_v4_.self_hosted_id
+             : cache_v4_.client_id_with_password;
 }
 
 int SettingsManager::Load() {
   std::unique_lock<std::mutex> lock(cache_mutex_);
 
 #if defined(__linux__) && !defined(__OHOS__)
-  // Migrate all generations in place, even when only v3 is used. A chmod
+  // Migrate all generations in place, even when only v4 is used. A chmod
   // failure must not turn a readable identity into a missing/invalid cache.
   RestrictCachePermissions(owner_.cache_path_, true);
   for (const char *name : kCredentialCacheNames)
     RestrictCachePermissions(std::filesystem::path(owner_.cache_path_) / name);
 #endif
 
-  const bool loaded_v3 = ReadV3Locked();
-  if (loaded_v3 || ReadV2Locked()) {
+  const bool loaded_v4 = ReadV4Locked();
+  if (loaded_v4) {
+    CopyString(owner_.client_id_with_password_,
+               cache_v4_.client_id_with_password);
+    CopyString(owner_.self_hosted_id_, cache_v4_.self_hosted_id);
+    std::memcpy(owner_.aes128_key_, cache_v4_.key, sizeof(cache_v4_.key));
+    std::memcpy(owner_.aes128_iv_, cache_v4_.iv, sizeof(cache_v4_.iv));
+    LOG_INFO("Load settings from v4 cache file");
+  } else if (const bool loaded_v3 = ReadV3Locked(); loaded_v3 || ReadV2Locked()) {
     CopyString(owner_.client_id_with_password_,
                cache_v2_.client_id_with_password);
     CopyString(owner_.self_hosted_id_, cache_v2_.self_hosted_id);
     std::memcpy(owner_.aes128_key_, cache_v2_.key, sizeof(cache_v2_.key));
     std::memcpy(owner_.aes128_iv_, cache_v2_.iv, sizeof(cache_v2_.iv));
+    cache_v4_ = {};
     if (loaded_v3) {
-      LOG_INFO("Load settings from v3 cache file");
-    } else {
-      cache_v3_ = {};
-      SaveLocked();
-      LOG_INFO("Migrated settings from v2 to v3 cache file");
+      CopyString(cache_v4_.pending_identity, cache_v3_.pending_identity);
+      CopyString(cache_v4_.pending_server_host, cache_v3_.pending_server_host);
+      cache_v4_.pending_server_port = cache_v3_.pending_server_port;
+      cache_v4_.pending_self_hosted = cache_v3_.pending_self_hosted;
+      CopyString(cache_v4_.pending_request_id, cache_v3_.pending_request_id);
     }
+    SaveLocked();
+    LOG_INFO("Migrated settings to v4 cache file");
   } else {
 #if defined(__linux__) && !defined(__OHOS__)
     const bool loaded_v1 = ReadCredentialCache(
@@ -488,15 +554,21 @@ int SettingsManager::Load() {
 
 bool SettingsManager::LoadCachedSelfHostedIdentity() {
   std::lock_guard<std::mutex> lock(cache_mutex_);
-  if ((!ReadV3Locked() && !ReadV2Locked()) ||
-      cache_v2_.self_hosted_id[0] == '\0') {
+  const char *loaded_id = nullptr;
+  if (ReadV4Locked() && cache_v4_.self_hosted_id[0] != '\0') {
+    loaded_id = cache_v4_.self_hosted_id;
+  } else if ((ReadV3Locked() || ReadV2Locked()) &&
+             cache_v2_.self_hosted_id[0] != '\0') {
+    loaded_id = cache_v2_.self_hosted_id;
+  }
+  if (!loaded_id) {
     std::memset(owner_.self_hosted_id_, 0, sizeof(owner_.self_hosted_id_));
     std::memset(owner_.client_id_, 0, sizeof(owner_.client_id_));
     std::memset(owner_.password_saved_, 0, sizeof(owner_.password_saved_));
     return false;
   }
 
-  CopyString(owner_.self_hosted_id_, cache_v2_.self_hosted_id);
+  CopyString(owner_.self_hosted_id_, loaded_id);
   const char *at_pos = std::strchr(owner_.self_hosted_id_, '@');
   if (at_pos == nullptr) {
     CopyString(owner_.client_id_, owner_.self_hosted_id_);
@@ -558,31 +630,31 @@ bool SettingsManager::StagePendingPasswordChange(
     const std::string &identity, bool self_hosted,
     const std::string &server_host, int server_port,
     const std::string &request_id) {
-  if (identity.empty() || identity.size() >= sizeof(cache_v3_.pending_identity) ||
+  if (identity.empty() || identity.size() >= sizeof(cache_v4_.pending_identity) ||
       server_host.empty() ||
-      server_host.size() >= sizeof(cache_v3_.pending_server_host) ||
+      server_host.size() >= sizeof(cache_v4_.pending_server_host) ||
       server_port <= 0 || request_id.empty() ||
-      request_id.size() >= sizeof(cache_v3_.pending_request_id)) {
+      request_id.size() >= sizeof(cache_v4_.pending_request_id)) {
     return false;
   }
 
   std::lock_guard<std::mutex> lock(cache_mutex_);
-  if (cache_v3_.pending_identity[0] != '\0' &&
-      (cache_v3_.pending_self_hosted != self_hosted ||
-       cache_v3_.pending_server_port != server_port ||
-       server_host != cache_v3_.pending_server_host ||
-       request_id != cache_v3_.pending_request_id)) {
+  if (cache_v4_.pending_identity[0] != '\0' &&
+      (cache_v4_.pending_self_hosted != self_hosted ||
+       cache_v4_.pending_server_port != server_port ||
+       server_host != cache_v4_.pending_server_host ||
+       request_id != cache_v4_.pending_request_id)) {
     LOG_WARN("Refuse to overwrite an unresolved password change");
     return false;
   }
-  const CacheV3 previous = cache_v3_;
-  CopyString(cache_v3_.pending_identity, identity.c_str());
-  CopyString(cache_v3_.pending_server_host, server_host.c_str());
-  cache_v3_.pending_server_port = server_port;
-  cache_v3_.pending_self_hosted = self_hosted;
-  CopyString(cache_v3_.pending_request_id, request_id.c_str());
+  const CacheV4 previous = cache_v4_;
+  CopyString(cache_v4_.pending_identity, identity.c_str());
+  CopyString(cache_v4_.pending_server_host, server_host.c_str());
+  cache_v4_.pending_server_port = server_port;
+  cache_v4_.pending_self_hosted = self_hosted;
+  CopyString(cache_v4_.pending_request_id, request_id.c_str());
   if (SaveLocked() != 0) {
-    cache_v3_ = previous;
+    cache_v4_ = previous;
     return false;
   }
   return true;
@@ -593,39 +665,39 @@ std::string SettingsManager::PendingPasswordChangeIdentity(
     std::string* request_id) const {
   std::lock_guard<std::mutex> lock(cache_mutex_);
   if (request_id) request_id->clear();
-  if (cache_v3_.pending_identity[0] == '\0' ||
-      cache_v3_.pending_self_hosted != self_hosted ||
-      cache_v3_.pending_server_port != server_port ||
-      server_host != cache_v3_.pending_server_host) {
+  if (cache_v4_.pending_identity[0] == '\0' ||
+      cache_v4_.pending_self_hosted != self_hosted ||
+      cache_v4_.pending_server_port != server_port ||
+      server_host != cache_v4_.pending_server_host) {
     return {};
   }
-  if (request_id) *request_id = cache_v3_.pending_request_id;
-  return cache_v3_.pending_identity;
+  if (request_id) *request_id = cache_v4_.pending_request_id;
+  return cache_v4_.pending_identity;
 }
 
 bool SettingsManager::PromotePendingPasswordChange() {
   std::lock_guard<std::mutex> lock(cache_mutex_);
-  if (cache_v3_.pending_identity[0] == '\0') {
+  if (cache_v4_.pending_identity[0] == '\0') {
     return true;
   }
 
-  const CacheV3 previous = cache_v3_;
-  const std::string identity = cache_v3_.pending_identity;
-  const bool self_hosted = cache_v3_.pending_self_hosted;
+  const CacheV4 previous = cache_v4_;
+  const std::string identity = cache_v4_.pending_identity;
+  const bool self_hosted = cache_v4_.pending_self_hosted;
   ActivateIdentity(identity.c_str(), self_hosted);
-  std::memset(cache_v3_.pending_identity, 0,
-              sizeof(cache_v3_.pending_identity));
-  std::memset(cache_v3_.pending_server_host, 0,
-              sizeof(cache_v3_.pending_server_host));
-  cache_v3_.pending_server_port = 0;
-  cache_v3_.pending_self_hosted = false;
-  std::memset(cache_v3_.pending_request_id, 0,
-              sizeof(cache_v3_.pending_request_id));
+  std::memset(cache_v4_.pending_identity, 0,
+              sizeof(cache_v4_.pending_identity));
+  std::memset(cache_v4_.pending_server_host, 0,
+              sizeof(cache_v4_.pending_server_host));
+  cache_v4_.pending_server_port = 0;
+  cache_v4_.pending_self_hosted = false;
+  std::memset(cache_v4_.pending_request_id, 0,
+              sizeof(cache_v4_.pending_request_id));
   if (SaveLocked() != 0) {
     // The already-durable pending credential remains the recovery source on
     // disk. Keep it in memory as well so a reconnect in this process retries
     // the credential that the server has accepted.
-    cache_v3_ = previous;
+    cache_v4_ = previous;
     return false;
   }
   return true;
@@ -633,21 +705,21 @@ bool SettingsManager::PromotePendingPasswordChange() {
 
 bool SettingsManager::ClearPendingPasswordChange() {
   std::lock_guard<std::mutex> lock(cache_mutex_);
-  if (cache_v3_.pending_identity[0] == '\0') {
+  if (cache_v4_.pending_identity[0] == '\0') {
     return true;
   }
 
-  const CacheV3 previous = cache_v3_;
-  std::memset(cache_v3_.pending_identity, 0,
-              sizeof(cache_v3_.pending_identity));
-  std::memset(cache_v3_.pending_server_host, 0,
-              sizeof(cache_v3_.pending_server_host));
-  cache_v3_.pending_server_port = 0;
-  cache_v3_.pending_self_hosted = false;
-  std::memset(cache_v3_.pending_request_id, 0,
-              sizeof(cache_v3_.pending_request_id));
+  const CacheV4 previous = cache_v4_;
+  std::memset(cache_v4_.pending_identity, 0,
+              sizeof(cache_v4_.pending_identity));
+  std::memset(cache_v4_.pending_server_host, 0,
+              sizeof(cache_v4_.pending_server_host));
+  cache_v4_.pending_server_port = 0;
+  cache_v4_.pending_self_hosted = false;
+  std::memset(cache_v4_.pending_request_id, 0,
+              sizeof(cache_v4_.pending_request_id));
   if (SaveLocked() != 0) {
-    cache_v3_ = previous;
+    cache_v4_ = previous;
     return false;
   }
   return true;

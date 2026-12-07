@@ -1,0 +1,133 @@
+#ifndef CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_
+#define CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace crossdesk::account {
+
+struct UserInfo {
+  int64_t id = 0;
+  std::string username;
+  std::string display_name;
+};
+
+struct ShareInfo {
+  int64_t user_id = 0;
+  std::string username;
+  std::string display_name;
+  std::string permission;  // "view" or "edit"
+};
+
+struct DeviceInfo {
+  int64_t id = 0;
+  int64_t folder_id = 0;
+  std::string name;
+  std::string device_id;
+  std::string password;
+  bool has_password = false;
+  std::string notes;
+  bool online = false;
+};
+
+struct FolderInfo {
+  int64_t id = 0;
+  std::string name;
+  bool owned = false;
+  std::string permission;  // "owner", "edit", "view"
+  std::string owner_username;
+  std::string owner_display_name;
+  std::vector<ShareInfo> shares;
+  std::vector<DeviceInfo> devices;
+};
+
+struct SavedSession {
+  std::string server_host;
+  int server_port = 9099;
+  std::string token;
+  UserInfo user;
+};
+
+struct ApiError {
+  int http_status = 0;
+  std::string code;
+  std::string message;
+};
+
+struct LoginResponse {
+  bool ok = false;
+  SavedSession session;
+  ApiError error;
+};
+
+struct AddressBookResponse {
+  bool ok = false;
+  UserInfo user;
+  std::vector<FolderInfo> folders;
+  ApiError error;
+};
+
+struct TechniciansResponse {
+  bool ok = false;
+  std::vector<UserInfo> users;
+  ApiError error;
+};
+
+struct MutationResponse {
+  bool ok = false;
+  int64_t created_id = 0;
+  ApiError error;
+};
+
+std::optional<SavedSession> LoadSession(const std::string& cache_path);
+bool SaveSession(const std::string& cache_path, const SavedSession& session);
+void ClearSession(const std::string& cache_path);
+
+LoginResponse Login(const std::string& host, int port,
+                    const std::string& username, const std::string& password);
+void Logout(const std::string& host, int port, const std::string& token);
+
+AddressBookResponse FetchAddressBook(const std::string& host, int port,
+                                     const std::string& token);
+TechniciansResponse FetchTechnicians(const std::string& host, int port,
+                                     const std::string& token);
+
+MutationResponse CreateFolder(const std::string& host, int port,
+                              const std::string& token,
+                              const std::string& name);
+MutationResponse RenameFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name);
+MutationResponse DeleteFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id);
+
+MutationResponse ShareFolder(const std::string& host, int port,
+                             const std::string& token, int64_t folder_id,
+                             const std::string& target_username,
+                             const std::string& permission);
+MutationResponse UnshareFolder(const std::string& host, int port,
+                               const std::string& token, int64_t folder_id,
+                               int64_t target_user_id);
+
+MutationResponse CreateDevice(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name,
+                              const std::string& device_id,
+                              const std::string& password,
+                              const std::string& notes);
+MutationResponse UpdateDevice(const std::string& host, int port,
+                              const std::string& token, int64_t device_row_id,
+                              int64_t folder_id, const std::string& name,
+                              const std::string& device_id,
+                              const std::string& password, bool keep_password,
+                              const std::string& notes);
+MutationResponse DeleteDevice(const std::string& host, int port,
+                              const std::string& token, int64_t device_row_id);
+
+std::string TranslateErrorSpanish(const ApiError& error);
+
+}  // namespace crossdesk::account
+
+#endif  // CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_

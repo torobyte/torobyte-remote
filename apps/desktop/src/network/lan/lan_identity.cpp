@@ -464,7 +464,7 @@ std::string RandomHex(size_t bytes) {
   return Hex(data.data(), bytes);
 }
 bool ValidPassword(const std::string& password) {
-  return password.size() == 6 &&
+  return password.size() >= 6 && password.size() <= 32 &&
          password.find_first_not_of(
              "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy"
              "z") == std::string::npos;

@@ -72,8 +72,10 @@ private:
   using CacheV1 = credential_cache::CacheV1;
   using CacheV2 = credential_cache::CacheV2;
   using CacheV3 = credential_cache::CacheV3;
+  using CacheV4 = credential_cache::CacheV4;
 
   int SaveLocked();
+  bool ReadV4Locked();
   bool ReadV3Locked();
   bool ReadV2Locked();
   void ActivateIdentity(const char *identity, bool self_hosted);
@@ -82,6 +84,7 @@ private:
   CacheV1 cache_v1_{};
   CacheV2 cache_v2_{};
   CacheV3 cache_v3_{};
+  CacheV4 cache_v4_{};
   mutable std::mutex cache_mutex_;
   std::shared_ptr<Thumbnail> legacy_history_;
   std::filesystem::path history_directory_;
