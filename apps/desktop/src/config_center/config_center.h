@@ -213,11 +213,11 @@ class ConfigCenter {
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
   std::string signaling_proxy_;
   bool signaling_proxy_valid_ = true;
-  std::string signal_server_host_ = "";
+  std::string signal_server_host_ = "remoto.torobyte.com";
   std::string signal_server_host_default_ = "remoto.torobyte.com";
-  int signal_server_port_ = 0;
+  int signal_server_port_ = 9099;
   int server_port_default_ = 9099;
-  bool enable_self_hosted_ = false;
+  bool enable_self_hosted_ = true;
   bool enable_autostart_ = false;
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};

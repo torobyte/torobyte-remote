@@ -254,7 +254,7 @@ int ConfigCenter::Load(LoadMode mode) {
       strlen(signal_server_host_value) > 0) {
     signal_server_host_ = signal_server_host_value;
   } else {
-    signal_server_host_ = "";
+    signal_server_host_ = signal_server_host_default_;
   }
   const char* signal_server_port_value =
       ini_->GetValue(section_, "signal_server_port", nullptr);
@@ -263,7 +263,22 @@ int ConfigCenter::Load(LoadMode mode) {
     signal_server_port_ =
         static_cast<int>(ini_->GetLongValue(section_, "signal_server_port", 0));
   } else {
-    signal_server_port_ = 0;
+    signal_server_port_ = server_port_default_;
+  }
+  if (!ini_->GetBoolValue(section_, "torobyte_server_migrated", false)) {
+    enable_self_hosted_ = true;
+    if (signal_server_host_.empty()) {
+      signal_server_host_ = signal_server_host_default_;
+    }
+    if (signal_server_port_ <= 0) {
+      signal_server_port_ = server_port_default_;
+    }
+    ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
+    ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
+    ini_->SetLongValue(section_, "signal_server_port",
+                       static_cast<long>(signal_server_port_));
+    ini_->SetBoolValue(section_, "torobyte_server_migrated", true);
+    persist_config_migration = true;
   }
   enable_autostart_ =
       ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
@@ -427,6 +442,7 @@ int ConfigCenter::Save() {
                     turn_mode_ != TURN_MODE::DISABLED);
   ini_->SetBoolValue(section_, "enable_srtp", true);
   ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
+  ini_->SetBoolValue(section_, "torobyte_server_migrated", true);
 
   ini_->SetValue(section_, "signaling_proxy", signaling_proxy_.c_str());
 
