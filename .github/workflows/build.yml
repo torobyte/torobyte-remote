@@ -1,4 +1,4 @@
-name: Build Torobyte Remote (macOS & Windows)
+name: Compilar Torobyte Remote (macOS y Windows)
 
 on:
   push:
@@ -44,7 +44,7 @@ env:
 
 jobs:
   prepare-version:
-    name: Resolve version & validate localization
+    name: Resolver versión y validar traducciones
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -107,7 +107,7 @@ jobs:
           echo "Desktop version: ${VERSION_NUM}"
 
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
+    name: Compilar macOS (${{ matrix.arch }})
     needs: prepare-version
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_macos }}
     runs-on: ${{ matrix.runner }}
@@ -126,8 +126,8 @@ jobs:
             package_script: ./apps/desktop/scripts/macos/pkg_x64.sh
           - arch: arm64
             binary_arch: arm64
-            runner: macos-26
-            cache-key: arm-macos26-min14
+            runner: macos-15
+            cache-key: arm-macos15-min14
             package_script: ./apps/desktop/scripts/macos/pkg_arm64.sh
 
     steps:
@@ -254,7 +254,7 @@ jobs:
           rm -rf "${RUNNER_TEMP:?}/crossdesk-macos-signing"
 
   build-windows:
-    name: Build Windows (${{ matrix.arch }})
+    name: Compilar Windows (${{ matrix.arch }})
     needs: prepare-version
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_windows }}
     strategy:
@@ -367,7 +367,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish GitHub Release
+    name: Publicar Release en GitHub
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [prepare-version, build-macos, build-windows]
     runs-on: ubuntu-24.04

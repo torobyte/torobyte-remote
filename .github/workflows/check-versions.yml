@@ -1,4 +1,4 @@
-name: Check component versions
+name: Verificar versiones de componentes
 
 on:
   push:
