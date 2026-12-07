@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Al arrastrar archivos, Torobyte Remote necesita consultar a Finder la ubicación de la carpeta de destino.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Permite a Torobyte Remote capturar el audio del sistema de este Mac para reproducirlo únicamente en el equipo de control.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Cuando activas el paso de micrófono en una sesión remota, Torobyte Remote envía el audio de tu micrófono al equipo remoto.</string>
+</dict>
+</plist>
