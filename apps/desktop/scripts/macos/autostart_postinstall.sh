@@ -2,7 +2,15 @@
 # Only run the installed binary on the live system volume. Use each user's
 # identity to read their settings and update their own LaunchAgent.
 [[ "${3:-}" == / ]] || exit 0
-executable="${2%/}/Torobyte Remote.app/Contents/MacOS/CrossDesk"
+executable=""
+for candidate in \
+    "${2%/}/Torobyte Remote Host.app/Contents/MacOS/CrossDesk" \
+    "${2%/}/Torobyte Remote.app/Contents/MacOS/CrossDesk"; do
+    if [[ -x "$candidate" ]]; then
+        executable="$candidate"
+        break
+    fi
+done
 [[ -x "$executable" ]] || exit 0
 while read -r account uid; do
     [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 500 && "$account" != nobody ]] || continue

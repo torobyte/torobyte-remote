@@ -10,7 +10,11 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "crossdesk_debug.manifest"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "crossdesk.manifest"
 #endif
 
+#if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
+#define CROSSDESK_FILE_DESCRIPTION "Torobyte Remote Host"
+#else
 #define CROSSDESK_FILE_DESCRIPTION "Torobyte Remote"
+#endif
 #define CROSSDESK_ORIGINAL_FILENAME "CrossDesk.exe"
 
 #include "version_info.rcinc"

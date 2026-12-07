@@ -34,6 +34,12 @@ function setup_options_and_dependencies(enable_dependencies)
         set_description("Build CrossDesk as a portable package that stores data beside the executable")
     option_end()
 
+    option("TOROBYTE_HOST_ONLY")
+        set_default(false)
+        set_showmenu(true)
+        set_description("Build Torobyte Remote Host (host-only unattended client)")
+    option_end()
+
     -- Keep options discoverable when switching back from a CLI-only build.
     if enable_dependencies == false then
         return
@@ -47,6 +53,7 @@ function setup_options_and_dependencies(enable_dependencies)
     add_defines("USE_CUDA=" .. (is_config("USE_CUDA", true) and "1" or "0"))
     add_defines("USE_WAYLAND=" .. (is_config("USE_WAYLAND", true) and "1" or "0"))
     add_defines("USE_DRM=" .. (is_config("USE_DRM", true) and "1" or "0"))
+    add_defines("TOROBYTE_HOST_ONLY=" .. (is_config("TOROBYTE_HOST_ONLY", true) and "1" or "0"))
     if is_mode("debug") then
         add_defines("CROSSDESK_DEBUG", "SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG")
     else

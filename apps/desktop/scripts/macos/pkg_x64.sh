@@ -3,14 +3,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
-APP_NAME="torobyte-remote"
-APP_DISPLAY_NAME="Torobyte Remote"
+if [[ "${TOROBYTE_HOST_ONLY:-false}" == "true" || "${TOROBYTE_HOST_ONLY:-0}" == "1" ]]; then
+    APP_NAME="torobyte-remote-host"
+    APP_DISPLAY_NAME="Torobyte Remote Host"
+    IDENTIFIER="com.torobyte.remote.host"
+else
+    APP_NAME="torobyte-remote"
+    APP_DISPLAY_NAME="Torobyte Remote"
+    IDENTIFIER="com.torobyte.remote"
+fi
 EXECUTABLE_NAME="CrossDesk"
 EXECUTABLE_PATH="${PROJECT_ROOT}/build/macosx/x86_64/release/crossdesk"
 PLATFORM="macos"
 ARCH="x64"
 BINARY_ARCH="x86_64"
-IDENTIFIER="com.torobyte.remote"
 ICON_PATH="${PROJECT_ROOT}/apps/desktop/resources/macos/crossdesk.icns"
 MACOS_MIN_VERSION="14.0"
 
@@ -161,10 +167,10 @@ cat > build_pkg_resources/welcome.html <<EOF
 </head>
 <body>
     <h1>Bienvenido a la instalación de ${INSTALLER_TITLE}</h1>
-    <p>Torobyte Remote requiere macOS ${MACOS_MIN_VERSION} o posterior y se instalará en la carpeta Aplicaciones.</p>
+    <p>${APP_DISPLAY_NAME} requiere macOS ${MACOS_MIN_VERSION} o posterior y se instalará en la carpeta Aplicaciones.</p>
     <p>El instalador incluye un micrófono virtual integrado. Para usar el micrófono del equipo de control en este Mac, selecciona CrossDesk Microphone en tus aplicaciones de reuniones o grabación.</p>
-    <p>Al abrirlo por primera vez, Torobyte Remote te guiará para conceder los permisos necesarios en Ajustes del Sistema (Accesibilidad, Grabación de pantalla y Audio del sistema).</p>
-    <p>Al finalizar la instalación, abre Torobyte Remote desde la carpeta Aplicaciones.</p>
+    <p>Al abrirlo por primera vez, ${APP_DISPLAY_NAME} te guiará para conceder los permisos necesarios en Ajustes del Sistema (Accesibilidad, Grabación de pantalla y Audio del sistema).</p>
+    <p>Al finalizar la instalación, abre ${APP_DISPLAY_NAME} desde la carpeta Aplicaciones.</p>
 </body>
 </html>
 EOF

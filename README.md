@@ -58,6 +58,8 @@ Descarga el paquete correspondiente a tu sistema operativo desde la sección de 
 | **Windows 10** | 32 bits (`x86`) | `torobyte-remote-win-x86-portable-*.zip` | Versión portable 32 bits |
 | **macOS 14.0+** | Apple Silicon (`arm64` — M1/M2/M3/M4) | `torobyte-remote-macos-arm64-*.pkg` | Instalador `.pkg` nativo para Mac con chip Apple |
 | **macOS 14.0+** | Intel (`x64`) | `torobyte-remote-macos-x64-*.pkg` | Instalador `.pkg` para Mac con procesador Intel |
+| **Windows 10 / 11 (Host)** | 64 / 32 bits | `torobyte-remote-host-win-x64-*.exe` | **Torobyte Remote Host** (solo recepción de soporte, inicio automático y logo Torobyte) |
+| **macOS 14.0+ (Host)** | Apple Silicon / Intel | `torobyte-remote-host-macos-arm64-*.pkg` | **Torobyte Remote Host** (solo recepción de soporte, inicio automático y logo Torobyte) |
 
 ### Notas importantes en el primer inicio
 

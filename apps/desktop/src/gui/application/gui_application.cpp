@@ -1926,6 +1926,13 @@ void GuiApplication::InitializeUi() {
   // Set this only at startup so dismissing the notice lasts until exit.
   ui_->main->set_wayland_notice_open(is_wayland_session);
 #endif
+  ui_->main->set_host_only_mode(
+#if TOROBYTE_HOST_ONLY
+      true
+#else
+      false
+#endif
+  );
   ui_->main->set_release_note_blocks(ui_->release_note_blocks_model);
   RegisterFontAwesome(ui_->main->window());
   ui_->main->set_recent_connections(ui_->recent_model);
@@ -2081,23 +2088,34 @@ void GuiApplication::InitializeSystemTray() {
   auto exit_app = [this] {
     exit_ = true;
   };
+#if TOROBYTE_HOST_ONLY
+  constexpr const char* kTrayTooltip = "Torobyte Remote Host";
+#if _WIN32
+  constexpr const wchar_t* kTrayTooltipWide = L"Torobyte Remote Host";
+#endif
+#else
+  constexpr const char* kTrayTooltip = "Torobyte Remote";
+#if _WIN32
+  constexpr const wchar_t* kTrayTooltipWide = L"Torobyte Remote";
+#endif
+#endif
 #if _WIN32
   ui_->tray = std::make_unique<WinTray>(
       std::move(show_window), std::move(hide_window),
       std::move(open_settings), std::move(exit_app), LoadSlintTrayIcon(),
-      L"Torobyte Remote", localization_language_index_);
+      kTrayTooltipWide, localization_language_index_);
 #elif defined(__APPLE__)
   ui_->tray = std::make_unique<MacTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
-      std::move(exit_app), "Torobyte Remote", localization_language_index_);
+      std::move(exit_app), kTrayTooltip, localization_language_index_);
 #elif defined(__OHOS__)
   ui_->tray = std::make_unique<HarmonyTray>(
       std::move(show_window), std::move(hide_window), std::move(open_settings),
-      std::move(exit_app), "Torobyte Remote", localization_language_index_);
+      std::move(exit_app), kTrayTooltip, localization_language_index_);
 #elif (defined(__linux__) && !defined(__OHOS__))
   ui_->tray = std::make_unique<LinuxTray>(
       std::move(show_window), std::move(hide_window),
-      std::move(open_settings), std::move(exit_app), "Torobyte Remote",
+      std::move(open_settings), std::move(exit_app), kTrayTooltip,
       localization_language_index_);
 #endif
 #endif
@@ -2665,6 +2683,36 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
   });
   BindTrustedDeviceCallbacks(gallery_window);
+  main->on_toggle_host_autostart([this, main](bool enabled) {
+#if !defined(__OHOS__)
+    if (!config_center_) return;
+#ifdef _WIN32
+    std::string autostart_error;
+    const bool ok = SetGuiAutostart(enabled, autostart_error);
+#else
+    const bool ok = config_center_->SetAutostart(enabled) == 0;
+#endif
+    enable_autostart_ = config_center_->IsEnableAutostart();
+    enable_autostart_last_ = enable_autostart_;
+    for (const auto& window : {ui_->main, ui_->wall}) {
+      window->set_autostart_enabled(enable_autostart_);
+    }
+    if (!ok) {
+#ifdef _WIN32
+      const auto& translated = localization::Literal(autostart_error, localization_language_index_);
+      main->set_autostart_warning(UiText(translated.empty() ? autostart_error : translated));
+#else
+      main->set_autostart_warning(UiText(
+          localization::Literal("保存失败，请重试", localization_language_index_)));
+#endif
+    } else {
+      main->set_autostart_warning("");
+    }
+#else
+    (void)enabled;
+    (void)main;
+#endif
+  });
   main->on_save_settings([this, main] {
     return SaveSettingsFromUi(main->get_gallery_mode());
   });

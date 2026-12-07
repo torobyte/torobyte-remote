@@ -5,13 +5,21 @@
 !define /ifndef APP_BUILD_DIR "..\..\..\..\build\windows\${TARGET_ARCH}\release"
 
 ; Installer initial constants
+!ifdef HOST_ONLY
+!define PRODUCT_NAME "Torobyte Remote Host"
+!define APP_NAME "Torobyte Remote Host"
+!define UNINSTALL_REG_KEY "TorobyteRemoteHost"
+!define OUTFILE_PREFIX "torobyte-remote-host"
+!else
 !define PRODUCT_NAME "Torobyte Remote"
+!define APP_NAME "Torobyte Remote"
+!define UNINSTALL_REG_KEY "TorobyteRemote"
+!define OUTFILE_PREFIX "torobyte-remote"
+!endif
 !define PRODUCT_VERSION "${VERSION}"
 !define PRODUCT_VERSION_NUMERIC "${VERSION_NUMERIC}"
 !define PRODUCT_PUBLISHER "Torobyte"
 !define PRODUCT_WEB_SITE "https://torobyte.com/"
-!define APP_NAME "Torobyte Remote"
-!define UNINSTALL_REG_KEY "TorobyteRemote"
 !define UNLOCK_CLSID "{FBEC31A3-7425-4EB0-9A95-C0F61B79CF3A}"
 !define UNLOCK_PROVIDER "Software\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${UNLOCK_CLSID}"
 !define UNLOCK_COM "Software\Classes\CLSID\${UNLOCK_CLSID}"
@@ -72,19 +80,19 @@ Function .onInit
 FunctionEnd
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "torobyte-remote-win-${TARGET_ARCH}-${PRODUCT_VERSION}.exe"
+OutFile "${OUTFILE_PREFIX}-win-${TARGET_ARCH}-${PRODUCT_VERSION}.exe"
 VIProductVersion "${PRODUCT_VERSION_NUMERIC}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "CompanyName" "Torobyte"
-VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de Torobyte Remote"
+VIAddVersionKey /LANG=${LANG_SPANISH} "FileDescription" "Instalador de ${PRODUCT_NAME}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "LegalCopyright" "Copyright (C) Torobyte / CrossDesk contributors (GPL-3.0)"
-VIAddVersionKey /LANG=${LANG_SPANISH} "OriginalFilename" "torobyte-remote-win-${TARGET_ARCH}-${PRODUCT_VERSION}.exe"
+VIAddVersionKey /LANG=${LANG_SPANISH} "OriginalFilename" "${OUTFILE_PREFIX}-win-${TARGET_ARCH}-${PRODUCT_VERSION}.exe"
 VIAddVersionKey /LANG=${LANG_SPANISH} "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey /LANG=${LANG_SPANISH} "ProductVersion" "${PRODUCT_VERSION}"
 !if "${TARGET_ARCH}" == "x64"
-    InstallDir "$PROGRAMFILES64\Torobyte Remote"
+    InstallDir "$PROGRAMFILES64\${PRODUCT_NAME}"
 !else
-    InstallDir "$PROGRAMFILES\Torobyte Remote"
+    InstallDir "$PROGRAMFILES\${PRODUCT_NAME}"
 !endif
 InstallDirRegKey HKCU "Software\${PRODUCT_NAME}" "InstallDir"
 ShowInstDetails show

@@ -315,6 +315,35 @@ jobs:
           path: torobyte-remote-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
           if-no-files-found: error
 
+      - name: Build and package Torobyte Remote Host (.pkg)
+        run: |
+          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false --TOROBYTE_HOST_ONLY=true -vyD
+          xmake b -vy crossdesk
+          TOROBYTE_HOST_ONLY=true ${{ matrix.package_script }} ${VERSION_NUM}
+
+      - name: Verify packaged Host app
+        shell: bash
+        run: |
+          PACKAGE_FILE="${GITHUB_WORKSPACE}/torobyte-remote-host-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg"
+          VERIFY_DIR="$(mktemp -d "${RUNNER_TEMP}/torobyte-host-macos-pkg.XXXXXX")"
+          trap 'rm -rf "${VERIFY_DIR}"' EXIT
+
+          pkgutil --expand-full "${PACKAGE_FILE}" "${VERIFY_DIR}/expanded"
+          APP_PATH="$(find "${VERIFY_DIR}/expanded" -type d -name 'Torobyte Remote Host.app' -print -quit)"
+          if [[ -z "${APP_PATH}" ]]; then
+            echo "Torobyte Remote Host.app is missing from ${PACKAGE_FILE}" >&2
+            exit 1
+          fi
+
+          ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "${{ matrix.binary_arch }}" "${{ steps.xcode.outputs.sdk_version }}"
+
+      - name: Upload macOS Host artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: torobyte-remote-host-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}
+          path: torobyte-remote-host-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
+          if-no-files-found: error
+
       - name: Remove macOS signing credentials
         if: always() && env.MACOS_SIGNING_REQUIRED == 'true'
         shell: bash
@@ -408,11 +437,24 @@ jobs:
           if ($env:WINDOWS_ARCH -eq 'x64') {
             $amfArgs += "--AMD_AMF_SDK_DIR=$env:AMD_AMF_SDK_DIR"
           }
-          xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=true --USE_CUDA=$env:USE_CUDA @amfArgs -y
+          xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=true --TOROBYTE_HOST_ONLY=false --USE_CUDA=$env:USE_CUDA @amfArgs -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH -Portable
+
+      - name: Build and package Windows Host installer (.exe)
+        shell: pwsh
+        run: |
+          $amfArgs = @()
+          if ($env:WINDOWS_ARCH -eq 'x64') {
+            $amfArgs += "--AMD_AMF_SDK_DIR=$env:AMD_AMF_SDK_DIR"
+          }
+          xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=false --TOROBYTE_HOST_ONLY=true --USE_CUDA=$env:USE_CUDA @amfArgs -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          xmake b -vy crossdesk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH -HostOnly
 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v6
@@ -426,6 +468,13 @@ jobs:
         with:
           name: torobyte-remote-win-${{ matrix.arch }}-portable-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-remote-win-${{ matrix.arch }}-portable-${{ env.VERSION_NUM }}.zip
+          if-no-files-found: error
+
+      - name: Upload Windows Host installer artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: torobyte-remote-host-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}
+          path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-remote-host-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.exe
           if-no-files-found: error
 
   release:
@@ -456,8 +505,12 @@ jobs:
 
             Compilación personalizada en español preconfigurada para `remoto.torobyte.com:9099`, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
 
-            ### Descargas incluidas
+            ### Descargas incluidas — Torobyte Remote (completo)
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`
             - **macOS (Intel):** `torobyte-remote-macos-x64-*.pkg`
             - **Windows 64 bits (instalador y portable):** `torobyte-remote-win-x64-*.exe` / `.zip`
             - **Windows 32 bits (instalador y portable):** `torobyte-remote-win-x86-*.exe` / `.zip`
+
+            ### Descargas incluidas — Torobyte Remote Host (solo anfitrión para clientes)
+            - **macOS (Apple Silicon / Intel):** `torobyte-remote-host-macos-arm64-*.pkg` / `x64-*.pkg`
+            - **Windows (64 / 32 bits):** `torobyte-remote-host-win-x64-*.exe` / `x86-*.exe`

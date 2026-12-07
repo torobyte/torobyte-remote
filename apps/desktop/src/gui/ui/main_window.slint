@@ -477,7 +477,7 @@ component PasswordInput inherits FlatSurface {
 
 export component MainWindow inherits Window {
     title: root.window-title;
-    out property <string> window-title: root.gallery-mode ? "Torobyte Remote " + GalleryStrings.texts[54] : "Torobyte Remote";
+    out property <string> window-title: root.gallery-mode ? "Torobyte Remote " + GalleryStrings.texts[54] : root.host-only-mode ? "Torobyte Remote Host" : "Torobyte Remote";
     icon: @image-url("../../../resources/linux/crossdesk_256x256.png");
     preferred-width: root.minimum-window-width;
     preferred-height: root.minimum-window-height;
@@ -491,6 +491,8 @@ export component MainWindow inherits Window {
 
     // Fixed role for this window instance; opening DeskHub creates another window.
     in property <bool> gallery-mode: false;
+    in property <bool> host-only-mode: false;
+    callback toggle-host-autostart(bool);
     in-out property <bool> gallery-simplified: false;
     changed gallery-simplified => {
         root.reset-gallery-transient();
@@ -590,9 +592,10 @@ export component MainWindow inherits Window {
     in property <bool> window-active: true;
     private property <length> titlebar-height:
         root.custom-titlebar && !root.gallery-fullscreen ? LinuxTitlebarStyle.height : 0px;
-    out property <length> minimum-window-width: 640px;
+    out property <length> minimum-window-width: root.host-only-mode ? 440px : 640px;
     out property <length> minimum-window-height:
-        (root.gallery-mode ? 448px : 472px + config-notice.height) + root.titlebar-height;
+        (root.host-only-mode ? 442px + config-notice.height
+            : (root.gallery-mode ? 448px : 472px + config-notice.height)) + root.titlebar-height;
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
     in-out property <bool> controller-panel-open: false;
@@ -1415,7 +1418,7 @@ export component MainWindow inherits Window {
             toggled(lan) => { root.select-connection-mode(lan); }
         }
         open-gallery-button := WorkbenchButton {
-            visible: !root.gallery-mode;
+            visible: !root.gallery-mode && !root.host-only-mode;
             x: connection-mode-switch.visible ? connection-mode-switch.x + connection-mode-switch.width + 8px : 20px;
             y: connection-mode-switch.y;
             width: 80px; height: 28px;
@@ -1494,14 +1497,41 @@ export component MainWindow inherits Window {
 
         Rectangle {
             y: 0px; height: parent.height - 28px; visible: !root.gallery-mode;
+        // Branded Torobyte header shown in Host-only mode.
+        if root.host-only-mode: WorkbenchCard {
+            x: 20px; y: 40px; width: parent.width - 40px; height: 74px;
+            Image {
+                x: 16px; y: 12px; width: parent.width - 120px; height: 50px;
+                source: @image-url("icons/torobyte-logo.png");
+                image-fit: contain;
+                horizontal-alignment: left;
+                accessible-role: none;
+            }
+            Rectangle {
+                x: parent.width - 88px; y: 23px; width: 72px; height: 28px;
+                border-radius: 14px;
+                background: #e8f3ff;
+                border-width: 1px;
+                border-color: #93c5fd;
+                Text {
+                    text: "HOST";
+                    color: #0066b3;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
         // Two balanced cards keep identity and connection actions distinct.
         Rectangle {
-            x: 20px; y: 40px; width: parent.width - 40px; height: 208px;
+            x: 20px; y: root.host-only-mode ? 124px : 40px; width: parent.width - 40px; height: 208px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
             local-card := WorkbenchCard {
                 x: 0px; y: 0px;
-                width: (parent.width - 16px) / 2; height: parent.height;
+                width: root.host-only-mode ? parent.width : (parent.width - 16px) / 2; height: parent.height;
                 Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
                 local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted-text; vertical-alignment: top; }
@@ -1758,6 +1788,7 @@ export component MainWindow inherits Window {
                 }
             }
             WorkbenchCard {
+                visible: !root.host-only-mode;
                 x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
                 Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
@@ -1811,8 +1842,24 @@ export component MainWindow inherits Window {
             }
         }
 
+        // Direct autostart switch in Host-only mode.
+        if root.host-only-mode: WorkbenchCard {
+            x: 20px; y: 344px; width: parent.width - 40px; height: 52px;
+            SettingsToggleRow {
+                x: 4px; y: (parent.height - self.height) / 2;
+                width: parent.width - 8px;
+                label: UiStrings.autostart;
+                divider: false;
+                toggle-on-click: false;
+                checked: root.autostart-enabled;
+                enabled: root.autostart-available && !root.settings-session-active;
+                clicked => { root.toggle-host-autostart(!root.autostart-enabled); }
+            }
+        }
+
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
+            visible: !root.host-only-mode;
             y: 260px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
@@ -3796,7 +3843,7 @@ export component MainWindow inherits Window {
             width: min(480px, parent.width - 40px);
             height: min(416px, parent.height - 32px);
             title: UiStrings.release-notes;
-            header-status: "Torobyte Remote " + root.current-version;
+            header-status: (root.host-only-mode ? "Torobyte Remote Host " : "Torobyte Remote ") + root.current-version;
             close-label: MessageStrings.close;
             close => { root.dismiss-release-welcome(); }
             VerticalLayout {
@@ -3923,7 +3970,7 @@ export component MainWindow inherits Window {
                                 image-fit: contain;
                             }
                             Text {
-                                text: "Torobyte Remote"; font-size: 16px; font-weight: 600;
+                                text: root.host-only-mode ? "Torobyte Remote Host" : "Torobyte Remote"; font-size: 16px; font-weight: 600;
                                 color: WorkbenchStyle.text; vertical-alignment: center;
                             }
                             Text {

@@ -4,6 +4,7 @@ param(
   [ValidateSet("x64", "x86")]
   [string]$Arch = "x64",
   [switch]$Portable,
+  [switch]$HostOnly,
   [string]$BuildRoot = (Join-Path $PSScriptRoot "..\..\..\..\build")
 )
 
@@ -67,6 +68,9 @@ $application = Get-Item -LiteralPath (Join-Path $releaseDir "CrossDesk.exe")
 if (($application.VersionInfo.FileDescription -eq "Torobyte Remote Portable") -ne $Portable.IsPresent) {
   throw "The CrossDesk build in $releaseDir does not match the requested package type."
 }
+if ($HostOnly -and $application.VersionInfo.FileDescription -ne "Torobyte Remote Host") {
+  throw "Expected a Torobyte Remote Host build in $releaseDir (found: $($application.VersionInfo.FileDescription))."
+}
 
 # Check the application and runtime DLLs, not the NSIS bootstrap or the
 # virtual display driver bundle (which deliberately contains both architectures).
@@ -112,8 +116,16 @@ if ($Portable) {
 
 Push-Location $scriptDir
 try {
-  & makensis "/DVERSION=$normalizedVersion" "/DVERSION_NUMERIC=$windowsVersion" `
-    "/DTARGET_ARCH=$Arch" "/DAPP_BUILD_DIR=$releaseDir" "nsis_script.nsi"
+  $nsisArgs = @(
+    "/DVERSION=$normalizedVersion",
+    "/DVERSION_NUMERIC=$windowsVersion",
+    "/DTARGET_ARCH=$Arch",
+    "/DAPP_BUILD_DIR=$releaseDir"
+  )
+  if ($HostOnly) {
+    $nsisArgs += "/DHOST_ONLY=1"
+  }
+  & makensis @nsisArgs "nsis_script.nsi"
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
