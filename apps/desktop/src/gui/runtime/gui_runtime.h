@@ -271,6 +271,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   void SendHostChatMessage(const std::string& text);
   void SendControllerChatMessage(const std::shared_ptr<RemoteSession>& props,
                                  const std::string& text);
+  void PersistChatHistoryEntry(const std::string& peer_id,
+                               const std::string& sender_id,
+                               const std::string& recipient_id,
+                               const std::string& sender_name,
+                               const std::string& text,
+                               int64_t created_at,
+                               int64_t server_id = 0);
+  void LoadPeerChatHistoryIntoSession(const std::shared_ptr<RemoteSession>& props);
   void SendSessionControlJson(const std::shared_ptr<RemoteSession>& props,
                               const nlohmann::json& payload);
   void HandleRemotePrinterCommand(const std::string& remote_id,
@@ -313,12 +321,19 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::string text;
     std::string timestamp;
     bool from_local = false;
+    int64_t server_id = 0;
+    int64_t created_at = 0;
   };
   std::mutex host_chat_mutex_;
   std::vector<HostChatMessage> host_chat_messages_;
   std::string host_chat_peer_id_;
+  std::string host_chat_peer_name_;
   bool host_chat_open_requested_ = false;
   uint64_t host_chat_revision_ = 0;
+  int64_t chat_relay_last_id_ = 0;
+  bool chat_relay_seeded_ = false;
+  std::atomic<bool> chat_relay_polling_{false};
+  std::chrono::steady_clock::time_point last_chat_relay_poll_{};
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;

@@ -179,6 +179,9 @@ private:
   void RefreshAddressBook();
   void RenderAddressBook();
   void ConnectFromAddressBook(int64_t device_row_id);
+  void OpenStandaloneChat(const std::string &raw_peer_id,
+                          const std::string &peer_label);
+  void PollChatRelayIfNeeded(bool force = false);
   void SyncAccountMainBadge();
   std::pair<std::string, int> ActiveAccountServer() const;
   void DisconnectSession(const std::string &remote_id);

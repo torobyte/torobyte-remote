@@ -559,6 +559,7 @@ export component MainWindow inherits Window {
     callback ab-select-folder(int);
     callback ab-search-changed(string);
     callback ab-connect-device(int);
+    callback open-peer-chat(string, string);
     callback ab-toggle-favorite(int, bool);
     callback ab-save-folder(int, string);
     callback ab-confirm-delete(string, int);
@@ -1782,8 +1783,12 @@ export component MainWindow inherits Window {
                     nav-upd-t := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
-                            root.check-for-updates();
-                            root.about-open = true;
+                            if root.update-available {
+                                root.update-open = true;
+                            } else {
+                                root.check-for-updates();
+                                root.about-open = true;
+                            }
                         }
                     }
                 }
@@ -1990,6 +1995,7 @@ export component MainWindow inherits Window {
             select-folder(id) => { root.ab-select-folder(id); }
             search-changed(q) => { root.ab-search-changed(q); }
             connect-device(id) => { root.ab-connect-device(id); }
+            chat-device(did, name) => { root.open-peer-chat(did, name); }
             toggle-favorite(id, fav) => { root.ab-toggle-favorite(id, fav); }
             save-folder(id, name) => { root.ab-save-folder(id, name); }
             confirm-delete(kind, id) => { root.ab-confirm-delete(kind, id); }
@@ -2343,11 +2349,18 @@ export component MainWindow inherits Window {
                     font-size: 11px; color: root.connection-input-error != "" ? #be3d42 : WorkbenchStyle.muted-text; wrap: word-wrap;
                 }
                 WorkbenchButton {
-                    x: 16px; y: 158px; width: parent.width - 32px; height: 36px;
+                    x: 16px; y: 158px; width: root.lan-mode ? (parent.width - 32px) : (parent.width - 116px); height: 36px;
                     primary: true;
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.submit-connection(); }
+                }
+                if !root.lan-mode: WorkbenchButton {
+                    x: parent.width - 92px; y: 158px; width: 76px; height: 36px;
+                    icon: FontAwesomeIcons.comment;
+                    text: "Chat";
+                    enabled: root.remote-id-input != "";
+                    clicked => { root.open-peer-chat(root.remote-id-input, ""); }
                 }
             }
         }
@@ -2699,6 +2712,7 @@ export component MainWindow inherits Window {
                                 ];
                                 private property <[GalleryMenuItem]> outgoing-actions: [
                                     {label: root.is-english ? "Save to Devices" : "Guardar en Equipos", enabled: !connection.lan},
+                                    {label: root.is-english ? "Open Chat" : "Abrir chat", enabled: !connection.lan},
                                     {label: GalleryStrings.texts[35], enabled: true},
                                     {label: GalleryStrings.texts[30], enabled: !connection.lan},
                                     {label: GalleryStrings.texts[251], enabled: true},
@@ -2710,15 +2724,17 @@ export component MainWindow inherits Window {
                                 items: connection.incoming ? self.incoming-actions : self.outgoing-actions;
                                 item-icons: connection.incoming
                                     ? [FontAwesomeIcons.pen, FontAwesomeIcons.trash-can]
-                                    : [FontAwesomeIcons.star, FontAwesomeIcons.pen, FontAwesomeIcons.tags,
+                                    : [FontAwesomeIcons.star, FontAwesomeIcons.comment, FontAwesomeIcons.pen, FontAwesomeIcons.tags,
                                        FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.trash-can];
-                                destructive-index: connection.incoming ? 1 : 5;
+                                destructive-index: connection.incoming ? 1 : 6;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
                                     root.copy-feedback = CopyFeedback.idle;
                                     if !connection.incoming && action == 0 {
                                         root.add-recent-to-addressbook(connection.remote-id, connection.display-name);
-                                    } else if (connection.incoming && action == 0) || (!connection.incoming && action == 1) {
+                                    } else if !connection.incoming && action == 1 {
+                                        root.open-peer-chat(connection.remote-id, connection.display-name);
+                                    } else if (connection.incoming && action == 0) || (!connection.incoming && action == 2) {
                                         root.alias-remote-id = connection.remote-id;
                                         root.alias-input = connection.display-name;
                                         root.alias-open = true;
@@ -2726,11 +2742,11 @@ export component MainWindow inherits Window {
                                         root.delete-remote-id = connection.remote-id;
                                         root.delete-from-gallery = false;
                                         root.delete-open = true;
-                                    } else if (action == 3 || action == 4) && !connection.incoming {
-                                        root.edit-lock-password = action == 4;
+                                    } else if (action == 4 || action == 5) && !connection.incoming {
+                                        root.edit-lock-password = action == 5;
                                         root.password-device-name = connection.display-name;
                                         root.password-device-id = connection.remote-id;
-                                    } else if action == 2 && !connection.incoming {
+                                    } else if action == 3 && !connection.incoming {
                                         root.open-device-groups(connection.remote-id, connection.display-name, connection.endpoint);
                                     }
                                 }
@@ -4778,18 +4794,6 @@ export component MainWindow inherits Window {
                             title: AboutStrings.software-license;
                             detail: "GPL v3";
                             clicked => { root.about-component-index = 0; root.about-page = AboutPage.component; }
-                        }
-                        AboutRowSeparator { }
-                        AboutNavigationRow {
-                            grouped: true;
-                            title: AboutStrings.components;
-                            clicked => { root.about-page = AboutPage.components; }
-                        }
-                        AboutRowSeparator { }
-                        AboutNavigationRow {
-                            grouped: true;
-                            title: AboutStrings.source;
-                            clicked => { root.about-page = AboutPage.source; }
                         }
                     }
                 }

@@ -224,6 +224,7 @@ export component AddressBookPanel inherits Rectangle {
     callback select-folder(int);
     callback search-changed(string);
     callback connect-device(int);
+    callback chat-device(string, string);
     callback toggle-favorite(int, bool);
     callback save-folder(int, string);
     callback confirm-delete(string, int);
@@ -1034,6 +1035,11 @@ export component AddressBookPanel inherits Rectangle {
                                             text: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
                                         }
+                                        AbButton {
+                                            height: 26px; font-size: 11px;
+                                            text: "Chat";
+                                            clicked => { root.chat-device(dev.device-id, dev.name); }
+                                        }
                                         if dev.can-edit: AbButton {
                                             height: 26px; font-size: 11px;
                                             text: "Editar";
@@ -1161,6 +1167,11 @@ export component AddressBookPanel inherits Rectangle {
                                             primary: true; height: 28px; font-size: 11px;
                                             text: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
+                                        }
+                                        AbButton {
+                                            height: 28px; font-size: 11px;
+                                            text: "Chat";
+                                            clicked => { root.chat-device(dev.device-id, dev.name); }
                                         }
                                         if dev.can-edit: AbButton {
                                             height: 28px; font-size: 11px;

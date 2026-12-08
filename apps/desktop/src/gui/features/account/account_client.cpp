@@ -444,4 +444,192 @@ std::string TranslateErrorSpanish(const ApiError& error) {
   return "No se pudo completar la operación (" + error.code + ").";
 }
 
+namespace {
+constexpr int64_t kChatRetentionSeconds = 15LL * 24 * 3600;
+
+int64_t NowEpochSeconds() {
+  return std::chrono::duration_cast<std::chrono::seconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+std::string NormalizeDigits9(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (unsigned char c : raw) {
+    if (c >= '0' && c <= '9') out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+
+std::filesystem::path ChatHistoryDir(const std::string& cache_path) {
+  return std::filesystem::path(cache_path) / "chat_history";
+}
+}  // namespace
+
+std::optional<RelayChatMessage> SendChatRelay(
+    const std::string& host, int port, const std::string& sender_id,
+    const std::string& recipient_id, const std::string& sender_name,
+    const std::string& text) {
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"sender_id", NormalizeDigits9(sender_id)},
+      {"recipient_id", NormalizeDigits9(recipient_id)},
+      {"sender_name", sender_name},
+      {"text", text},
+  };
+  auto res = cli.Post("/api/account/chat/send", body.dump(), "application/json");
+  if (!res || res->status != 200) return std::nullopt;
+  try {
+    const auto j = nlohmann::json::parse(res->body);
+    if (!j.contains("message") || !j["message"].is_object()) return std::nullopt;
+    const auto& m = j["message"];
+    RelayChatMessage rec;
+    rec.id = m.value("id", int64_t{0});
+    rec.sender_id = m.value("sender_id", std::string{});
+    rec.recipient_id = m.value("recipient_id", std::string{});
+    rec.sender_name = m.value("sender_name", std::string{});
+    rec.text = m.value("text", std::string{});
+    rec.created_at = m.value("created_at", NowEpochSeconds());
+    return rec;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+ChatPollResponse PollChatRelay(const std::string& host, int port,
+                               const std::string& my_id,
+                               const std::string& peer_id, int64_t since_id) {
+  ChatPollResponse out;
+  auto cli = MakeClient(host, port);
+  cli.set_read_timeout(6);
+  nlohmann::json body = {
+      {"my_id", NormalizeDigits9(my_id)},
+      {"peer_id", NormalizeDigits9(peer_id)},
+      {"since_id", since_id},
+  };
+  auto res = cli.Post("/api/account/chat/poll", body.dump(), "application/json");
+  if (!res) {
+    out.error.code = "network_error";
+    return out;
+  }
+  if (res->status != 200) {
+    out.error.http_status = res->status;
+    out.error.code = "http_" + std::to_string(res->status);
+    return out;
+  }
+  try {
+    const auto j = nlohmann::json::parse(res->body);
+    if (j.contains("messages") && j["messages"].is_array()) {
+      for (const auto& m : j["messages"]) {
+        if (!m.is_object()) continue;
+        RelayChatMessage rec;
+        rec.id = m.value("id", int64_t{0});
+        rec.sender_id = m.value("sender_id", std::string{});
+        rec.recipient_id = m.value("recipient_id", std::string{});
+        rec.sender_name = m.value("sender_name", std::string{});
+        rec.text = m.value("text", std::string{});
+        rec.created_at = m.value("created_at", int64_t{0});
+        if (!rec.text.empty()) out.messages.push_back(std::move(rec));
+      }
+    }
+    out.ok = true;
+  } catch (...) {
+    out.error.code = "invalid_json";
+  }
+  return out;
+}
+
+std::vector<RelayChatMessage> LoadLocalChatHistory(
+    const std::string& cache_path, const std::string& raw_peer_id) {
+  std::vector<RelayChatMessage> result;
+  const std::string peer_id = NormalizeDigits9(raw_peer_id);
+  if (cache_path.empty() || peer_id.size() != 9) return result;
+  const auto file = ChatHistoryDir(cache_path) / (peer_id + ".json");
+  std::ifstream in(file, std::ios::binary);
+  if (!in) return result;
+  const int64_t cutoff = NowEpochSeconds() - kChatRetentionSeconds;
+  bool pruned = false;
+  try {
+    nlohmann::json arr;
+    in >> arr;
+    if (!arr.is_array()) return result;
+    for (const auto& m : arr) {
+      if (!m.is_object()) continue;
+      RelayChatMessage rec;
+      rec.id = m.value("id", int64_t{0});
+      rec.sender_id = m.value("sender_id", std::string{});
+      rec.recipient_id = m.value("recipient_id", std::string{});
+      rec.sender_name = m.value("sender_name", std::string{});
+      rec.text = m.value("text", std::string{});
+      rec.created_at = m.value("created_at", int64_t{0});
+      if (rec.created_at > 0 && rec.created_at < cutoff) {
+        pruned = true;
+        continue;
+      }
+      if (!rec.text.empty()) result.push_back(std::move(rec));
+    }
+  } catch (...) {
+    return {};
+  }
+  if (pruned) {
+    SaveLocalChatHistory(cache_path, peer_id, result);
+  }
+  return result;
+}
+
+void SaveLocalChatHistory(const std::string& cache_path,
+                          const std::string& raw_peer_id,
+                          const std::vector<RelayChatMessage>& messages) {
+  const std::string peer_id = NormalizeDigits9(raw_peer_id);
+  if (cache_path.empty() || peer_id.size() != 9) return;
+  const int64_t cutoff = NowEpochSeconds() - kChatRetentionSeconds;
+  std::vector<RelayChatMessage> kept;
+  kept.reserve(messages.size());
+  for (const auto& m : messages) {
+    if (m.text.empty()) continue;
+    if (m.created_at > 0 && m.created_at < cutoff) continue;
+    kept.push_back(m);
+  }
+  if (kept.size() > 400) {
+    kept.erase(kept.begin(), kept.begin() + static_cast<ptrdiff_t>(kept.size() - 400));
+  }
+  const auto dir = ChatHistoryDir(cache_path);
+  const auto file = dir / (peer_id + ".json");
+  std::error_code ec;
+  if (kept.empty()) {
+    std::filesystem::remove(file, ec);
+    return;
+  }
+  std::filesystem::create_directories(dir, ec);
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto& m : kept) {
+    arr.push_back({
+        {"id", m.id},
+        {"sender_id", m.sender_id},
+        {"recipient_id", m.recipient_id},
+        {"sender_name", m.sender_name},
+        {"text", m.text},
+        {"created_at", m.created_at},
+    });
+  }
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  if (out) out << arr.dump();
+}
+
+void PruneAllExpiredChatHistory(const std::string& cache_path) {
+  if (cache_path.empty()) return;
+  const auto dir = ChatHistoryDir(cache_path);
+  std::error_code ec;
+  if (!std::filesystem::exists(dir, ec)) return;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (ec) break;
+    if (!entry.is_regular_file()) continue;
+    const auto stem = entry.path().stem().string();
+    if (stem.size() == 9) {
+      (void)LoadLocalChatHistory(cache_path, stem);
+    }
+  }
+}
+
 }  // namespace crossdesk::account

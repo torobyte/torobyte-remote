@@ -889,6 +889,7 @@ export component StreamWindow inherits Window {
     in property <bool> call-has-local-video: false;
     in property <image> call-remote-frame;
     in property <image> call-local-frame;
+    in property <int> call-bg-mode: 0;
     in property <string> call-status-text: "";
     in property <string> action-feedback-text: "";
     in property <int> guest-limit-seconds-left: -1;
@@ -907,6 +908,8 @@ export component StreamWindow inherits Window {
     callback end-call;
     callback toggle-call-mic;
     callback toggle-call-cam;
+    callback set-call-bg-mode(int);
+    callback pick-call-bg-image;
     callback remote-system-action(string);
     callback capture-screenshot;
     callback toggle-microphone;
@@ -3038,7 +3041,7 @@ export component StreamWindow inherits Window {
 
                 // Active Voice / Webcam Call panel
                 if root.call-state == 2: Rectangle {
-                    height: (root.call-has-remote-video || root.call-has-local-video ? 186px : 56px);
+                    height: (root.call-has-remote-video || root.call-has-local-video ? 186px : 56px) + (root.call-cam-enabled ? 32px : 0px);
                     background: #0b1220;
                     VerticalLayout {
                         padding: 8px; spacing: 6px;
@@ -3100,6 +3103,42 @@ export component StreamWindow inherits Window {
                                     color: white; horizontal-alignment: center; vertical-alignment: center;
                                 }
                                 TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
+                            }
+                        }
+                        if root.call-cam-enabled: HorizontalLayout {
+                            height: 26px; spacing: 6px; alignment: center;
+                            Rectangle {
+                                height: 24px; min-width: 62px; border-radius: 12px;
+                                background: root.call-bg-mode == 0 ? #0284c7 : #1e293b;
+                                border-width: 1px; border-color: root.call-bg-mode == 0 ? #38bdf8 : #334155;
+                                Text {
+                                    text: root.is-english ? "Normal" : "Normal";
+                                    color: white; font-size: 10px; font-weight: 600;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(0); } }
+                            }
+                            Rectangle {
+                                height: 24px; min-width: 78px; border-radius: 12px;
+                                background: root.call-bg-mode == 1 ? #0284c7 : #1e293b;
+                                border-width: 1px; border-color: root.call-bg-mode == 1 ? #38bdf8 : #334155;
+                                Text {
+                                    text: root.is-english ? "Blur BG" : "Desenfocar";
+                                    color: white; font-size: 10px; font-weight: 600;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(1); } }
+                            }
+                            Rectangle {
+                                height: 24px; min-width: 76px; border-radius: 12px;
+                                background: root.call-bg-mode == 2 ? #0284c7 : #1e293b;
+                                border-width: 1px; border-color: root.call-bg-mode == 2 ? #38bdf8 : #334155;
+                                Text {
+                                    text: root.is-english ? "BG Image..." : "Fondo...";
+                                    color: white; font-size: 10px; font-weight: 600;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pick-call-bg-image(); } }
                             }
                         }
                     }

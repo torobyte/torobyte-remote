@@ -240,10 +240,14 @@ void DownloadPackage(const Artifact& artifact, const fs::path& destination,
     path = url.substr(slash);
   };
   auto is_allowed_host = [](const std::string& origin) {
-    return origin == "https://github.com" ||
-           origin == "https://objects.githubusercontent.com" ||
-           origin == "https://release-assets.githubusercontent.com" ||
-           origin == "https://downloads.crossdesk.cn";
+    if (origin == "https://github.com" ||
+        origin == "https://downloads.crossdesk.cn") {
+      return true;
+    }
+    constexpr std::string_view kSuffix = ".githubusercontent.com";
+    return origin.rfind("https://", 0) == 0 &&
+           origin.size() > 8 + kSuffix.size() &&
+           origin.compare(origin.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0;
   };
 
   std::string current_url = artifact.url;

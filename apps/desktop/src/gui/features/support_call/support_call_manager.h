@@ -21,6 +21,12 @@ struct WebcamFrameRgb {
   uint64_t sequence = 0;
 };
 
+enum class VideoBgMode : int {
+  None = 0,
+  Blur = 1,
+  CustomImage = 2,
+};
+
 // Full-duplex 16 kHz G.711 u-law voice + 192x144 RGB24 webcam call manager
 // backed directly by SDL3 Audio + SDL3 Camera (no virtual drivers needed).
 class SupportCallManager {
@@ -38,6 +44,11 @@ class SupportCallManager {
 
   void SetMicEnabled(bool enabled);
   bool SetCamEnabled(bool enabled);
+
+  void SetVideoBgMode(VideoBgMode mode);
+  VideoBgMode GetVideoBgMode() const { return static_cast<VideoBgMode>(bg_mode_.load()); }
+  bool SetCustomBackgroundRgba(int width, int height, const uint8_t* rgba);
+  bool HasCustomBackground() const;
 
   bool IsActive() const { return active_.load(); }
   bool IsMicEnabled() const { return mic_enabled_.load(); }
@@ -61,10 +72,12 @@ class SupportCallManager {
   void CloseAudio();
   bool OpenCamera();
   void CloseCamera();
+  void ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, int width, int height);
 
   std::atomic<bool> active_{false};
   std::atomic<bool> mic_enabled_{true};
   std::atomic<bool> cam_enabled_{false};
+  std::atomic<int> bg_mode_{0};
 
   SDL_AudioStream* capture_stream_ = nullptr;
   SDL_AudioStream* playback_stream_ = nullptr;
@@ -75,6 +88,8 @@ class SupportCallManager {
   mutable std::mutex frame_mutex_;
   WebcamFrameRgb local_frame_;
   WebcamFrameRgb remote_frame_;
+  std::vector<uint8_t> custom_bg_rgb_;  // 192 * 144 * 3
+  std::vector<float> prev_fg_mask_;     // 192 * 144 temporal smoothing
   std::string last_error_;
 };
 

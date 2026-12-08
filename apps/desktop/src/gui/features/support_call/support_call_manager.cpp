@@ -212,6 +212,133 @@ void DownscaleRgb24(const uint8_t* src, int src_w, int src_h, int src_pitch,
   }
 }
 
+void RgbToYCbCr(uint8_t r, uint8_t g, uint8_t b, float& y, float& cb, float& cr) {
+  y = 0.299f * r + 0.587f * g + 0.114f * b;
+  cb = 128.0f - 0.168736f * r - 0.331264f * g + 0.5f * b;
+  cr = 128.0f + 0.5f * r - 0.418688f * g - 0.081312f * b;
+}
+
+void BoxBlurRgb(const std::vector<uint8_t>& src, std::vector<uint8_t>& dst,
+                int w, int h, int radius) {
+  const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 3;
+  std::vector<uint8_t> tmp(n);
+  dst.resize(n);
+  // Horizontal pass
+  for (int y = 0; y < h; ++y) {
+    int sr = 0, sg = 0, sb = 0, cnt = 0;
+    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
+    for (int x = 0; x <= radius && x < w; ++x) {
+      const size_t idx = (row + static_cast<size_t>(x)) * 3;
+      sr += src[idx]; sg += src[idx + 1]; sb += src[idx + 2];
+      ++cnt;
+    }
+    for (int x = 0; x < w; ++x) {
+      const size_t out_idx = (row + static_cast<size_t>(x)) * 3;
+      tmp[out_idx + 0] = static_cast<uint8_t>(sr / cnt);
+      tmp[out_idx + 1] = static_cast<uint8_t>(sg / cnt);
+      tmp[out_idx + 2] = static_cast<uint8_t>(sb / cnt);
+      const int add_x = x + radius + 1;
+      if (add_x < w) {
+        const size_t idx = (row + static_cast<size_t>(add_x)) * 3;
+        sr += src[idx]; sg += src[idx + 1]; sb += src[idx + 2];
+        ++cnt;
+      }
+      const int rem_x = x - radius;
+      if (rem_x >= 0) {
+        const size_t idx = (row + static_cast<size_t>(rem_x)) * 3;
+        sr -= src[idx]; sg -= src[idx + 1]; sb -= src[idx + 2];
+        --cnt;
+      }
+    }
+  }
+  // Vertical pass
+  for (int x = 0; x < w; ++x) {
+    int sr = 0, sg = 0, sb = 0, cnt = 0;
+    for (int y = 0; y <= radius && y < h; ++y) {
+      const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+      sr += tmp[idx]; sg += tmp[idx + 1]; sb += tmp[idx + 2];
+      ++cnt;
+    }
+    for (int y = 0; y < h; ++y) {
+      const size_t out_idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+      dst[out_idx + 0] = static_cast<uint8_t>(sr / cnt);
+      dst[out_idx + 1] = static_cast<uint8_t>(sg / cnt);
+      dst[out_idx + 2] = static_cast<uint8_t>(sb / cnt);
+      const int add_y = y + radius + 1;
+      if (add_y < h) {
+        const size_t idx = (static_cast<size_t>(add_y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+        sr += tmp[idx]; sg += tmp[idx + 1]; sb += tmp[idx + 2];
+        ++cnt;
+      }
+      const int rem_y = y - radius;
+      if (rem_y >= 0) {
+        const size_t idx = (static_cast<size_t>(rem_y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+        sr -= tmp[idx]; sg -= tmp[idx + 1]; sb -= tmp[idx + 2];
+        --cnt;
+      }
+    }
+  }
+}
+
+void BoxBlurFloat(const std::vector<float>& src, std::vector<float>& dst,
+                  int w, int h, int radius) {
+  const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+  std::vector<float> tmp(n);
+  dst.resize(n);
+  for (int y = 0; y < h; ++y) {
+    float s = 0.0f;
+    int cnt = 0;
+    const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
+    for (int x = 0; x <= radius && x < w; ++x) { s += src[row + static_cast<size_t>(x)]; ++cnt; }
+    for (int x = 0; x < w; ++x) {
+      tmp[row + static_cast<size_t>(x)] = s / static_cast<float>(cnt);
+      if (x + radius + 1 < w) { s += src[row + static_cast<size_t>(x + radius + 1)]; ++cnt; }
+      if (x - radius >= 0) { s -= src[row + static_cast<size_t>(x - radius)]; --cnt; }
+    }
+  }
+  for (int x = 0; x < w; ++x) {
+    float s = 0.0f;
+    int cnt = 0;
+    for (int y = 0; y <= radius && y < h; ++y) {
+      s += tmp[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)];
+      ++cnt;
+    }
+    for (int y = 0; y < h; ++y) {
+      dst[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+          s / static_cast<float>(cnt);
+      if (y + radius + 1 < h) {
+        s += tmp[static_cast<size_t>(y + radius + 1) * static_cast<size_t>(w) + static_cast<size_t>(x)];
+        ++cnt;
+      }
+      if (y - radius >= 0) {
+        s -= tmp[static_cast<size_t>(y - radius) * static_cast<size_t>(w) + static_cast<size_t>(x)];
+        --cnt;
+      }
+    }
+  }
+}
+
+std::vector<uint8_t> BuildDefaultStudioBg(int w, int h) {
+  std::vector<uint8_t> bg(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+  for (int y = 0; y < h; ++y) {
+    const float fy = static_cast<float>(y) / static_cast<float>(h);
+    for (int x = 0; x < w; ++x) {
+      const float fx = static_cast<float>(x) / static_cast<float>(w);
+      const float dx = fx - 0.5f;
+      const float dy = fy - 0.35f;
+      const float glow = std::max(0.0f, 1.0f - std::sqrt(dx * dx + dy * dy) * 1.45f);
+      const uint8_t r = static_cast<uint8_t>(std::clamp(10.0f + glow * 26.0f, 0.0f, 255.0f));
+      const uint8_t g = static_cast<uint8_t>(std::clamp(28.0f + glow * 85.0f + fy * 14.0f, 0.0f, 255.0f));
+      const uint8_t b = static_cast<uint8_t>(std::clamp(64.0f + glow * 135.0f + (1.0f - fy) * 18.0f, 0.0f, 255.0f));
+      const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+      bg[idx + 0] = r;
+      bg[idx + 1] = g;
+      bg[idx + 2] = b;
+    }
+  }
+  return bg;
+}
+
 }  // namespace
 
 SupportCallManager::~SupportCallManager() { Stop(); }
@@ -360,6 +487,183 @@ bool SupportCallManager::SetCamEnabled(bool enabled) {
   return true;
 }
 
+void SupportCallManager::SetVideoBgMode(VideoBgMode mode) {
+  bg_mode_.store(static_cast<int>(mode));
+  if (mode == VideoBgMode::None) {
+    std::lock_guard lock(frame_mutex_);
+    prev_fg_mask_.clear();
+  }
+}
+
+bool SupportCallManager::SetCustomBackgroundRgba(int width, int height, const uint8_t* rgba) {
+  if (!rgba || width <= 0 || height <= 0) return false;
+  // Center-crop to match 4:3 (192x144) aspect ratio cleanly without stretching.
+  const double target_aspect = static_cast<double>(kCamOutWidth) / static_cast<double>(kCamOutHeight);
+  const double src_aspect = static_cast<double>(width) / static_cast<double>(height);
+  int crop_w = width, crop_h = height, crop_x = 0, crop_y = 0;
+  if (src_aspect > target_aspect) {
+    crop_w = std::max(1, static_cast<int>(std::round(height * target_aspect)));
+    crop_x = (width - crop_w) / 2;
+  } else {
+    crop_h = std::max(1, static_cast<int>(std::round(width / target_aspect)));
+    crop_y = (height - crop_h) / 2;
+  }
+  std::vector<uint8_t> rgb(static_cast<size_t>(kCamOutWidth) * static_cast<size_t>(kCamOutHeight) * 3);
+  for (int y = 0; y < kCamOutHeight; ++y) {
+    const int sy = std::clamp(crop_y + (y * crop_h) / kCamOutHeight, 0, height - 1);
+    for (int x = 0; x < kCamOutWidth; ++x) {
+      const int sx = std::clamp(crop_x + (x * crop_w) / kCamOutWidth, 0, width - 1);
+      const size_t sidx = (static_cast<size_t>(sy) * static_cast<size_t>(width) + static_cast<size_t>(sx)) * 4;
+      const size_t didx = (static_cast<size_t>(y) * static_cast<size_t>(kCamOutWidth) + static_cast<size_t>(x)) * 3;
+      rgb[didx + 0] = rgba[sidx + 0];
+      rgb[didx + 1] = rgba[sidx + 1];
+      rgb[didx + 2] = rgba[sidx + 2];
+    }
+  }
+  std::lock_guard lock(frame_mutex_);
+  custom_bg_rgb_ = std::move(rgb);
+  bg_mode_.store(static_cast<int>(VideoBgMode::CustomImage));
+  return true;
+}
+
+bool SupportCallManager::HasCustomBackground() const {
+  std::lock_guard lock(frame_mutex_);
+  return custom_bg_rgb_.size() ==
+         static_cast<size_t>(kCamOutWidth) * static_cast<size_t>(kCamOutHeight) * 3;
+}
+
+void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, int w, int h) {
+  const auto mode = static_cast<VideoBgMode>(bg_mode_.load());
+  if (mode == VideoBgMode::None) return;
+  const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+  if (rgb.size() < pixels * 3) return;
+
+  // 1. Sample 8 border zones (top-left, top-mid, top-right, mid-left, mid-right, upper-left, upper-right, low-sides)
+  //    in YCbCr to model the room background around the person.
+  struct BgSample { float y = 0, cb = 128, cr = 128; int n = 0; };
+  std::array<BgSample, 6> zones{};
+  auto add_zone = [&](int z, int x, int y) {
+    const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
+    float yy, cb, cr;
+    RgbToYCbCr(rgb[idx], rgb[idx + 1], rgb[idx + 2], yy, cb, cr);
+    zones[static_cast<size_t>(z)].y += yy;
+    zones[static_cast<size_t>(z)].cb += cb;
+    zones[static_cast<size_t>(z)].cr += cr;
+    zones[static_cast<size_t>(z)].n += 1;
+  };
+  for (int y = 0; y < 10 && y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const int z = (x < w / 3) ? 0 : (x < (2 * w) / 3 ? 1 : 2);
+      add_zone(z, x, y);
+    }
+  }
+  for (int y = 10; y < (h * 68) / 100; ++y) {
+    for (int x = 0; x < 12 && x < w; ++x) add_zone(3, x, y);
+    for (int x = std::max(0, w - 12); x < w; ++x) add_zone(4, x, y);
+  }
+  for (int y = (h * 68) / 100; y < h; ++y) {
+    for (int x = 0; x < 6 && x < w; ++x) add_zone(5, x, y);
+    for (int x = std::max(0, w - 6); x < w; ++x) add_zone(5, x, y);
+  }
+  for (auto& z : zones) {
+    if (z.n > 0) { z.y /= z.n; z.cb /= z.n; z.cr /= z.n; }
+  }
+
+  // 2. Compute soft portrait foreground mask (head ellipse + shoulders silhouette + skin-tone lock + border color distance).
+  std::vector<float> raw_mask(pixels, 0.0f);
+  for (int y = 0; y < h; ++y) {
+    const float ny = static_cast<float>(y) / static_cast<float>(h);
+    for (int x = 0; x < w; ++x) {
+      const float nx = static_cast<float>(x) / static_cast<float>(w);
+      const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+      const size_t idx = p * 3;
+      float yy, cb, cr;
+      RgbToYCbCr(rgb[idx], rgb[idx + 1], rgb[idx + 2], yy, cb, cr);
+
+      // Distance from closest room-border color cluster
+      float min_dist = 1e9f;
+      for (const auto& z : zones) {
+        if (z.n == 0) continue;
+        const float dy = (yy - z.y) * 0.75f;
+        const float dcb = (cb - z.cb) * 1.45f;
+        const float dcr = (cr - z.cr) * 1.45f;
+        const float d = std::sqrt(dy * dy + dcb * dcb + dcr * dcr);
+        if (d < min_dist) min_dist = d;
+      }
+
+      // Portrait geometric prior: head oval + torso/shoulders
+      const float hdx = (nx - 0.50f) / 0.23f;
+      const float hdy = (ny - 0.36f) / 0.27f;
+      const float head_d = std::sqrt(hdx * hdx + hdy * hdy);
+      const float head_prior = std::clamp(1.25f - head_d, 0.0f, 1.0f);
+
+      const float tdx = (nx - 0.50f) / (0.28f + std::max(0.0f, ny - 0.45f) * 0.45f);
+      const float tdy = (ny - 0.88f) / 0.42f;
+      const float torso_d = std::sqrt(tdx * tdx + tdy * tdy);
+      const float torso_prior = (ny > 0.48f) ? std::clamp(1.22f - torso_d, 0.0f, 1.0f) : 0.0f;
+
+      const float spatial = std::max(head_prior, torso_prior);
+      const bool is_skin = (yy > 50.0f && cb >= 76.0f && cb <= 128.0f && cr >= 132.0f && cr <= 176.0f);
+      const float color_fg = std::clamp((min_dist - 18.0f) / 26.0f, 0.0f, 1.0f);
+
+      float fg = 0.0f;
+      if (is_skin && spatial > 0.12f) {
+        fg = 1.0f;
+      } else if (spatial > 0.72f) {
+        fg = std::max(0.75f, color_fg);
+      } else if (spatial > 0.10f) {
+        fg = std::clamp(color_fg * 0.78f + spatial * 0.52f - 0.16f, 0.0f, 1.0f);
+      } else {
+        // Far outer corners are almost always background unless dramatically distinct + near bottom
+        fg = (ny > 0.75f && color_fg > 0.75f) ? color_fg * 0.45f : 0.0f;
+      }
+      raw_mask[p] = fg;
+    }
+  }
+
+  // 3. Feather the mask smoothly (2-pass separable box blur) + temporal EMA to eliminate edge flicker.
+  std::vector<float> smooth1, smooth2;
+  BoxBlurFloat(raw_mask, smooth1, w, h, 4);
+  BoxBlurFloat(smooth1, smooth2, w, h, 3);
+  {
+    std::lock_guard lock(frame_mutex_);
+    if (prev_fg_mask_.size() == pixels) {
+      for (size_t i = 0; i < pixels; ++i) {
+        smooth2[i] = 0.62f * smooth2[i] + 0.38f * prev_fg_mask_[i];
+      }
+    }
+    prev_fg_mask_ = smooth2;
+  }
+
+  // 4. Prepare background buffer (creamy Gaussian-like blur OR custom uploaded image).
+  std::vector<uint8_t> bg_buf;
+  if (mode == VideoBgMode::Blur) {
+    std::vector<uint8_t> pass1;
+    BoxBlurRgb(rgb, pass1, w, h, 7);
+    BoxBlurRgb(pass1, bg_buf, w, h, 6);
+  } else {
+    {
+      std::lock_guard lock(frame_mutex_);
+      if (custom_bg_rgb_.size() == pixels * 3) {
+        bg_buf = custom_bg_rgb_;
+      }
+    }
+    if (bg_buf.size() != pixels * 3) {
+      bg_buf = BuildDefaultStudioBg(w, h);
+    }
+  }
+
+  // 5. Alpha-composite sharp person over blurred/custom background.
+  for (size_t i = 0; i < pixels; ++i) {
+    const float a = std::clamp((smooth2[i] - 0.15f) / 0.70f, 0.0f, 1.0f);
+    const float inv = 1.0f - a;
+    const size_t idx = i * 3;
+    rgb[idx + 0] = static_cast<uint8_t>(std::clamp(rgb[idx + 0] * a + bg_buf[idx + 0] * inv, 0.0f, 255.0f));
+    rgb[idx + 1] = static_cast<uint8_t>(std::clamp(rgb[idx + 1] * a + bg_buf[idx + 1] * inv, 0.0f, 255.0f));
+    rgb[idx + 2] = static_cast<uint8_t>(std::clamp(rgb[idx + 2] * a + bg_buf[idx + 2] * inv, 0.0f, 255.0f));
+  }
+}
+
 void SupportCallManager::Poll(const SendPacketFn& send_packet) {
   if (!active_.load()) return;
 
@@ -398,6 +702,8 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
         DownscaleRgb24(static_cast<const uint8_t*>(rgb->pixels), rgb->w, rgb->h,
                        rgb->pitch, scaled.data(), kCamOutWidth, kCamOutHeight);
         SDL_DestroySurface(rgb);
+
+        ApplyVideoBackgroundEffect(scaled, kCamOutWidth, kCamOutHeight);
 
         {
           std::lock_guard lock(frame_mutex_);

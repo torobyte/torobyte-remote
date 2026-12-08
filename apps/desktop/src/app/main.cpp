@@ -373,10 +373,20 @@ int main(int argc, char* argv[]) {
   }
 #endif
   if (argc == 2 && std::strcmp(argv[1], "--install-remote-printer") == 0) {
+    try {
+      crossdesk::PathManager paths("CrossDesk");
+      crossdesk::InitLogger(paths.GetLogPath().string(), "crossdesk-printer");
+    } catch (...) {
+    }
     std::string error;
     return crossdesk::RemotePrintManager::InstallVirtualPrinter(&error) ? 0 : 1;
   }
   if (argc == 2 && std::strcmp(argv[1], "--uninstall-remote-printer") == 0) {
+    try {
+      crossdesk::PathManager paths("CrossDesk");
+      crossdesk::InitLogger(paths.GetLogPath().string(), "crossdesk-printer");
+    } catch (...) {
+    }
     std::string error;
     return crossdesk::RemotePrintManager::UninstallVirtualPrinter(&error) ? 0 : 1;
   }

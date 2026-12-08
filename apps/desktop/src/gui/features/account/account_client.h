@@ -82,6 +82,37 @@ struct MutationResponse {
   ApiError error;
 };
 
+struct RelayChatMessage {
+  int64_t id = 0;
+  std::string sender_id;
+  std::string recipient_id;
+  std::string sender_name;
+  std::string text;
+  int64_t created_at = 0;
+};
+
+struct ChatPollResponse {
+  bool ok = false;
+  std::vector<RelayChatMessage> messages;
+  ApiError error;
+};
+
+std::optional<RelayChatMessage> SendChatRelay(
+    const std::string& host, int port, const std::string& sender_id,
+    const std::string& recipient_id, const std::string& sender_name,
+    const std::string& text);
+ChatPollResponse PollChatRelay(const std::string& host, int port,
+                               const std::string& my_id,
+                               const std::string& peer_id, int64_t since_id);
+
+// Local 15-day chat history storage (auto-prunes entries older than 15 days).
+std::vector<RelayChatMessage> LoadLocalChatHistory(
+    const std::string& cache_path, const std::string& peer_id);
+void SaveLocalChatHistory(const std::string& cache_path,
+                          const std::string& peer_id,
+                          const std::vector<RelayChatMessage>& messages);
+void PruneAllExpiredChatHistory(const std::string& cache_path);
+
 std::optional<SavedSession> LoadSession(const std::string& cache_path);
 bool SaveSession(const std::string& cache_path, const SavedSession& session);
 void ClearSession(const std::string& cache_path);

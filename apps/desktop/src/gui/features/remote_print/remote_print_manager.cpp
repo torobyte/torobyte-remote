@@ -47,6 +47,10 @@ constexpr const wchar_t* kWindowsSpoolPort =
 constexpr const wchar_t* kWindowsPrinterName = L"Torobyte Remote Printer";
 constexpr const wchar_t* kWindowsInstallErrorFile =
     L"C:\\ProgramData\\TorobyteRemote\\printer_install_error.txt";
+constexpr const wchar_t* kWindowsInstallScriptFile =
+    L"C:\\ProgramData\\TorobyteRemote\\install_printer.ps1";
+constexpr const wchar_t* kWindowsInstallLogFile =
+    L"C:\\ProgramData\\TorobyteRemote\\printer_install_log.txt";
 
 void WriteInstallDiagnostic(const std::string& msg) {
   std::error_code ec;
@@ -54,6 +58,14 @@ void WriteInstallDiagnostic(const std::string& msg) {
   std::ofstream out(std::filesystem::path(kWindowsInstallErrorFile),
                     std::ios::binary | std::ios::trunc);
   if (out) out << msg;
+}
+
+void AppendInstallLog(const std::string& msg) {
+  std::error_code ec;
+  std::filesystem::create_directories(L"C:\\ProgramData\\TorobyteRemote", ec);
+  std::ofstream out(std::filesystem::path(kWindowsInstallLogFile),
+                    std::ios::binary | std::ios::app);
+  if (out) out << msg << "\r\n";
 }
 
 std::string ReadInstallDiagnostic() {
@@ -388,6 +400,232 @@ bool RemotePrintManager::IsVirtualPrinterInstalled() {
 #endif
 }
 
+#ifdef _WIN32
+namespace {
+std::wstring NativePowerShellExe() {
+  const auto ps = NativeSystemTool(L"WindowsPowerShell\\v1.0\\powershell.exe");
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(ps, ec)) return ps;
+  return L"powershell.exe";
+}
+
+bool RunWindowsPrinterPowerShellScript(std::string* error_out) {
+  std::error_code ec;
+  std::filesystem::create_directories(L"C:\\ProgramData\\TorobyteRemote\\PrintSpool", ec);
+  const std::string ps_script = R"PS1(
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$spoolDir = 'C:\ProgramData\TorobyteRemote\PrintSpool'
+$portName = 'C:\ProgramData\TorobyteRemote\PrintSpool\torobyte_job.pdf'
+$printerName = 'Torobyte Remote Printer'
+$errFile = 'C:\ProgramData\TorobyteRemote\printer_install_error.txt'
+$logFile = 'C:\ProgramData\TorobyteRemote\printer_install_log.txt'
+
+function Log-Step([string]$msg) {
+    try { Add-Content -Path $logFile -Value ("[" + (Get-Date -Format 'HH:mm:ss') + "] " + $msg) -Encoding UTF8 } catch {}
+}
+
+try {
+    Log-Step "=== Inicio instalacion Torobyte Remote Printer ==="
+    if (-not (Test-Path $spoolDir)) {
+        New-Item -ItemType Directory -Path $spoolDir -Force | Out-Null
+    }
+    & icacls.exe $spoolDir /grant '*S-1-1-0:(OI)(CI)F' /grant '*S-1-5-18:(OI)(CI)F' /T /Q 2>&1 | Out-Null
+
+    # 1. Asegurar Print Spooler habilitado y en ejecucion
+    try { Set-Service -Name Spooler -StartupType Automatic -ErrorAction SilentlyContinue } catch {}
+    $svc = Get-Service -Name Spooler -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -ne 'Running') {
+        Log-Step "Iniciando servicio Spooler..."
+        Start-Service -Name Spooler -ErrorAction SilentlyContinue
+        $svc.WaitForStatus('Running', (New-TimeSpan -Seconds 20))
+        Start-Sleep -Seconds 2
+    }
+
+    # Esperar a que Spooler RPC responda
+    $rpcReady = $false
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            $null = Get-Printer -ErrorAction Stop
+            $rpcReady = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 600
+        }
+    }
+    Log-Step ("Spooler RPC listo: " + $rpcReady)
+
+    # 2. Asegurar puerto local de archivo
+    $existingPort = $null
+    try { $existingPort = Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue } catch {}
+    if (-not $existingPort) {
+        Log-Step "Creando puerto local via Add-PrinterPort..."
+        try {
+            Add-PrinterPort -Name $portName -ErrorAction Stop
+            $existingPort = Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue
+        } catch {
+            Log-Step ("Add-PrinterPort fallo: " + $_.Exception.Message)
+            try {
+                $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Ports'
+                New-ItemProperty -Path $regPath -Name $portName -Value '' -PropertyType String -Force | Out-Null
+                Log-Step "Puerto agregado en Registro; reiniciando Spooler..."
+                Restart-Service -Name Spooler -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 3
+                $existingPort = Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue
+            } catch {
+                Log-Step ("Registro Ports fallo: " + $_.Exception.Message)
+            }
+        }
+    }
+    Log-Step ("Puerto presente: " + [bool]$existingPort)
+
+    # Si la impresora ya existe, asegurarnos que use el puerto correcto
+    $existingPrinter = $null
+    try { $existingPrinter = Get-Printer -Name $printerName -ErrorAction SilentlyContinue } catch {}
+    if ($existingPrinter) {
+        if ($existingPrinter.PortName -ne $portName) {
+            Log-Step "Actualizando puerto de impresora existente..."
+            try { Set-Printer -Name $printerName -PortName $portName -ErrorAction Stop } catch {}
+        }
+        Log-Step "Impresora ya instalada y verificada."
+        exit 0
+    }
+
+    # 3. Buscar o instalar el controlador Microsoft Print To PDF
+    function Find-PdfDriver {
+        try {
+            $d = Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*Print*PDF*' } | Select-Object -First 1
+            if ($d) { return $d.Name }
+        } catch {}
+        try {
+            $p = Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.DriverName -like '*Print*PDF*' } | Select-Object -First 1
+            if ($p) { return $p.DriverName }
+        } catch {}
+        return $null
+    }
+
+    $driverName = Find-PdfDriver
+    if (-not $driverName) {
+        Log-Step "Intentando Add-PrinterDriver 'Microsoft Print To PDF'..."
+        try { Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction Stop } catch { Log-Step ("Add-PrinterDriver fallo: " + $_.Exception.Message) }
+        $driverName = Find-PdfDriver
+    }
+
+    if (-not $driverName) {
+        Log-Step "Habilitando caracteristica Printing-PrintToPDFServices-Features..."
+        try {
+            Enable-WindowsOptionalFeature -Online -FeatureName 'Printing-PrintToPDFServices-Features' -All -NoRestart -ErrorAction SilentlyContinue | Out-Null
+        } catch {
+            & dism.exe /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /All /NoRestart 2>&1 | Out-Null
+        }
+        try { Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue } catch {}
+        $driverName = Find-PdfDriver
+    }
+
+    $infFile = $null
+    try {
+        $infObj = Get-ChildItem -Path "$env:SystemRoot\System32\DriverStore\FileRepository" -Filter 'prnms009.inf' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($infObj) { $infFile = $infObj.FullName }
+        elseif (Test-Path "$env:SystemRoot\inf\prnms009.inf") { $infFile = "$env:SystemRoot\inf\prnms009.inf" }
+    } catch {}
+
+    if (-not $driverName -and $infFile) {
+        Log-Step ("Instalando driver desde INF: " + $infFile)
+        & pnputil.exe /add-driver $infFile /install 2>&1 | Out-Null
+        & rundll32.exe printui.dll,PrintUIEntry /ia /m "Microsoft Print To PDF" /f $infFile /q 2>&1 | Out-Null
+        try { Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue } catch {}
+        $driverName = Find-PdfDriver
+    }
+
+    if (-not $driverName) {
+        $msg = 'No se encontro el controlador Microsoft Print To PDF en Windows. Habilite "Imprimir en PDF de Microsoft" en Caracteristicas de Windows.'
+        Log-Step $msg
+        Set-Content -Path $errFile -Value $msg -Encoding UTF8
+        exit 2
+    }
+    Log-Step ("Controlador PDF encontrado: " + $driverName)
+
+    # 4. Registrar Torobyte Remote Printer via Add-Printer (compatible con drivers V4)
+    $addErr = ''
+    try {
+        Add-Printer -Name $printerName -DriverName $driverName -PortName $portName -Comment 'Impresora virtual de Torobyte Remote' -ErrorAction Stop
+        Log-Step "Add-Printer completado correctamente."
+    } catch {
+        $addErr = $_.Exception.Message
+        Log-Step ("Add-Printer fallo: " + $addErr)
+    }
+
+    # Verificar si quedo instalada
+    $verify = $null
+    try { $verify = Get-Printer -Name $printerName -ErrorAction SilentlyContinue } catch {}
+    if (-not $verify -and $infFile) {
+        Log-Step "Intentando PrintUIEntry /if..."
+        & rundll32.exe printui.dll,PrintUIEntry /if /b $printerName /f $infFile /r $portName /m $driverName /q 2>&1 | Out-Null
+        try { $verify = Get-Printer -Name $printerName -ErrorAction SilentlyContinue } catch {}
+    }
+    if (-not $verify) {
+        Log-Step "Intentando WMI Win32_Printer..."
+        try {
+            $wmiClass = [wmiclass]'Win32_Printer'
+            $wmiPrinter = $wmiClass.CreateInstance()
+            $wmiPrinter.Name = $printerName
+            $wmiPrinter.DriverName = $driverName
+            $wmiPrinter.PortName = $portName
+            $wmiPrinter.DeviceID = $printerName
+            $wmiPrinter.Local = $true
+            $wmiPrinter.Network = $false
+            $wmiPrinter.Put() | Out-Null
+            $verify = Get-Printer -Name $printerName -ErrorAction SilentlyContinue
+        } catch {
+            $addErr = ($addErr + ' | WMI: ' + $_.Exception.Message)
+            Log-Step ("WMI fallo: " + $_.Exception.Message)
+        }
+    }
+
+    if ($verify) {
+        Log-Step "=== Torobyte Remote Printer instalada correctamente ==="
+        if (Test-Path $errFile) { Remove-Item -Path $errFile -Force -ErrorAction SilentlyContinue }
+        exit 0
+    }
+
+    $finalMsg = if ($addErr) { "No se pudo registrar Torobyte Remote Printer: $addErr" } else { 'No se pudo registrar Torobyte Remote Printer en Windows.' }
+    Log-Step $finalMsg
+    Set-Content -Path $errFile -Value $finalMsg -Encoding UTF8
+    exit 3
+} catch {
+    $msg = "Error instalando impresora virtual: " + $_.Exception.Message
+    Log-Step $msg
+    try { Set-Content -Path $errFile -Value $msg -Encoding UTF8 } catch {}
+    exit 4
+}
+)PS1";
+
+  {
+    std::ofstream out(std::filesystem::path(kWindowsInstallScriptFile),
+                      std::ios::binary | std::ios::trunc);
+    if (!out) {
+      if (error_out) *error_out = "No se pudo crear el script de instalación en ProgramData.";
+      return false;
+    }
+    out << ps_script;
+  }
+
+  const std::wstring cmd =
+      L"\"" + NativePowerShellExe() +
+      L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+      std::wstring(kWindowsInstallScriptFile) + L"\"";
+  const bool ps_ok = RunHiddenWindowsCommand(cmd, 120000);
+  std::filesystem::remove(std::filesystem::path(kWindowsInstallScriptFile), ec);
+  if (ps_ok || RemotePrintManager::IsVirtualPrinterInstalled()) {
+    return RemotePrintManager::IsVirtualPrinterInstalled();
+  }
+  const std::string diag = ReadInstallDiagnostic();
+  if (error_out && !diag.empty()) *error_out = diag;
+  return false;
+}
+}  // namespace
+#endif
+
 bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
 #ifdef _WIN32
   std::error_code ec;
@@ -395,11 +633,20 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
   const auto spool = SpoolDirectory();
   std::filesystem::create_directories(spool, ec);
   RunHiddenWindowsCommand(
-      L"icacls \"C:\\ProgramData\\TorobyteRemote\\PrintSpool\" /grant *S-1-1-0:(OI)(CI)F /T /Q");
+      L"icacls \"C:\\ProgramData\\TorobyteRemote\\PrintSpool\" /grant *S-1-1-0:(OI)(CI)F /grant *S-1-5-18:(OI)(CI)F /T /Q");
+
+  // 0. Primary path: Native 64-bit PowerShell PrintManagement (handles V4 drivers natively on Win10/11/Server).
+  std::string ps_error;
+  if (RunWindowsPrinterPowerShellScript(&ps_error)) {
+    return true;
+  }
+  AppendInstallLog("PowerShell path did not complete installation; running Win32 fallback. " + ps_error);
 
   // 1. Ensure Print Spooler is enabled and actually RUNNING (Windows Server often disables it).
   if (!EnsureSpoolerRunning(false)) {
-    const std::string msg = "El servicio Cola de impresión (Spooler) de Windows no pudo iniciarse.";
+    const std::string msg = !ps_error.empty()
+                                ? ps_error
+                                : "El servicio Cola de impresión (Spooler) de Windows no pudo iniciarse.";
     WriteInstallDiagnostic(msg);
     if (error_out) *error_out = msg;
     return false;
@@ -408,10 +655,10 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
   // 2. Register the local file port via XcvMonitor; fall back to Registry + Spooler restart.
   DWORD port_status = 0;
   if (!AddOrDeleteLocalPort(true, kWindowsSpoolPort, &port_status)) {
-    LOG_WARN("RemotePrint: XcvData AddPort returned status={}, trying Registry Ports fallback",
-             port_status);
+    AppendInstallLog("XcvData AddPort status=" + std::to_string(port_status) + ", trying Registry Ports");
     if (RegisterLocalPortInRegistry(kWindowsSpoolPort)) {
       EnsureSpoolerRunning(true);
+      Sleep(2500);
     }
   }
 
@@ -419,7 +666,7 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
   std::wstring driver_name = FindInstalledPdfDriverName();
   std::wstring inf_path = FindPrnms009InfPath();
   if (driver_name.empty() && !inf_path.empty()) {
-    LOG_INFO("RemotePrint: staging prnms009.inf via pnputil and PrintUIEntry");
+    AppendInstallLog("Staging prnms009.inf via pnputil and PrintUIEntry");
     RunHiddenWindowsCommand(
         L"\"" + NativeSystemTool(L"pnputil.exe") + L"\" /add-driver \"" + inf_path + L"\" /install",
         60000);
@@ -431,7 +678,7 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
     driver_name = FindInstalledPdfDriverName();
   }
   if (driver_name.empty()) {
-    LOG_INFO("RemotePrint: enabling Printing-PrintToPDFServices-Features via DISM /All");
+    AppendInstallLog("Enabling Printing-PrintToPDFServices-Features via DISM /All");
     RunHiddenWindowsCommand(
         L"\"" + NativeSystemTool(L"dism.exe") +
             L"\" /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /All /NoRestart",
@@ -451,7 +698,9 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
   }
   if (driver_name.empty()) {
     const std::string msg =
-        "No se encontró el controlador Microsoft Print To PDF en Windows (verifique la característica Imprimir en PDF).";
+        !ps_error.empty()
+            ? ps_error
+            : "No se encontró el controlador Microsoft Print To PDF en Windows (verifique la característica Imprimir en PDF).";
     WriteInstallDiagnostic(msg);
     if (error_out) *error_out = msg;
     return false;
@@ -461,26 +710,35 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
     return true;
   }
 
-  // 4. Register "Torobyte Remote Printer" via AddPrinterW, with PrintUIEntry / PowerShell fallbacks.
-  PRINTER_INFO_2W pi2{};
-  pi2.pPrinterName = const_cast<wchar_t*>(kWindowsPrinterName);
-  pi2.pPortName = const_cast<wchar_t*>(kWindowsSpoolPort);
-  pi2.pDriverName = const_cast<wchar_t*>(driver_name.c_str());
-  pi2.pPrintProcessor = const_cast<wchar_t*>(L"WinPrint");
-  pi2.pDatatype = const_cast<wchar_t*>(L"RAW");
-  pi2.pComment = const_cast<wchar_t*>(L"Impresora virtual de Torobyte Remote");
-  pi2.Attributes = PRINTER_ATTRIBUTE_LOCAL;
-  HANDLE added = AddPrinterW(nullptr, 2, reinterpret_cast<LPBYTE>(&pi2));
-  if (added) {
-    ClosePrinter(added);
-    LOG_INFO("RemotePrint: installed Torobyte Remote Printer on Windows via AddPrinterW");
+  // 4. Register "Torobyte Remote Printer" via AddPrinterW (V4-compatible null processor/datatype first).
+  auto try_add_printer = [&](wchar_t* processor, wchar_t* datatype, DWORD* out_err) -> bool {
+    PRINTER_INFO_2W pi2{};
+    pi2.pPrinterName = const_cast<wchar_t*>(kWindowsPrinterName);
+    pi2.pPortName = const_cast<wchar_t*>(kWindowsSpoolPort);
+    pi2.pDriverName = const_cast<wchar_t*>(driver_name.c_str());
+    pi2.pPrintProcessor = processor;
+    pi2.pDatatype = datatype;
+    pi2.pComment = const_cast<wchar_t*>(L"Impresora virtual de Torobyte Remote");
+    pi2.Attributes = PRINTER_ATTRIBUTE_LOCAL;
+    HANDLE added = AddPrinterW(nullptr, 2, reinterpret_cast<LPBYTE>(&pi2));
+    if (added) {
+      ClosePrinter(added);
+      return true;
+    }
+    const DWORD e = GetLastError();
+    if (out_err) *out_err = e;
+    return e == ERROR_PRINTER_ALREADY_EXISTS || IsVirtualPrinterInstalled();
+  };
+
+  DWORD err = 0;
+  if (try_add_printer(nullptr, nullptr, &err) ||
+      try_add_printer(const_cast<wchar_t*>(L"winprint"), const_cast<wchar_t*>(L"XPS_PASS"), &err) ||
+      try_add_printer(const_cast<wchar_t*>(L"WinPrint"), const_cast<wchar_t*>(L"RAW"), &err)) {
+    AppendInstallLog("Installed Torobyte Remote Printer via Win32 AddPrinterW");
     return true;
   }
-  const DWORD err = GetLastError();
-  if (err == ERROR_PRINTER_ALREADY_EXISTS || IsVirtualPrinterInstalled()) {
-    return true;
-  }
-  LOG_WARN("RemotePrint: AddPrinterW failed (err={}), trying PrintUIEntry /if fallback", err);
+
+  AppendInstallLog("AddPrinterW failed err=" + std::to_string(err) + ", trying PrintUIEntry /if");
   if (!inf_path.empty()) {
     RunHiddenWindowsCommand(
         L"\"" + NativeSystemTool(L"rundll32.exe") +
@@ -489,16 +747,12 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
         60000);
     if (IsVirtualPrinterInstalled()) return true;
   }
-  RunHiddenWindowsCommand(
-      L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
-      L"\"Add-Printer -Name 'Torobyte Remote Printer' -DriverName '" +
-          driver_name + L"' -PortName '" + kWindowsSpoolPort + L"'\"",
-      45000);
-  if (IsVirtualPrinterInstalled()) return true;
 
-  LOG_ERROR("RemotePrint: all Windows virtual printer install methods failed (last Win32 err={})", err);
   const std::string msg =
-      "No se pudo registrar Torobyte Remote Printer (código Win32 " + std::to_string(err) + ").";
+      !ps_error.empty()
+          ? ps_error
+          : ("No se pudo registrar Torobyte Remote Printer (código Win32 " + std::to_string(err) + ").");
+  AppendInstallLog("All install methods failed: " + msg);
   WriteInstallDiagnostic(msg);
   if (error_out) *error_out = msg;
   return false;

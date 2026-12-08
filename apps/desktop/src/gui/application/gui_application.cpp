@@ -500,6 +500,10 @@ std::string FormatPeerId(const char* id) {
   return compact;
 }
 
+std::string FormatPeerId(const std::string& id) {
+  return FormatPeerId(id.c_str());
+}
+
 std::string FormatRemotePeerIdInput(std::string_view input) {
   std::string digits = gallery::Workspace::NormalizeId(std::string(input));
   digits.erase(std::remove_if(digits.begin(), digits.end(),
@@ -1404,6 +1408,8 @@ struct GuiApplication::SlintUi {
   uint64_t host_chat_revision = 0;
   std::chrono::steady_clock::time_point last_theme_poll{};
   std::chrono::steady_clock::time_point last_printer_poll{};
+  std::chrono::steady_clock::time_point last_random_password_rotation{};
+  bool random_password_rotation_armed = false;
   bool current_dark_mode = false;
   bool theme_initialized = false;
   std::atomic<bool> local_printer_installing{false};
@@ -1754,9 +1760,7 @@ int GuiApplication::Run(bool login_launch) {
   update_checker_ = std::make_unique<UpdateChecker>(
       CROSSDESK_VERSION,
       []() -> UpdateCheckResult {
-        VersionInfo info;
-        info.version = CROSSDESK_VERSION;
-        return info;
+        return CheckUpdate();
       });
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
@@ -2510,7 +2514,14 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_reset_password([this, main](slint::SharedString value) {
     const std::string password(value);
-    if (!main->get_lan_mode()) return RequestPasswordChange(password);
+    if (!main->get_lan_mode()) {
+      const bool ok = RequestPasswordChange(password);
+      if (ok && ui_) {
+        ui_->last_random_password_rotation = std::chrono::steady_clock::now();
+        ui_->random_password_rotation_armed = true;
+      }
+      return ok;
+    }
     if (!lan::ValidPassword(password)) return false;
     if (!LanAvailable()) return true;  // The initialization error is shown on the main view.
     try {
@@ -2527,6 +2538,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_send_host_chat([this](slint::SharedString value) {
     SendHostChatMessage(std::string(value));
+  });
+  main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
+    OpenStandaloneChat(std::string(remote_id), std::string(display_name));
   });
   main->on_toggle_recent_favorite([this](slint::SharedString remote_id, bool favorite) {
     if (config_center_) {
@@ -2588,6 +2602,10 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       offline_warning_text_ = localization::failed[localization_language_index_];
       show_offline_warning_window_ = true;
       return;
+    }
+    if (ui_) {
+      ui_->last_random_password_rotation = std::chrono::steady_clock::now();
+      ui_->random_password_rotation_armed = true;
     }
     RequestPasswordChange(*password);
   });
@@ -3193,6 +3211,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->set_is_english(localization_language_index_ == 1);
   stream->set_remote_print_enabled(view.session->remote_print_enabled_.load());
   populate_printers();
+  LoadPeerChatHistoryIntoSession(view.session);
   stream->on_toggle_remote_print([&view](bool enabled) {
     view.session->remote_print_enabled_.store(enabled);
   });
@@ -3243,6 +3262,32 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       std::lock_guard lock(view.session->call_ui_mutex_);
       view.session->call_status_text_ = view.session->support_call_.LastError();
     }
+  });
+  stream->on_set_call_bg_mode([&view](int mode) {
+    view.session->support_call_.SetVideoBgMode(
+        static_cast<VideoBgMode>(std::clamp(mode, 0, 2)));
+  });
+  stream->on_pick_call_bg_image([this, session = view.session] {
+    OpenFileDialog(
+        localization_language_index_ == 1 ? "Select camera background image"
+                                          : "Seleccionar imagen de fondo para cámara",
+        [this, session](std::string path) {
+          if (path.empty() || !thumbnail_) return;
+          std::vector<unsigned char> rgba;
+          int w = 0, h = 0;
+          if (thumbnail_->DecodeImage(std::filesystem::path(path), 192, 144, &rgba, &w, &h) &&
+              session->support_call_.SetCustomBackgroundRgba(w, h, rgba.data())) {
+            std::lock_guard lock(session->call_ui_mutex_);
+            session->call_status_text_ =
+                localization_language_index_ == 1 ? "Custom camera background applied"
+                                                  : "Fondo personalizado aplicado";
+          } else {
+            std::lock_guard lock(session->call_ui_mutex_);
+            session->call_status_text_ =
+                localization_language_index_ == 1 ? "Unsupported image format (use PNG or JPG)"
+                                                  : "Formato no compatible (usa PNG o JPG)";
+          }
+        });
   });
   stream->on_remote_system_action([this, &view](slint::SharedString action) {
     SendRemoteSystemAction(view.session, std::string(action));
@@ -4724,18 +4769,54 @@ void GuiRuntime::HandleIncomingRemotePrint(const std::string& remote_id,
 }
 
 namespace {
-std::string CurrentChatTimestamp() {
-  const auto now = std::chrono::system_clock::now();
-  const std::time_t t = std::chrono::system_clock::to_time_t(now);
-  std::tm local_tm{};
+int64_t NowChatEpoch() {
+  return std::chrono::duration_cast<std::chrono::seconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+std::string StripNineDigits(const std::string& raw) {
+  std::string digits;
+  digits.reserve(raw.size());
+  for (unsigned char c : raw) {
+    if (c >= '0' && c <= '9') digits.push_back(static_cast<char>(c));
+  }
+  return digits;
+}
+
+std::string FormatChatEpoch(int64_t epoch) {
+  const std::time_t t = epoch > 0 ? static_cast<std::time_t>(epoch)
+                                  : std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  const std::time_t now_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+  std::tm msg_tm{}, now_tm{};
 #ifdef _WIN32
-  localtime_s(&local_tm, &t);
+  localtime_s(&msg_tm, &t);
+  localtime_s(&now_tm, &now_t);
 #else
-  localtime_r(&t, &local_tm);
+  localtime_r(&t, &msg_tm);
+  localtime_r(&now_t, &now_tm);
 #endif
-  char buf[16]{};
-  std::snprintf(buf, sizeof(buf), "%02d:%02d", local_tm.tm_hour, local_tm.tm_min);
+  char buf[32]{};
+  if (msg_tm.tm_year == now_tm.tm_year && msg_tm.tm_yday == now_tm.tm_yday) {
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", msg_tm.tm_hour, msg_tm.tm_min);
+  } else {
+    std::snprintf(buf, sizeof(buf), "%02d/%02d %02d:%02d",
+                  msg_tm.tm_mday, msg_tm.tm_mon + 1, msg_tm.tm_hour, msg_tm.tm_min);
+  }
   return buf;
+}
+
+std::string CurrentChatTimestamp() {
+  return FormatChatEpoch(NowChatEpoch());
+}
+
+std::pair<std::string, int> ChatRelayEndpoint(ConfigCenter* cfg) {
+  const bool self_hosted = cfg && cfg->IsSelfHosted();
+  std::string host = self_hosted ? cfg->GetSignalServerHost() : "";
+  int port = self_hosted ? cfg->GetSignalServerPort() : 0;
+  if (host.empty()) host = cfg ? cfg->GetDefaultServerHost() : "remoto.torobyte.com";
+  if (port <= 0 || port > 65535) port = cfg ? cfg->GetDefaultSignalServerPort() : 9099;
+  return {host, port};
 }
 }  // namespace
 
@@ -4797,6 +4878,62 @@ void GuiRuntime::SendSessionControlJson(const std::shared_ptr<RemoteSession>& pr
                                   wire.data(), wire.size());
 }
 
+void GuiRuntime::PersistChatHistoryEntry(const std::string& raw_peer_id,
+                                         const std::string& raw_sender_id,
+                                         const std::string& raw_recipient_id,
+                                         const std::string& sender_name,
+                                         const std::string& text,
+                                         int64_t created_at,
+                                         int64_t server_id) {
+  const std::string peer_id = StripNineDigits(raw_peer_id);
+  if (peer_id.size() != 9 || text.empty() || cache_path_.empty()) return;
+  auto history = account::LoadLocalChatHistory(cache_path_, peer_id);
+  const std::string sender_id = StripNineDigits(raw_sender_id);
+  const std::string recipient_id = StripNineDigits(raw_recipient_id);
+  const int64_t ts_epoch = created_at > 0 ? created_at : NowChatEpoch();
+  for (auto& existing : history) {
+    if (server_id > 0 && existing.id == server_id) return;
+    if (existing.sender_id == sender_id && existing.text == text &&
+        std::abs(existing.created_at - ts_epoch) <= 15) {
+      if (existing.id == 0 && server_id > 0) {
+        existing.id = server_id;
+        account::SaveLocalChatHistory(cache_path_, peer_id, history);
+      }
+      return;
+    }
+  }
+  account::RelayChatMessage rec;
+  rec.id = server_id;
+  rec.sender_id = sender_id;
+  rec.recipient_id = recipient_id;
+  rec.sender_name = sender_name;
+  rec.text = text;
+  rec.created_at = ts_epoch;
+  history.push_back(std::move(rec));
+  account::SaveLocalChatHistory(cache_path_, peer_id, history);
+}
+
+void GuiRuntime::LoadPeerChatHistoryIntoSession(
+    const std::shared_ptr<RemoteSession>& props) {
+  if (!props || cache_path_.empty()) return;
+  const std::string peer_id = StripNineDigits(props->remote_id_);
+  if (peer_id.size() != 9) return;
+  const auto history = account::LoadLocalChatHistory(cache_path_, peer_id);
+  if (history.empty()) return;
+  const std::string my_id = StripNineDigits(std::string(client_id_));
+  const bool english = localization_language_index_ == 1;
+  std::lock_guard lock(props->chat_mutex_);
+  if (!props->chat_messages_.empty()) return;
+  for (const auto& m : history) {
+    const bool from_local = (!my_id.empty() && m.sender_id == my_id);
+    const std::string label = from_local
+                                  ? (english ? "You" : "Tú")
+                                  : (m.sender_name.empty() ? FormatPeerId(peer_id) : m.sender_name);
+    props->chat_messages_.push_back({label, m.text, FormatChatEpoch(m.created_at), from_local});
+  }
+  ++props->chat_revision_;
+}
+
 void GuiRuntime::HandleIncomingChat(const std::string& remote_id,
                                     bool is_controller_side,
                                     const std::string& sender,
@@ -4804,6 +4941,14 @@ void GuiRuntime::HandleIncomingChat(const std::string& remote_id,
                                     const std::string& timestamp) {
   const std::string ts = timestamp.empty() ? CurrentChatTimestamp() : timestamp;
   const bool english = localization_language_index_ == 1;
+  const std::string peer_digits = StripNineDigits(remote_id);
+  const std::string my_digits = StripNineDigits(std::string(client_id_));
+  const int64_t now_epoch = NowChatEpoch();
+  if (peer_digits.size() == 9) {
+    PersistChatHistoryEntry(peer_digits, peer_digits, my_digits,
+                            sender.empty() ? FormatPeerId(peer_digits) : sender,
+                            text, now_epoch, 0);
+  }
   if (is_controller_side) {
     const auto props = FindRemoteSession(remote_id);
     if (!props) return;
@@ -4815,10 +4960,24 @@ void GuiRuntime::HandleIncomingChat(const std::string& remote_id,
     ++props->chat_revision_;
   } else {
     std::lock_guard lock(host_chat_mutex_);
-    host_chat_peer_id_ = remote_id;
-    host_chat_messages_.push_back({
-        sender.empty() ? (english ? "Technician" : "Técnico") : sender,
-        text, ts, false});
+    if (host_chat_peer_id_ != peer_digits && peer_digits.size() == 9) {
+      host_chat_peer_id_ = peer_digits;
+      host_chat_peer_name_ = sender;
+      host_chat_messages_.clear();
+      for (const auto& m : account::LoadLocalChatHistory(cache_path_, peer_digits)) {
+        const bool from_local = (!my_digits.empty() && m.sender_id == my_digits);
+        host_chat_messages_.push_back({
+            from_local ? (english ? "You" : "Tú")
+                       : (m.sender_name.empty() ? (english ? "Technician" : "Técnico") : m.sender_name),
+            m.text, FormatChatEpoch(m.created_at), from_local, m.id, m.created_at});
+      }
+    } else {
+      host_chat_peer_id_ = peer_digits.empty() ? remote_id : peer_digits;
+      if (!sender.empty()) host_chat_peer_name_ = sender;
+      host_chat_messages_.push_back({
+          sender.empty() ? (english ? "Technician" : "Técnico") : sender,
+          text, ts, false, 0, now_epoch});
+    }
     host_chat_open_requested_ = true;
     ++host_chat_revision_;
   }
@@ -4830,10 +4989,22 @@ void GuiRuntime::SendControllerChatMessage(
   const bool english = localization_language_index_ == 1;
   const std::string ts = CurrentChatTimestamp();
   const std::string sender = english ? "Technician" : "Técnico";
+  const int64_t now_epoch = NowChatEpoch();
+  const std::string peer_digits = StripNineDigits(props->remote_id_);
+  const std::string my_digits = StripNineDigits(std::string(client_id_));
   {
     std::lock_guard lock(props->chat_mutex_);
     props->chat_messages_.push_back({english ? "You" : "Tú", text, ts, true});
     ++props->chat_revision_;
+  }
+  if (peer_digits.size() == 9) {
+    PersistChatHistoryEntry(peer_digits, my_digits, peer_digits, sender, text, now_epoch, 0);
+    if (my_digits.size() == 9) {
+      const auto [host, port] = ChatRelayEndpoint(config_center_.get());
+      std::thread([host, port, my_digits, peer_digits, sender, text]() {
+        account::SendChatRelay(host, port, my_digits, peer_digits, sender, text);
+      }).detach();
+    }
   }
   SendSessionControlJson(props, {{"type", "torobyte_chat"},
                                  {"sender", sender},
@@ -4845,6 +5016,7 @@ void GuiRuntime::SendHostChatMessage(const std::string& text) {
   if (text.empty()) return;
   const bool english = localization_language_index_ == 1;
   const std::string ts = CurrentChatTimestamp();
+  const int64_t now_epoch = NowChatEpoch();
   std::string target;
   {
     std::lock_guard lock(host_chat_mutex_);
@@ -4853,16 +5025,37 @@ void GuiRuntime::SendHostChatMessage(const std::string& text) {
       const auto controllers = ConnectedControllers();
       if (!controllers.empty()) target = controllers.front();
     }
-    host_chat_messages_.push_back({english ? "You" : "Tú", text, ts, true});
+    host_chat_messages_.push_back({english ? "You" : "Tú", text, ts, true, 0, now_epoch});
     ++host_chat_revision_;
   }
   if (target.empty()) return;
-  const std::string dumped = nlohmann::json{
-      {"type", "torobyte_chat"},
-      {"sender", english ? "Remote user" : "Usuario remoto"},
-      {"text", text},
-      {"ts", ts}}.dump();
-  SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
+  const std::string target_digits = StripNineDigits(target);
+  const std::string my_digits = StripNineDigits(std::string(client_id_));
+  const auto controllers = ConnectedControllers();
+  const bool active_controller =
+      std::find(controllers.begin(), controllers.end(), target) != controllers.end();
+  const std::string sender_label =
+      active_controller ? (english ? "Remote user" : "Usuario remoto")
+                        : (my_digits.size() == 9 ? FormatPeerId(my_digits)
+                                                 : (english ? "Support" : "Soporte"));
+  if (target_digits.size() == 9) {
+    PersistChatHistoryEntry(target_digits, my_digits, target_digits, sender_label, text, now_epoch, 0);
+  }
+  if (active_controller) {
+    const std::string dumped = nlohmann::json{
+        {"type", "torobyte_chat"},
+        {"sender", sender_label},
+        {"text", text},
+        {"ts", ts}}.dump();
+    SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
+  }
+  // Always relay through server so pre-connection chat works & 15-day history stays synced!
+  if (my_digits.size() == 9 && target_digits.size() == 9 && my_digits != target_digits) {
+    const auto [host, port] = ChatRelayEndpoint(config_center_.get());
+    std::thread([host, port, my_digits, target_digits, sender_label, text]() {
+      account::SendChatRelay(host, port, my_digits, target_digits, sender_label, text);
+    }).detach();
+  }
 }
 
 void GuiRuntime::HandleRemotePrinterCommand(const std::string& remote_id,
@@ -5367,6 +5560,29 @@ void GuiApplication::SyncMainWindow() {
   ui_->main->set_local_id(UiText(FormatPeerId(client_id_)));
   ui_->main->set_local_password(password_saved_);
   ui_->main->set_password_visible(show_password_);
+  // Automatically rotate random password every 5 minutes (personal password is untouched).
+  {
+    const auto now_pw = std::chrono::steady_clock::now();
+    if (password_saved_[0] != '\0' && signal_connected_ && IdConnectionsAllowed()) {
+      if (!ui_->random_password_rotation_armed) {
+        ui_->last_random_password_rotation = now_pw;
+        ui_->random_password_rotation_armed = true;
+      } else if (now_pw - ui_->last_random_password_rotation >= std::chrono::minutes(5)) {
+        bool pending = false;
+        {
+          std::lock_guard<std::mutex> lock(password_change_mutex_);
+          pending = password_change_pending_;
+        }
+        if (!pending) {
+          if (const auto next_pw = GenerateRandomPassword(password_saved_)) {
+            ui_->last_random_password_rotation = now_pw;
+            LOG_INFO("Auto-rotating random access password (5-minute interval)");
+            RequestPasswordChange(*next_pw);
+          }
+        }
+      }
+    }
+  }
   ui_->main->set_is_english(localization_language_index_ == 1);
   if (config_center_) {
     const bool dh = config_center_->IsDeskHubEnabled();
@@ -5449,9 +5665,14 @@ void GuiApplication::SyncMainWindow() {
     }
   }
   {
+    PollChatRelayIfNeeded();
     bool open_remote_chat = false;
+    std::string chat_peer_id;
+    std::string chat_peer_name;
     {
       std::lock_guard lock(host_chat_mutex_);
+      chat_peer_id = host_chat_peer_id_;
+      chat_peer_name = host_chat_peer_name_;
       if (host_chat_open_requested_) {
         host_chat_open_requested_ = false;
         open_remote_chat = true;
@@ -5512,6 +5733,51 @@ void GuiApplication::SyncMainWindow() {
           std::lock_guard lock(host_call_mutex_);
           host_call_status_text_ = host_support_call_.LastError();
         });
+        chat_win->on_set_call_bg_mode([this](int mode) {
+          host_support_call_.SetVideoBgMode(
+              static_cast<VideoBgMode>(std::clamp(mode, 0, 2)));
+        });
+        chat_win->on_pick_call_bg_image([this] {
+          OpenFileDialog(
+              localization_language_index_ == 1 ? "Select camera background image"
+                                                : "Seleccionar imagen de fondo para cámara",
+              [this](std::string path) {
+                if (path.empty() || !thumbnail_) return;
+                std::vector<unsigned char> rgba;
+                int w = 0, h = 0;
+                if (thumbnail_->DecodeImage(std::filesystem::path(path), 192, 144, &rgba, &w, &h) &&
+                    host_support_call_.SetCustomBackgroundRgba(w, h, rgba.data())) {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_status_text_ =
+                      localization_language_index_ == 1 ? "Custom camera background applied"
+                                                        : "Fondo personalizado aplicado";
+                } else {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_status_text_ =
+                      localization_language_index_ == 1 ? "Unsupported image format (use PNG or JPG)"
+                                                        : "Formato no compatible (usa PNG o JPG)";
+                }
+              });
+        });
+        chat_win->on_connect_peer([this] {
+          std::string peer;
+          {
+            std::lock_guard lock(host_chat_mutex_);
+            peer = host_chat_peer_id_;
+          }
+          if (peer.empty()) return;
+          if (ui_) {
+            for (const auto& folder : ui_->account_folders) {
+              for (const auto& dev : folder.devices) {
+                if (StripNineDigits(dev.device_id) == peer) {
+                  ConnectFromAddressBook(dev.id);
+                  return;
+                }
+              }
+            }
+          }
+          ConnectFromUi(peer);
+        });
         chat_win->on_close_chat([this] {
           if (ui_ && ui_->remote_chat) {
             (*ui_->remote_chat)->hide();
@@ -5532,11 +5798,30 @@ void GuiApplication::SyncMainWindow() {
     }
     if (ui_->remote_chat) {
       auto& chat_win = *ui_->remote_chat;
-      chat_win->set_is_english(localization_language_index_ == 1);
+      const bool eng = localization_language_index_ == 1;
+      const bool has_host_ctrl = !ConnectedControllers().empty();
+      const bool has_outgoing_sess = !chat_peer_id.empty() && FindRemoteSession(chat_peer_id) != nullptr;
+      const std::string title_text =
+          !chat_peer_name.empty()
+              ? chat_peer_name
+              : (!chat_peer_id.empty() ? FormatPeerId(chat_peer_id)
+                                       : (eng ? "Torobyte Support" : "Soporte Torobyte"));
+      const std::string subtitle_text =
+          (has_host_ctrl || has_outgoing_sess)
+              ? (eng ? "Active session · 15-day history" : "Sesión activa · Historial 15 días")
+              : (eng ? "Pre-connection chat · 15-day history" : "Chat previo · Historial 15 días");
+      chat_win->set_is_english(eng);
+      chat_win->set_peer_title(UiText(title_text));
+      chat_win->set_peer_subtitle(UiText(subtitle_text));
+      chat_win->set_call_controls_enabled(has_host_ctrl);
+      chat_win->set_show_connect_button(
+          !has_host_ctrl && !has_outgoing_sess && !chat_peer_id.empty() &&
+          !ui_->main->get_host_only_mode());
       chat_win->set_call_state(host_call_state);
       chat_win->set_call_incoming_video(host_call_incoming_video);
       chat_win->set_call_mic_enabled(host_support_call_.IsMicEnabled());
       chat_win->set_call_cam_enabled(host_support_call_.IsCamEnabled());
+      chat_win->set_call_bg_mode(static_cast<int>(host_support_call_.GetVideoBgMode()));
       chat_win->set_call_status_text(UiText(host_call_status));
       if (host_support_call_.IsActive()) {
         host_support_call_.Poll([this](const std::string& payload) {
@@ -6723,6 +7008,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_call_incoming_video(call_incoming_video);
     stream->set_call_mic_enabled(props->support_call_.IsMicEnabled());
     stream->set_call_cam_enabled(props->support_call_.IsCamEnabled());
+    stream->set_call_bg_mode(static_cast<int>(props->support_call_.GetVideoBgMode()));
     stream->set_call_status_text(UiText(call_status));
     stream->set_action_feedback_text(UiText(action_feedback));
     if (call_state == 1 && !stream->get_chat_sidebar_open()) {
@@ -8544,6 +8830,7 @@ void GuiApplication::SyncAccountMainBadge() {
 }
 
 void GuiApplication::InitAccountSession() {
+  account::PruneAllExpiredChatHistory(cache_path_);
 #if !TOROBYTE_HOST_ONLY
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
@@ -8891,6 +9178,215 @@ void GuiApplication::InitAccountSession() {
     RefreshAddressBook();
   }
 #endif
+}
+
+void GuiApplication::OpenStandaloneChat(const std::string& raw_peer_id,
+                                        const std::string& peer_label) {
+  if (!ui_) return;
+  const std::string peer_id = StripNineDigits(raw_peer_id);
+  const std::string my_id = StripNineDigits(std::string(client_id_));
+  if (peer_id.size() != 9 || peer_id == my_id) {
+    ui_->main->set_connection_input_error(
+        UiText(localization_language_index_ == 1
+                   ? "Enter a valid 9-digit device ID to chat."
+                   : "Ingresa un ID válido de 9 dígitos para iniciar chat."));
+    return;
+  }
+  ui_->main->set_connection_input_error("");
+
+  // If there is already an active StreamWindow for this peer, open its chat sidebar directly!
+  if (auto existing = FindRemoteSession(peer_id);
+      existing && !existing->closing_ && existing->connection_established_) {
+    ShowStreamWindow(existing);
+    if (auto it = ui_->streams.find(existing->remote_id_); it != ui_->streams.end()) {
+      it->second.window->set_chat_sidebar_open(true);
+    }
+    return;
+  }
+
+  std::string resolved_label = peer_label;
+  if (resolved_label.empty()) {
+    for (const auto& folder : ui_->account_folders) {
+      for (const auto& dev : folder.devices) {
+        if (StripNineDigits(dev.device_id) == peer_id && !dev.name.empty()) {
+          resolved_label = dev.name;
+          break;
+        }
+      }
+      if (!resolved_label.empty()) break;
+    }
+  }
+  if (resolved_label.empty()) resolved_label = FormatPeerId(peer_id);
+
+  const bool english = localization_language_index_ == 1;
+  const auto local_hist = account::LoadLocalChatHistory(cache_path_, peer_id);
+  {
+    std::lock_guard lock(host_chat_mutex_);
+    host_chat_peer_id_ = peer_id;
+    host_chat_peer_name_ = resolved_label;
+    host_chat_messages_.clear();
+    for (const auto& m : local_hist) {
+      const bool from_local = (!my_id.empty() && m.sender_id == my_id);
+      const std::string sender_disp =
+          from_local ? (english ? "You" : "Tú")
+                     : (m.sender_name.empty() ? resolved_label : m.sender_name);
+      host_chat_messages_.push_back(
+          {sender_disp, m.text, FormatChatEpoch(m.created_at), from_local, m.id, m.created_at});
+    }
+    host_chat_open_requested_ = true;
+    ++host_chat_revision_;
+  }
+
+  // Fetch full 15-day conversation history from server immediately.
+  if (my_id.size() == 9) {
+    const auto [host, port] = ActiveAccountServer();
+    auto alive = ui_->account_alive;
+    std::thread([this, alive, host, port, my_id, peer_id, resolved_label, english]() {
+      auto resp = account::PollChatRelay(host, port, my_id, peer_id, 0);
+      if (!resp.ok || resp.messages.empty()) return;
+      for (const auto& m : resp.messages) {
+        PersistChatHistoryEntry(peer_id, m.sender_id, m.recipient_id, m.sender_name,
+                                m.text, m.created_at, m.id);
+      }
+      auto merged = account::LoadLocalChatHistory(cache_path_, peer_id);
+      slint::invoke_from_event_loop(
+          [this, alive, peer_id, my_id, resolved_label, english,
+           merged = std::move(merged)]() {
+            if (!alive->load() || !ui_) return;
+            std::lock_guard lock(host_chat_mutex_);
+            if (host_chat_peer_id_ != peer_id) return;
+            host_chat_messages_.clear();
+            for (const auto& m : merged) {
+              if (m.id > chat_relay_last_id_) chat_relay_last_id_ = m.id;
+              const bool from_local = (!my_id.empty() && m.sender_id == my_id);
+              const std::string sender_disp =
+                  from_local ? (english ? "You" : "Tú")
+                             : (m.sender_name.empty() ? resolved_label : m.sender_name);
+              host_chat_messages_.push_back(
+                  {sender_disp, m.text, FormatChatEpoch(m.created_at), from_local, m.id, m.created_at});
+            }
+            ++host_chat_revision_;
+          });
+    }).detach();
+  }
+}
+
+void GuiApplication::PollChatRelayIfNeeded(bool force) {
+  if (!ui_ || exit_) return;
+  const std::string my_id = StripNineDigits(std::string(client_id_));
+  if (my_id.size() != 9) return;
+  const auto now = std::chrono::steady_clock::now();
+  const auto interval = ui_->remote_chat_visible ? std::chrono::milliseconds(2500)
+                                                 : std::chrono::milliseconds(4500);
+  if (!force && last_chat_relay_poll_.time_since_epoch().count() != 0 &&
+      now - last_chat_relay_poll_ < interval) {
+    return;
+  }
+  if (chat_relay_polling_.exchange(true)) return;
+  last_chat_relay_poll_ = now;
+
+  int64_t since_id = 0;
+  bool seeded = false;
+  {
+    std::lock_guard lock(host_chat_mutex_);
+    since_id = chat_relay_last_id_;
+    seeded = chat_relay_seeded_;
+  }
+  const auto [host, port] = ActiveAccountServer();
+  auto alive = ui_->account_alive;
+  const bool english = localization_language_index_ == 1;
+  std::thread([this, alive, host, port, my_id, since_id, seeded, english]() {
+    auto resp = account::PollChatRelay(host, port, my_id, "", since_id);
+    chat_relay_polling_.store(false);
+    if (!resp.ok) return;
+
+    int64_t max_id = since_id;
+    for (const auto& m : resp.messages) {
+      if (m.id > max_id) max_id = m.id;
+      const std::string other = (m.sender_id == my_id) ? m.recipient_id : m.sender_id;
+      if (other.size() == 9) {
+        PersistChatHistoryEntry(other, m.sender_id, m.recipient_id, m.sender_name,
+                                m.text, m.created_at, m.id);
+      }
+    }
+
+    slint::invoke_from_event_loop(
+        [this, alive, my_id, seeded, max_id, english,
+         msgs = std::move(resp.messages)]() {
+          if (!alive->load() || !ui_) return;
+          {
+            std::lock_guard lock(host_chat_mutex_);
+            if (max_id > chat_relay_last_id_) chat_relay_last_id_ = max_id;
+            chat_relay_seeded_ = true;
+          }
+          // First seed poll syncs 15-day history silently without popping up old messages.
+          if (!seeded || msgs.empty()) return;
+
+          for (const auto& m : msgs) {
+            if (m.sender_id == my_id) continue;  // Own echo
+            const std::string peer = m.sender_id;
+            const std::string ts = FormatChatEpoch(m.created_at);
+            const std::string sender_disp =
+                m.sender_name.empty() ? FormatPeerId(peer) : m.sender_name;
+
+            // If an active StreamWindow exists for this peer, deliver there (deduped).
+            if (auto props = FindRemoteSession(peer);
+                props && !props->closing_ && props->connection_established_) {
+              std::lock_guard lock(props->chat_mutex_);
+              bool dup = false;
+              for (auto it = props->chat_messages_.rbegin();
+                   it != props->chat_messages_.rend() &&
+                   std::distance(props->chat_messages_.rbegin(), it) < 6;
+                   ++it) {
+                if (!it->from_local && it->text == m.text) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) {
+                props->chat_messages_.push_back({sender_disp, m.text, ts, false});
+                ++props->chat_unread_count_;
+                ++props->chat_revision_;
+              }
+              continue;
+            }
+
+            // Otherwise auto-open / update standalone RemoteSupportChatWindow!
+            std::lock_guard lock(host_chat_mutex_);
+            if (host_chat_peer_id_ != peer) {
+              host_chat_peer_id_ = peer;
+              host_chat_peer_name_ = sender_disp;
+              host_chat_messages_.clear();
+              for (const auto& h : account::LoadLocalChatHistory(cache_path_, peer)) {
+                const bool fl = (h.sender_id == my_id);
+                host_chat_messages_.push_back({
+                    fl ? (english ? "You" : "Tú")
+                       : (h.sender_name.empty() ? FormatPeerId(peer) : h.sender_name),
+                    h.text, FormatChatEpoch(h.created_at), fl, h.id, h.created_at});
+              }
+            } else {
+              bool dup = false;
+              for (auto it = host_chat_messages_.rbegin();
+                   it != host_chat_messages_.rend() &&
+                   std::distance(host_chat_messages_.rbegin(), it) < 8;
+                   ++it) {
+                if ((m.id > 0 && it->server_id == m.id) ||
+                    (!it->from_local && it->text == m.text &&
+                     std::abs(it->created_at - m.created_at) <= 15)) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) {
+                host_chat_messages_.push_back(
+                    {sender_disp, m.text, ts, false, m.id, m.created_at});
+              }
+            }
+            host_chat_open_requested_ = true;
+            ++host_chat_revision_;
+          }
+        });
+  }).detach();
 }
 
 void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
