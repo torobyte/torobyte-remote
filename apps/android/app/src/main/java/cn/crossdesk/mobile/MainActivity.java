@@ -150,7 +150,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             pageHost.getViewTreeObserver().addOnGlobalLayoutListener(this::syncKeyboardCapture);
             pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
         }
-        preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","api.crossdesk.cn");port=preferences.getInt("port",9099);
+        preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","remoto.torobyte.com");port=preferences.getInt("port",9099);
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
@@ -559,7 +559,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remember.setChecked(rememberDefault);
         ui.gap(sheet,18);TextView connect=ui.primary(L10n.tr("连接"),()->{
             if (!dialog.isShowing() || session != null) return;
-            String secret=password.getText().toString();if(secret.isEmpty()||secret.length()>128||secret.contains("@")||(id.contains(":")&&!secret.matches("[a-zA-Z0-9]{6}"))){password.setError(L10n.tr("请输入有效访问密码"));return;}
+            String secret=password.getText().toString();if(secret.isEmpty()||secret.length()>128||secret.contains("@")||(id.contains(":")&&!secret.matches("[a-zA-Z0-9]{6,32}"))){password.setError(L10n.tr("请输入有效访问密码"));return;}
             rememberPassword=remember.isChecked();password.setText("");dialog.dismiss();begin(id,secret);
         });connect.setContentDescription(L10n.tr("确认连接"));sheet.addView(connect,ui.size(-1,48));
         ScrollView scroll=new ScrollView(this);scroll.addView(sheet);
@@ -857,7 +857,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void serverSettings(LinearLayout content) {
-        boolean custom = !host.equals("api.crossdesk.cn") || port != 9099;
+        boolean custom = !host.equals("remoto.torobyte.com") || port != 9099;
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
         LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
@@ -912,7 +912,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             hideKeyboard();
             fields.setVisibility(View.GONE);
             arrow.setRotation(0);
-            boolean savedCustom = !host.equals("api.crossdesk.cn") || port != 9099;
+            boolean savedCustom = !host.equals("remoto.torobyte.com") || port != 9099;
             toggle.setChecked(savedCustom);
             address.setText(savedCustom ? host : "");
             number.setText(savedCustom ? String.valueOf(port) : "");
@@ -1000,7 +1000,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return new SegmentedControl(ui,titles,selected,enabled,changed);
     }
     private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy) {
-        String name = "api.crossdesk.cn";
+        String name = "remoto.torobyte.com";
         int value = 9099;
         if (custom) {
             name = address.getText().toString().trim();

@@ -24,10 +24,13 @@ final class L10n {
         return result.toString();
     }
     static boolean isChinese() {
+        return false;
+    }
+    static boolean isEnglish() {
         Context context = application;
         Locale locale = context == null ? Locale.getDefault()
                 : context.getResources().getConfiguration().getLocales().get(0);
-        return locale.getLanguage().equals("zh");
+        return locale.getLanguage().equals("en");
     }
     private L10n() {}
 }

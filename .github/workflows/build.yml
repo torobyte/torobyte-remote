@@ -1,4 +1,4 @@
-name: Compilar Torobyte Remote (macOS y Windows)
+name: Compilar Torobyte Remote (macOS, Windows y Android)
 
 on:
   push:
@@ -36,6 +36,11 @@ on:
         required: false
         type: boolean
         default: false
+      build_android:
+        description: "Compilar Android (arm64-v8a APK)"
+        required: false
+        type: boolean
+        default: true
       sign_macos:
         description: "Firmar y notarizar macOS (requiere secretos Apple Developer ID)"
         required: false
@@ -62,6 +67,7 @@ jobs:
       has_macos: ${{ steps.matrix.outputs.has_macos }}
       windows_matrix: ${{ steps.matrix.outputs.windows_matrix }}
       has_windows: ${{ steps.matrix.outputs.has_windows }}
+      has_android: ${{ steps.matrix.outputs.has_android }}
     steps:
       - uses: actions/checkout@v5
 
@@ -80,6 +86,7 @@ jobs:
           IN_MAC_X64: ${{ inputs.build_macos_x64 }}
           IN_WIN_X64: ${{ inputs.build_windows_x64 }}
           IN_WIN_X86: ${{ inputs.build_windows_x86 }}
+          IN_ANDROID: ${{ inputs.build_android }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -89,18 +96,20 @@ jobs:
           is_tag = ref.startswith("refs/tags/v")
 
           if is_tag:
-              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = True
+              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = want_android = True
           elif event == "workflow_dispatch":
               want_mac_arm64 = os.environ.get("IN_MAC_ARM64") == "true"
               want_mac_x64 = os.environ.get("IN_MAC_X64") == "true"
               want_win_x64 = os.environ.get("IN_WIN_X64") == "true"
               want_win_x86 = os.environ.get("IN_WIN_X86") == "true"
+              want_android = os.environ.get("IN_ANDROID") == "true"
           else:
-              # Fast branch builds: Apple Silicon + Windows 64-bit
+              # Fast branch builds: Apple Silicon + Windows 64-bit + Android arm64
               want_mac_arm64 = True
               want_mac_x64 = False
               want_win_x64 = True
               want_win_x86 = False
+              want_android = True
 
           mac = []
           if want_mac_arm64:
@@ -131,8 +140,10 @@ jobs:
               out.write(f"has_macos={'true' if mac else 'false'}\n")
               out.write(f"windows_matrix={json.dumps({'include': win})}\n")
               out.write(f"has_windows={'true' if win else 'false'}\n")
+              out.write(f"has_android={'true' if want_android else 'false'}\n")
           print("macOS matrix:", [m["arch"] for m in mac])
           print("Windows matrix:", [w["arch"] for w in win])
+          print("Android:", want_android)
           PY
 
       - name: Resolve desktop version
@@ -477,10 +488,133 @@ jobs:
           path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-remote-host-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.exe
           if-no-files-found: error
 
+  build-android:
+    name: Android (arm64-v8a APK)
+    needs: prepare-version
+    if: needs.prepare-version.outputs.has_android == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config nasm meson autoconf automake libtool m4 \
+            python3-setuptools python3-wheel
+
+      - name: Ensure Xmake
+        uses: ./.github/actions/ensure-xmake
+        with:
+          min-version: ${{ env.XMAKE_MIN_VERSION }}
+
+      - name: Install Android SDK 36.1, Build Tools 36.0.0 and NDK 28.2.13676358
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358"
+
+      - name: Cache Android native packages and Gradle
+        uses: actions/cache@v5
+        with:
+          path: |
+            apps/android/.native/packages
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-native-gradle-${{ hashFiles('apps/android/native/xmake.lua', 'deps/submodules/minirtc/xmake.lua', 'apps/android/app/build.gradle', 'apps/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            android-native-gradle-
+
+      - name: Resolve Android version
+        run: python3 apps/android/scripts/release_version.py
+
+      - name: Build Android Release APK
+        env:
+          CROSSDESK_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && 'YES' || 'NO' }}
+        working-directory: apps/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease \
+            -PcrossdeskVersionName="$ANDROID_VERSION_NAME" \
+            -PcrossdeskVersionCode="$ANDROID_VERSION_CODE" \
+            --no-daemon
+
+      - name: Align, sign and verify Android Release APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          UNSIGNED="apps/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED="/tmp/torobyte-aligned.apk"
+          OUT_APK="${{ github.workspace }}/torobyte-remote-android-arm64-${{ env.VERSION_NUM }}.apk"
+          KS="/tmp/torobyte-release.p12"
+
+          "$BT/zipalign" -f -P 16 4 "$UNSIGNED" "$ALIGNED"
+
+          if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" && -n "${KEY_ALIAS}" ]]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > "$KS"
+            ALIAS="$KEY_ALIAS"
+            PASS_KS="$KEYSTORE_PASS"
+            PASS_KEY="${KEY_PASS:-$KEYSTORE_PASS}"
+          else
+            ALIAS="torobyte-release"
+            PASS_KS="torobyte-android-signing-key"
+            PASS_KEY="$PASS_KS"
+            keytool -genkeypair -noprompt \
+              -storetype PKCS12 -keystore "$KS" \
+              -storepass "$PASS_KS" -keypass "$PASS_KEY" \
+              -alias "$ALIAS" -keyalg RSA -keysize 4096 -validity 10000 \
+              -dname "CN=Torobyte Remote, OU=Torobyte, O=Torobyte, C=CL"
+          fi
+
+          "$BT/apksigner" sign \
+            --ks "$KS" \
+            --ks-type PKCS12 \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$PASS_KS" \
+            --key-pass "pass:$PASS_KEY" \
+            --out "$OUT_APK" \
+            "$ALIGNED"
+
+          rm -f "$KS" "$ALIGNED"
+          "$BT/apksigner" verify --verbose "$OUT_APK"
+          python3 apps/android/test/verify_apk.py "$OUT_APK" \
+            --aapt2 "$BT/aapt2" \
+            --version-name "$ANDROID_VERSION_NAME" \
+            --version-code "$ANDROID_VERSION_CODE"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: torobyte-remote-android-arm64-${{ env.VERSION_NUM }}
+          path: ${{ github.workspace }}/torobyte-remote-android-arm64-${{ env.VERSION_NUM }}.apk
+          if-no-files-found: error
+
   release:
     name: Publicar Release en GitHub
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare-version, build-macos, build-windows]
+    needs: [prepare-version, build-macos, build-windows, build-android]
     runs-on: ubuntu-24.04
     steps:
       - name: Download build artifacts
@@ -491,7 +625,7 @@ jobs:
       - name: Collect release files
         run: |
           mkdir -p release
-          find artifacts -type f \( -name '*.pkg' -o -name '*.exe' -o -name '*.zip' \) -exec cp {} release/ \;
+          find artifacts -type f \( -name '*.pkg' -o -name '*.exe' -o -name '*.zip' -o -name '*.apk' \) -exec cp {} release/ \;
           ls -lh release/
 
       - name: Publish GitHub Release
@@ -503,13 +637,14 @@ jobs:
           body: |
             ## Torobyte Remote (${{ needs.prepare-version.outputs.version }})
 
-            Compilación personalizada en español preconfigurada para `remoto.torobyte.com:9099`, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
+            Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para `remoto.torobyte.com:9099`, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
 
             ### Descargas incluidas — Torobyte Remote (completo)
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`
             - **macOS (Intel):** `torobyte-remote-macos-x64-*.pkg`
             - **Windows 64 bits (instalador y portable):** `torobyte-remote-win-x64-*.exe` / `.zip`
             - **Windows 32 bits (instalador y portable):** `torobyte-remote-win-x86-*.exe` / `.zip`
+            - **Android (arm64-v8a):** `torobyte-remote-android-arm64-*.apk`
 
             ### Descargas incluidas — Torobyte Remote Host (solo anfitrión para clientes)
             - **macOS (Apple Silicon / Intel):** `torobyte-remote-host-macos-arm64-*.pkg` / `x64-*.pkg`

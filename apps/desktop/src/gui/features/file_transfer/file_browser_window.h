@@ -80,11 +80,11 @@ class FileBrowserWindow {
   void UpdateTasks(std::chrono::steady_clock::time_point now);
   void Notice(const std::string& message, bool error);
   std::string Error(const std::string& code) const;
-  std::string Tr(const char* chinese, const char* english) const;
+  std::string Tr(const char* spanish, const char* english) const;
   FileTransferManager& transfers_;
   std::string remote_;
   uint64_t connection_generation_;
-  bool chinese_;
+  bool spanish_;
   bool disconnected_ = false;
   bool show_pending_ = false;
   slint::ComponentHandle<ui::FileBrowserWindow> window_ = ui::FileBrowserWindow::create();

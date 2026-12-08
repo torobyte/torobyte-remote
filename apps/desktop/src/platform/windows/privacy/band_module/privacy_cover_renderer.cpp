@@ -71,7 +71,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::array<Line, kInstructionLines + 1> lines{{
       {unlock_hint, 17, FW_NORMAL, RGB(166, 174, 186)},
       {L"+", 16, FW_SEMIBOLD, RGB(229, 233, 240)},
-      {L" CrossDesk 远程控制中", 29, FW_SEMIBOLD, RGB(255, 255, 255)},
+      {L" Torobyte Remote — Control remoto activo", 29, FW_SEMIBOLD, RGB(255, 255, 255)},
   }};
   constexpr UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
   constexpr UINT brand_flags = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;
@@ -81,7 +81,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
     resources.fonts[i] =
         CreateFontW(-px(line.size), 0, 0, 0, line.weight, FALSE, FALSE, FALSE,
                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     if (!resources.fonts[i] || !Select(dc, resources.fonts[i])) return false;
     line.bounds = {0, 0, text_width, 0};
     if (!DrawTextW(dc, line.text, -1, &line.bounds,

@@ -52,7 +52,7 @@ struct InfrastructureState {
 #ifdef _WIN32
   std::unique_ptr<SharedHostIdentity> shared_identity_;
 #endif
-  int localization_language_index_ = -1;
+  int localization_language_index_ = 8;
   bool modules_inited_ = false;
   unsigned char aes128_key_[16]{};
   unsigned char aes128_iv_[16]{};
@@ -154,12 +154,12 @@ struct UserSettingsState {
   char self_hosted_id_[64] = "";
   char self_hosted_user_id_[64] = "";
   char connection_login_identity_[64] = "";
-  int language_button_value_ = 0;
+  int language_button_value_ = 8;
   int video_encode_format_button_value_ = 0;
   char signal_server_ip_[256] = "remoto.torobyte.com";
   char signal_server_port_[6] = "9099";
   bool enable_self_hosted_ = true;
-  int language_button_value_last_ = 0;
+  int language_button_value_last_ = 8;
   int video_encode_format_button_value_last_ = 0;
   bool enable_self_hosted_last_ = true;
   bool enable_autostart_ = false;

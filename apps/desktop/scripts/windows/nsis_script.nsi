@@ -1,4 +1,5 @@
 ﻿; Set search path
+Unicode true
 !addincludedir "${__FILEDIR__}"
 !addplugindir /x86-unicode "${__FILEDIR__}"
 !define /ifndef TARGET_ARCH x64
@@ -329,19 +330,19 @@ Function StopInstalledService
     IfFileExists "$INSTDIR\CrossDesk.exe" 0 stop_with_sc
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 stop_with_sc
 
-    DetailPrint "Stopping existing CrossDesk service"
+    DetailPrint "Deteniendo el servicio actual de Torobyte Remote"
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-stop' $0
     ${If} $0 = 0
         Return
     ${EndIf}
 
 stop_with_sc:
-    DetailPrint "Stopping existing CrossDesk service via Service Control Manager"
+    DetailPrint "Deteniendo el servicio de Torobyte Remote mediante el Administrador de servicios"
     ExecWait '"$SYSDIR\sc.exe" stop ${PRODUCT_SERVICE_NAME}' $0
     ${If} $0 != 0
     ${AndIf} $0 != 1060
     ${AndIf} $0 != 1062
-        MessageBox MB_ICONSTOP|MB_OK "Failed to stop the existing CrossDesk service. The installation will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo detener el servicio actual de Torobyte Remote. Se cancelará la instalación."
         Abort
     ${EndIf}
     Sleep 1500
@@ -352,10 +353,10 @@ Function RegisterInstalledService
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 missing_service_binary
     IfFileExists "$INSTDIR\crossdesk_session_helper.exe" 0 missing_service_binary
 
-    DetailPrint "Registering CrossDesk service"
+    DetailPrint "Registrando el servicio de Torobyte Remote"
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-install' $0
     ${If} $0 != 0
-        MessageBox MB_ICONSTOP|MB_OK "Failed to register the CrossDesk service. The installation will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo registrar el servicio de Torobyte Remote. Se cancelará la instalación."
         Abort
     ${EndIf}
 
@@ -369,15 +370,15 @@ Function RegisterInstalledService
     ${If} $1 = 1
         ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
         ${If} $0 != 0
-            MessageBox MB_ICONEXCLAMATION|MB_OK "Could not restart the unattended host. Run CrossDesk.exe --service-start from an administrator terminal."
+            MessageBox MB_ICONEXCLAMATION|MB_OK "No se pudo reiniciar el servicio desatendido. Ejecuta CrossDesk.exe --service-start desde una terminal como administrador."
         ${EndIf}
     ${EndIf}
-    DetailPrint "CrossDesk service registered"
+    DetailPrint "Servicio de Torobyte Remote registrado"
 
     Return
 
 missing_service_binary:
-    MessageBox MB_ICONSTOP|MB_OK "CrossDesk service files are missing from the installer package. The installation will be aborted."
+    MessageBox MB_ICONSTOP|MB_OK "Faltan archivos del servicio de Torobyte Remote en el instalador. Se cancelará la instalación."
     Abort
 FunctionEnd
 
@@ -390,10 +391,10 @@ Function un.UnregisterInstalledService
     SetRegView 32
     IfFileExists "$INSTDIR\CrossDesk.exe" 0 unregister_with_sc
 
-    DetailPrint "Stopping CrossDesk service"
+    DetailPrint "Deteniendo el servicio de Torobyte Remote"
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-stop' $0
     ${If} $0 = 0
-        DetailPrint "Removing CrossDesk service"
+        DetailPrint "Eliminando el servicio de Torobyte Remote"
         ExecWait '"$INSTDIR\CrossDesk.exe" --service-uninstall' $0
         ${If} $0 = 0
             Return
@@ -401,12 +402,12 @@ Function un.UnregisterInstalledService
     ${EndIf}
 
 unregister_with_sc:
-    DetailPrint "Removing CrossDesk service via Service Control Manager"
+    DetailPrint "Eliminando el servicio de Torobyte Remote mediante el Administrador de servicios"
     ExecWait '"$SYSDIR\sc.exe" stop ${PRODUCT_SERVICE_NAME}' $0
     ${If} $0 != 0
     ${AndIf} $0 != 1060
     ${AndIf} $0 != 1062
-        MessageBox MB_ICONSTOP|MB_OK "Failed to stop the CrossDesk service. Uninstall will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo detener el servicio de Torobyte Remote. Se cancelará la desinstalación."
         Abort
     ${EndIf}
     Sleep 1500
@@ -414,7 +415,7 @@ unregister_with_sc:
     ExecWait '"$SYSDIR\sc.exe" delete ${PRODUCT_SERVICE_NAME}' $0
     ${If} $0 != 0
     ${AndIf} $0 != 1060
-        MessageBox MB_ICONSTOP|MB_OK "Failed to remove the CrossDesk service. Uninstall will be aborted."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo eliminar el servicio de Torobyte Remote. Se cancelará la desinstalación."
         Abort
     ${EndIf}
 FunctionEnd

@@ -1445,7 +1445,7 @@ struct LinuxTrayImpl {
   std::function<void()> open_settings;
   std::function<void()> exit_app;
   std::string tooltip;
-  int language_index = 0;
+  int language_index = localization::kSpanishLanguage;
   uint32_t exit_event_type = 0;
   TrayMenuLabel show_menu_label{localization::show_main_window[language_index],
                                "Show Main Window"};

@@ -56,9 +56,8 @@ inline int ApplyMainWindowStrings(
     literals.push_back(Text(localization::Literal(key, language)));
   gallery.set_texts(std::make_shared<slint::VectorModel<slint::SharedString>>(literals));
   std::vector<slint::SharedString> languages;
-  for (const auto& option : localization::GetSupportedLanguages())
+  for (const auto& option : localization::GetSelectableLanguages())
     languages.push_back(Text(option.display_name));
-  languages.push_back(Text(localization::Literal("跟随系统", language)));
   window->set_language_options(std::make_shared<slint::VectorModel<slint::SharedString>>(languages));
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   std::vector<slint::SharedString> backends{

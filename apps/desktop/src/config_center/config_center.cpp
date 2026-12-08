@@ -104,15 +104,13 @@ ConfigCenter::ConfigCenter(const std::string& config_path, LoadMode mode)
 ConfigCenter::~ConfigCenter() {}
 
 ConfigCenter::LANGUAGE ConfigCenter::LanguageFromSetting(long value) {
-  if (value == kSystemLanguageSetting) return LANGUAGE::SYSTEM;
-  if (value < 0 || value > static_cast<long>(LANGUAGE::SYSTEM)) return LANGUAGE::SPANISH;
-  return static_cast<LANGUAGE>(value > kSystemLanguageSetting ? value - 1 : value);
+  if (value == static_cast<long>(LANGUAGE::ENGLISH)) return LANGUAGE::ENGLISH;
+  return LANGUAGE::SPANISH;
 }
 
 int ConfigCenter::LanguageSettingValue(LANGUAGE language) {
-  if (language == LANGUAGE::SYSTEM) return kSystemLanguageSetting;
-  const int index = static_cast<int>(language);
-  return index >= kSystemLanguageSetting ? index + 1 : index;
+  if (language == LANGUAGE::ENGLISH) return static_cast<int>(LANGUAGE::ENGLISH);
+  return static_cast<int>(LANGUAGE::SPANISH);
 }
 
 std::vector<ConfigCenter::StartingBitrateCorrection> ConfigCenter::TakeInvalidStartingBitrates() {

@@ -22,7 +22,7 @@ def git(*args, cwd=ROOT):
 
 def write_pages(output, catalog, additional, revision, minirtc):
     """Small navigation catalog and separate, offline-selectable license documents."""
-    source = f'https://github.com/kunkundi/crossdesk/tree/{revision}'
+    source = f'https://github.com/torobyte/torobyte-remote/tree/{revision}'
     mini_source = f'https://github.com/kunkundi/minirtc/tree/{minirtc}'
     components = []
     for entry in catalog['components']:
@@ -46,12 +46,12 @@ def write_pages(output, catalog, additional, revision, minirtc):
     # Ship the actual build instructions and recipes used by this local build. The Android
     # directory may not exist at the public base commit of an unpublished checkout.
     bundled = [
-        ('构建说明', ANDROID / 'README.md'),
-        ('原生构建配方', ANDROID / 'native/xmake.lua'),
-        ('OpenSSL 构建配方', ROOT / 'deps/submodules/minirtc/thirdparty/openssl/xmake.lua'),
-        ('MiniRTC 构建配方', ROOT / 'deps/submodules/minirtc/xmake.lua'),
-        ('原生构建脚本', ANDROID / 'scripts/build_native.py'),
-        ('SVT-AV1 构建配方', ROOT / 'deps/submodules/minirtc/thirdparty/svt-av1/xmake.lua'),
+        ('Instrucciones de compilación', ANDROID / 'README.md'),
+        ('Receta nativa (xmake)', ANDROID / 'native/xmake.lua'),
+        ('Receta OpenSSL', ROOT / 'deps/submodules/minirtc/thirdparty/openssl/xmake.lua'),
+        ('Receta MiniRTC', ROOT / 'deps/submodules/minirtc/xmake.lua'),
+        ('Script de compilación nativa', ANDROID / 'scripts/build_native.py'),
+        ('Receta SVT-AV1', ROOT / 'deps/submodules/minirtc/thirdparty/svt-av1/xmake.lua'),
     ]
     build_documents = []
     for index, (title, path) in enumerate(bundled):
@@ -87,7 +87,7 @@ def write_pages(output, catalog, additional, revision, minirtc):
         'schemaVersion': 1, 'revision': revision, 'tag': tag,
         'isModified': dirty,
         'sourceURL': source,
-        'buildInstructionsURL': f'https://github.com/kunkundi/crossdesk/blob/{quote(revision, safe="")}/apps/android/README.md',
+        'buildInstructionsURL': f'https://github.com/torobyte/torobyte-remote/blob/{quote(revision, safe="")}/apps/android/README.md',
         'buildDocuments': build_documents, 'miniRTCRevision': minirtc,
     }
     (output / 'SourceMetadata.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
@@ -101,14 +101,13 @@ def main():
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     minirtc = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT / 'deps/submodules/minirtc', text=True).strip()
     parts = [
-        'CrossDesk Android — open-source notices\n',
-        'CrossDesk: GPL-3.0-only; MiniRTC: LGPL-3.0-only. Other components retain their own licenses.\n'
-        'Open-source licenses govern use, modification and redistribution; their warranty limitations apply.\n'
-        'You can rebuild/relink modified libraries and install an APK signed with your own key.\n',
-        f'Application base revision: {revision}\nMiniRTC base revision: {minirtc}\n'
-        'This development build may contain local changes in CrossDesk and the MiniRTC submodule.\n'
-        'Source: https://github.com/kunkundi/crossdesk\n'
-        'Build: apps/android/README.md; native source: deps/submodules/minirtc\n',
+        'Torobyte Remote Android — avisos de código abierto\n',
+        'Torobyte Remote (basado en CrossDesk): GPL-3.0-only; MiniRTC: LGPL-3.0-only. Los demás componentes conservan sus licencias.\n'
+        'Las licencias de código abierto rigen el uso, modificación y redistribución.\n'
+        'Puedes recompilar bibliotecas modificadas e instalar un APK firmado con tu propia clave.\n',
+        f'Revisión base de la aplicación: {revision}\nRevisión base de MiniRTC: {minirtc}\n'
+        'Código fuente: https://github.com/torobyte/torobyte-remote\n'
+        'Compilación: apps/android/README.md; código nativo: deps/submodules/minirtc\n',
         (ROOT / 'LICENSE').read_text(),
     ]
     for component in catalog['components']:

@@ -37,19 +37,23 @@ class LocalizedString {
 
 inline const std::vector<LanguageOption>& GetSupportedLanguages() {
   static const std::vector<LanguageOption> kSupportedLanguages = {
-      {"zh-CN", "简体中文"}, {"en-US", "English"}, {"ru-RU", "Русский"},
-      {"zh-Hant", "繁體中文"}, {"ja", "日本語"}, {"ko", "한국어"},
-      {"de", "Deutsch"}, {"fr", "Français"}, {"es", "Español"},
-      {"pt-BR", "Português (Brasil)"}, {"tr", "Türkçe"}, {"he", "עברית"}};
+      {"es", "Español"}, {"en-US", "English"}, {"es", "Español"},
+      {"es", "Español"}, {"es", "Español"}, {"es", "Español"},
+      {"es", "Español"}, {"es", "Español"}, {"es", "Español"},
+      {"es", "Español"}, {"es", "Español"}, {"es", "Español"}};
   return kSupportedLanguages;
+}
+
+inline const std::vector<LanguageOption>& GetSelectableLanguages() {
+  static const std::vector<LanguageOption> kSelectableLanguages = {
+      {"es", "Español"}, {"en-US", "English"}};
+  return kSelectableLanguages;
 }
 
 namespace detail {
 
 inline int ClampLanguageIndex(int language_index) {
-  if (language_index == kSystemLanguage) return SystemLanguage();
-  return language_index >= 0 && language_index < kSystemLanguage
-             ? language_index : kEnglishLanguage;
+  return language_index == kEnglishLanguage ? kEnglishLanguage : kSpanishLanguage;
 }
 
 using TranslationTable = std::unordered_map<std::string, std::vector<std::string>>;
