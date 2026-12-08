@@ -511,8 +511,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config nasm meson autoconf automake libtool m4 \
-            python3-setuptools python3-wheel
+            cmake ninja-build pkg-config nasm autoconf automake libtool m4 \
+            python3-pip python3-setuptools python3-wheel
+          sudo pip3 install --break-system-packages "meson>=1.5.0"
+          meson --version
 
       - name: Ensure Xmake
         uses: ./.github/actions/ensure-xmake
