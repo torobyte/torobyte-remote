@@ -48,8 +48,8 @@ export component SettingsButton inherits FlatSurface {
             x: root.has-icon ? 24px : 0px;
             width: parent.width - self.x; height: parent.height;
             text: root.text; font-size: root.text-size; font-weight: root.primary ? 600 : 400;
-            color: !root.enabled ? #98a2b3 : root.primary ? white
-                : root.destructive ? #c43c43 : root.quiet ? #65758b : #3c4d63;
+            color: !root.enabled ? #64748b : root.primary ? white
+                : root.destructive ? #f87171 : root.quiet ? WorkbenchStyle.muted : WorkbenchStyle.text;
             horizontal-alignment: root.align-left ? left : center; vertical-alignment: center; overflow: elide;
         }
     }
@@ -68,7 +68,7 @@ export component SettingsDialog inherits DialogSurface {
     out property <length> content-top: 64px;
     callback action();
     callback close();
-    background: #f8fafc;
+    background: UiSurface.dark-mode ? #0f172a : #f8fafc;
     outline-color: UiSurface.edge;
     TouchArea { }
     HorizontalLayout {
@@ -129,11 +129,11 @@ export component SettingsGroup inherits Rectangle {
     height: 24px + root.rows * 36px;
     Text {
         x: 2px; y: 0px; width: parent.width - 4px; height: 18px; text: root.title;
-        font-size: 11px; font-weight: 600; color: #718096; vertical-alignment: center;
+        font-size: 11px; font-weight: 600; color: WorkbenchStyle.muted; vertical-alignment: center;
     }
     FlatSurface {
         y: 24px; width: parent.width; height: parent.height - self.y;
-        background: white; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
+        background: WorkbenchStyle.surface; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
         VerticalLayout { padding: 0px; spacing: 0px; @children }
     }
 }
@@ -146,7 +146,7 @@ export component SettingsRow inherits Rectangle {
     height: 36px;
     Text {
         x: 12px; width: parent.width - root.label-reserve; height: parent.height;
-        text: root.label; color: root.enabled ? #34445a : #9ba5b3;
+        text: root.label; color: root.enabled ? WorkbenchStyle.text : #64748b;
         font-size: 12px; overflow: elide; vertical-alignment: center;
     }
     if root.divider: SurfaceSeparator {

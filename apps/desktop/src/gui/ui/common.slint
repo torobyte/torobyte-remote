@@ -56,32 +56,32 @@ export global FloatingBarStyle {
 
 // Fields and selection controls share a muted fill.
 export global ControlStyle {
-    out property <color> surface: #dce6f3;
-    out property <color> hover: #cedef1;
-    out property <color> pressed: #bfd2ec;
-    out property <color> selected: #bcd4f7;
-    out property <color> selected-hover: #adcaf1;
-    out property <color> selected-pressed: #99bce8;
-    out property <color> selected-text: #1d4e9e;
-    out property <color> disabled: #f0f2f5;
-    out property <color> icon: #52657f;
-    out property <color> input-surface: #dee7f2;
-    out property <color> input-focused: #e5ecf5;
-    out property <color> input-placeholder: #566a84;
+    out property <color> surface: UiSurface.dark-mode ? #243247 : #dce6f3;
+    out property <color> hover: UiSurface.dark-mode ? #2d3e57 : #cedef1;
+    out property <color> pressed: UiSurface.dark-mode ? #364b68 : #bfd2ec;
+    out property <color> selected: UiSurface.dark-mode ? #1e3a5f : #bcd4f7;
+    out property <color> selected-hover: UiSurface.dark-mode ? #254773 : #adcaf1;
+    out property <color> selected-pressed: UiSurface.dark-mode ? #2c5488 : #99bce8;
+    out property <color> selected-text: UiSurface.dark-mode ? #93c5fd : #1d4e9e;
+    out property <color> disabled: UiSurface.dark-mode ? #1a2436 : #f0f2f5;
+    out property <color> icon: UiSurface.dark-mode ? #94a3b8 : #52657f;
+    out property <color> input-surface: UiSurface.dark-mode ? #162032 : #dee7f2;
+    out property <color> input-focused: UiSurface.dark-mode ? #1c2940 : #e5ecf5;
+    out property <color> input-placeholder: UiSurface.dark-mode ? #64748b : #566a84;
     // These tints over white match the field fills for standard LineEdit.
-    out property <color> input-tint: #235eaa26;
-    out property <color> input-focus-tint: #235eaa1e;
+    out property <color> input-tint: UiSurface.dark-mode ? #3b82f626 : #235eaa26;
+    out property <color> input-focus-tint: UiSurface.dark-mode ? #3b82f61e : #235eaa1e;
 }
 
 // Action buttons use a light surface and a crisp edge, distinct from fields.
 export global ButtonStyle {
-    out property <color> surface: #ffffff;
-    out property <color> hover: #f0f5ff;
-    out property <color> pressed: #dfe9fa;
-    out property <color> border: #b8c7db;
-    out property <color> hover-border: #7e9fd1;
-    out property <color> pressed-border: #6488bf;
-    out property <color> disabled-border: #dce2eb;
+    out property <color> surface: UiSurface.dark-mode ? #1e293b : #ffffff;
+    out property <color> hover: UiSurface.dark-mode ? #273549 : #f0f5ff;
+    out property <color> pressed: UiSurface.dark-mode ? #334155 : #dfe9fa;
+    out property <color> border: UiSurface.dark-mode ? #3b4b63 : #b8c7db;
+    out property <color> hover-border: UiSurface.dark-mode ? #60a5fa : #7e9fd1;
+    out property <color> pressed-border: UiSurface.dark-mode ? #3b82f6 : #6488bf;
+    out property <color> disabled-border: UiSurface.dark-mode ? #293548 : #dce2eb;
     out property <color> selected: #3564e3;
     out property <color> selected-hover: #4574f0;
     out property <color> selected-pressed: #254cc0;
@@ -113,6 +113,9 @@ export global FontAwesomeIcons {
     out property <string> check: "\u{f00c}";
     out property <string> clipboard: "\u{f328}";
     out property <string> print: "\u{f02f}";
+    out property <string> comment: "\u{f075}";
+    out property <string> paper-plane: "\u{f1d8}";
+    out property <string> image: "\u{f03e}";
     out property <string> circle-arrow-up: "\u{f0aa}";
     out property <string> code: "\u{f121}";
     out property <string> compress: "\u{f066}";
@@ -509,7 +512,7 @@ export component CompactButton inherits FlatSurface {
     animate background, outline-color { duration: 100ms; }
     Text {
         text: root.text;
-        color: root.enabled ? #24272d : #8e9298;
+        color: root.enabled ? (UiSurface.dark-mode ? #e2e8f0 : #24272d) : #64748b;
         font-size: root.text-size;
         overflow: elide;
         horizontal-alignment: center;
@@ -568,7 +571,7 @@ export component SecondaryButton inherits FlatSurface {
 
     Text {
         text: root.text;
-        color: root.enabled ? #303f55 : #949aa5;
+        color: root.enabled ? (UiSurface.dark-mode ? #e2e8f0 : #303f55) : #64748b;
         font-size: root.text-size;
         font-weight: 500;
         horizontal-alignment: center;
@@ -617,14 +620,14 @@ export component ToggleSwitch inherits Rectangle {
 }
 
 export component SectionTitle inherits Text {
-    color: #00000080;
+    color: UiSurface.dark-mode ? #cbd5e1 : #00000080;
     font-size: ImGuiFontStyle.section-title;
     font-weight: 500;
     vertical-alignment: center;
 }
 
 export component DialogSurface inherits FlatSurface {
-    background: white;
+    background: UiSurface.dark-mode ? #1e293b : white;
     outline-color: UiSurface.edge;
     border-radius: UiRadius.surface;
 }

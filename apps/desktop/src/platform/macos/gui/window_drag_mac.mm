@@ -1012,7 +1012,14 @@ void SaveNativeFileDialog(const std::string& title, const std::string& filename,
     file_dialog = panel;
     panel.title = [NSString stringWithUTF8String:request->title.c_str()];
     panel.nameFieldStringValue = [NSString stringWithUTF8String:request->filename.c_str()];
-    panel.allowedContentTypes = @[UTTypeZIP];
+    if (@available(macOS 11.0, *)) {
+      panel.allowedContentTypes = @[UTTypeZIP];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      panel.allowedFileTypes = @[@"zip"];
+#pragma clang diagnostic pop
+    }
     panel.allowsOtherFileTypes = NO;
     panel.canCreateDirectories = YES;
     [NSApp activateIgnoringOtherApps:YES];

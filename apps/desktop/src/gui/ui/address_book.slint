@@ -1,4 +1,33 @@
 import { ScrollView, ComboBox } from "std-widgets.slint";
+import { UiSurface } from "ui_surface.slint";
+
+global AbTheme {
+    out property <color> surface: UiSurface.dark-mode ? #141d2c : white;
+    out property <color> canvas: UiSurface.dark-mode ? #0f172a : #f8fafd;
+    out property <color> canvas-alt: UiSurface.dark-mode ? #111a29 : #f8fafc;
+    out property <color> subtle: UiSurface.dark-mode ? #1e293b : #f4f7fb;
+    out property <color> input-disabled: UiSurface.dark-mode ? #1e293b : #f1f5f9;
+    out property <color> button-disabled: UiSurface.dark-mode ? #1e293b : #f0f3f8;
+    out property <color> hover-soft: UiSurface.dark-mode ? #1e314d : #eef4fc;
+    out property <color> pressed-soft: UiSurface.dark-mode ? #253b5e : #e2eaf6;
+    out property <color> accent-soft: UiSurface.dark-mode ? #172a46 : #e0f0ff;
+    out property <color> accent-bg: UiSurface.dark-mode ? #162842 : #eff6ff;
+    out property <color> accent-chip: UiSurface.dark-mode ? #1b2f4d : #edf3fb;
+    out property <color> border: UiSurface.dark-mode ? #2a3950 : #dce5f2;
+    out property <color> border-subtle: UiSurface.dark-mode ? #253348 : #e2e8f0;
+    out property <color> border-input: UiSurface.dark-mode ? #334155 : #cbd5e1;
+    out property <color> border-btn: UiSurface.dark-mode ? #364966 : #cfd9e8;
+    out property <color> text-primary: UiSurface.dark-mode ? #f1f5f9 : #0f172a;
+    out property <color> text-strong: UiSurface.dark-mode ? #e2e8f0 : #1e293b;
+    out property <color> text-label: UiSurface.dark-mode ? #cbd5e1 : #334155;
+    out property <color> text-body: UiSurface.dark-mode ? #cbd5e1 : #475569;
+    out property <color> text-muted: UiSurface.dark-mode ? #94a3b8 : #64748b;
+    out property <color> text-accent: UiSurface.dark-mode ? #60a5fa : #005b9e;
+    out property <color> text-accent-dark: UiSurface.dark-mode ? #93c5fd : #1e3a8a;
+    out property <color> err-bg: UiSurface.dark-mode ? #3b1820 : #fef2f2;
+    out property <color> err-border: UiSurface.dark-mode ? #7f1d1d : #fecaca;
+    out property <color> err-text: UiSurface.dark-mode ? #fca5a5 : #b91c1c;
+}
 
 export struct AddressBookFolder {
     id: int,
@@ -49,14 +78,14 @@ component AbButton inherits Rectangle {
     height: 30px;
     border-radius: 6px;
     border-width: root.primary || root.danger ? 0px : 1px;
-    border-color: touch.has-hover ? #93b8e8 : #cfd9e8;
+    border-color: touch.has-hover ? #93b8e8 : AbTheme.border-btn;
     background: !root.enabled
-        ? (root.primary ? #8db8e8 : #f0f3f8)
+        ? (root.primary ? #8db8e8 : AbTheme.button-disabled)
         : root.danger
             ? (touch.pressed ? #b42318 : touch.has-hover ? #d92d20 : #ef4444)
             : root.primary
                 ? (touch.pressed ? #005499 : touch.has-hover ? #006cc2 : #0077cc)
-                : (touch.pressed ? #e2eaf6 : touch.has-hover ? #eef4fc : white);
+                : (touch.pressed ? AbTheme.pressed-soft : touch.has-hover ? AbTheme.hover-soft : AbTheme.surface);
 
     label := Text {
         x: 11px;
@@ -65,7 +94,7 @@ component AbButton inherits Rectangle {
         text: root.text;
         color: !root.enabled
             ? (root.primary ? #eef5ff : #94a3b8)
-            : (root.primary || root.danger ? white : #1e293b);
+            : (root.primary || root.danger ? white : AbTheme.text-strong);
         font-size: root.font-size;
         font-weight: root.primary || root.danger ? 600 : 500;
         horizontal-alignment: center;
@@ -91,8 +120,8 @@ component AbInput inherits Rectangle {
     height: 34px;
     border-radius: 6px;
     border-width: 1px;
-    border-color: input.has-focus ? #0077cc : #cbd5e1;
-    background: root.enabled ? white : #f1f5f9;
+    border-color: input.has-focus ? #0077cc : AbTheme.border-input;
+    background: root.enabled ? AbTheme.surface : AbTheme.input-disabled;
 
     if root.text == "" && root.placeholder != "": Text {
         x: 10px;
@@ -113,7 +142,7 @@ component AbInput inherits Rectangle {
         enabled: root.enabled;
         input-type: root.password ? InputType.password : InputType.text;
         font-size: 13px;
-        color: #0f172a;
+        color: AbTheme.text-primary;
         vertical-alignment: center;
         selection-background-color: #0077cc;
         selection-foreground-color: white;
@@ -123,10 +152,10 @@ component AbInput inherits Rectangle {
 }
 
 export component AddressBookPanel inherits Rectangle {
-    background: white;
+    background: AbTheme.surface;
     border-radius: 10px;
     border-width: 1px;
-    border-color: #dce5f2;
+    border-color: AbTheme.border;
     clip: true;
 
     in property <bool> logged-in: false;
@@ -203,17 +232,17 @@ export component AddressBookPanel inherits Rectangle {
     if !root.logged-in: Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #f8fafd;
+        background: AbTheme.canvas;
 
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: 390px;
             height: login-box.preferred-height;
-            background: white;
+            background: AbTheme.surface;
             border-radius: 12px;
             border-width: 1px;
-            border-color: #dce5f2;
+            border-color: AbTheme.border;
 
             login-box := VerticalLayout {
                 padding: 24px;
@@ -223,21 +252,21 @@ export component AddressBookPanel inherits Rectangle {
                     text: "Iniciar sesión en tu libreta";
                     font-size: 17px;
                     font-weight: 700;
-                    color: #0f172a;
+                    color: AbTheme.text-primary;
                     horizontal-alignment: center;
                 }
 
                 Text {
                     text: "Sincroniza tus empresas, equipos y carpetas compartidas entre todos tus dispositivos.";
                     font-size: 12px;
-                    color: #64748b;
+                    color: AbTheme.text-muted;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
 
                 VerticalLayout {
                     spacing: 4px;
-                    Text { text: "Usuario"; font-size: 12px; font-weight: 600; color: #334155; }
+                    Text { text: "Usuario"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.login-username;
                         placeholder: "ej: juan.perez";
@@ -252,7 +281,7 @@ export component AddressBookPanel inherits Rectangle {
 
                 VerticalLayout {
                     spacing: 4px;
-                    Text { text: "Contraseña"; font-size: 12px; font-weight: 600; color: #334155; }
+                    Text { text: "Contraseña"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.login-password;
                         placeholder: "Tu contraseña de técnico";
@@ -267,15 +296,15 @@ export component AddressBookPanel inherits Rectangle {
                 }
 
                 if root.login-error != "": Rectangle {
-                    background: #fef2f2;
+                    background: AbTheme.err-bg;
                     border-width: 1px;
-                    border-color: #fecaca;
+                    border-color: AbTheme.err-border;
                     border-radius: 6px;
                     height: err-msg.preferred-height + 12px;
                     err-msg := Text {
                         x: 10px; y: 6px; width: parent.width - 20px;
                         text: root.login-error;
-                        color: #b91c1c;
+                        color: AbTheme.err-text;
                         font-size: 12px;
                         wrap: word-wrap;
                     }
@@ -310,7 +339,7 @@ export component AddressBookPanel inherits Rectangle {
         // Compact Account Sub-Header
         Rectangle {
             height: 44px;
-            background: #f8fafd;
+            background: AbTheme.canvas;
             HorizontalLayout {
                 padding-left: 14px;
                 padding-right: 14px;
@@ -324,14 +353,14 @@ export component AddressBookPanel inherits Rectangle {
                         text: "Ordenadores y empresas";
                         font-size: 14px;
                         font-weight: 700;
-                        color: #0f172a;
+                        color: AbTheme.text-primary;
                         vertical-alignment: center;
                     }
                     Rectangle {
                         height: 24px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 12px;
-                        background: #eff6ff;
+                        background: AbTheme.accent-bg;
                         border-width: 1px;
                         border-color: #bfdbfe;
                         width: user-pill.preferred-width + 18px;
@@ -348,7 +377,7 @@ export component AddressBookPanel inherits Rectangle {
                                 text: root.account-display-name + " (@" + root.account-username + ")";
                                 font-size: 11px;
                                 font-weight: 600;
-                                color: #1e3a8a;
+                                color: AbTheme.text-accent-dark;
                                 vertical-alignment: center;
                             }
                         }
@@ -391,7 +420,7 @@ export component AddressBookPanel inherits Rectangle {
             // Left Sidebar: Companies / Folders
             Rectangle {
                 width: 235px;
-                background: #f8fafd;
+                background: AbTheme.canvas;
 
                 VerticalLayout {
                     padding: 10px;
@@ -414,7 +443,7 @@ export component AddressBookPanel inherits Rectangle {
                                 text: "Todas las empresas";
                                 font-size: 12px;
                                 font-weight: root.selected-folder-id == 0 ? 700 : 500;
-                                color: root.selected-folder-id == 0 ? #005b9e : #1e293b;
+                                color: root.selected-folder-id == 0 ? AbTheme.text-accent : AbTheme.text-strong;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                                 overflow: elide;
@@ -423,7 +452,7 @@ export component AddressBookPanel inherits Rectangle {
                                 text: root.total-online-count + "/" + root.total-device-count;
                                 font-size: 11px;
                                 font-weight: 600;
-                                color: #64748b;
+                                color: AbTheme.text-muted;
                                 vertical-alignment: center;
                             }
                         }
@@ -433,7 +462,7 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
 
-                    Rectangle { height: 1px; background: #e2e8f0; }
+                    Rectangle { height: 1px; background: AbTheme.border-subtle; }
 
                     // Owned header
                     HorizontalLayout {
@@ -443,7 +472,7 @@ export component AddressBookPanel inherits Rectangle {
                             font-size: 10px;
                             font-weight: 700;
                             letter-spacing: 0.6px;
-                            color: #64748b;
+                            color: AbTheme.text-muted;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
@@ -528,7 +557,7 @@ export component AddressBookPanel inherits Rectangle {
                                 font-size: 10px;
                                 font-weight: 700;
                                 letter-spacing: 0.6px;
-                                color: #64748b;
+                                color: AbTheme.text-muted;
                             }
                             for folder in root.shared-folders: Rectangle {
                                 height: 44px;
@@ -556,7 +585,7 @@ export component AddressBookPanel inherits Rectangle {
                                         Text {
                                             text: folder.owner-label + (folder.permission == "edit" ? " · Editar" : " · Ver");
                                             font-size: 10px;
-                                            color: #64748b;
+                                            color: AbTheme.text-muted;
                                             overflow: elide;
                                         }
                                     }
@@ -587,7 +616,7 @@ export component AddressBookPanel inherits Rectangle {
             // Right Pane: Folder Header + Search + Device List
             Rectangle {
                 horizontal-stretch: 1;
-                background: #f4f7fb;
+                background: AbTheme.subtle;
 
                 VerticalLayout {
                     padding: 12px;
@@ -603,13 +632,13 @@ export component AddressBookPanel inherits Rectangle {
                                 text: root.selected-folder-name;
                                 font-size: 15px;
                                 font-weight: 700;
-                                color: #0f172a;
+                                color: AbTheme.text-primary;
                                 overflow: elide;
                             }
                             if root.selected-folder-subtitle != "": Text {
                                 text: root.selected-folder-subtitle;
                                 font-size: 11px;
-                                color: #64748b;
+                                color: AbTheme.text-muted;
                                 overflow: elide;
                             }
                         }
@@ -656,15 +685,15 @@ export component AddressBookPanel inherits Rectangle {
 
                     // Error banner if any
                     if root.error-text != "": Rectangle {
-                        background: #fef2f2;
+                        background: AbTheme.err-bg;
                         border-width: 1px;
-                        border-color: #fecaca;
+                        border-color: AbTheme.err-border;
                         border-radius: 6px;
                         height: top-err.preferred-height + 10px;
                         top-err := Text {
                             x: 10px; y: 5px; width: parent.width - 20px;
                             text: root.error-text;
-                            color: #b91c1c;
+                            color: AbTheme.err-text;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
@@ -680,9 +709,9 @@ export component AddressBookPanel inherits Rectangle {
                             if root.devices.length == 0: Rectangle {
                                 height: 108px;
                                 border-radius: 8px;
-                                background: white;
+                                background: AbTheme.surface;
                                 border-width: 1px;
-                                border-color: #e2e8f0;
+                                border-color: AbTheme.border-subtle;
                                 VerticalLayout {
                                     alignment: center;
                                     spacing: 5px;
@@ -693,7 +722,7 @@ export component AddressBookPanel inherits Rectangle {
                                             : "Crea primero una empresa o carpeta en la barra izquierda.";
                                         font-size: 13px;
                                         font-weight: 600;
-                                        color: #334155;
+                                        color: AbTheme.text-label;
                                         horizontal-alignment: center;
                                     }
                                     Text {
@@ -701,7 +730,7 @@ export component AddressBookPanel inherits Rectangle {
                                             ? "Usa «+ Agregar equipo» para guardar un equipo con su ID y contraseña."
                                             : "Luego podrás guardar los equipos de cada empresa y compartir carpetas con otros técnicos.";
                                         font-size: 11px;
-                                        color: #64748b;
+                                        color: AbTheme.text-muted;
                                         horizontal-alignment: center;
                                         wrap: word-wrap;
                                     }
@@ -711,7 +740,7 @@ export component AddressBookPanel inherits Rectangle {
                             for dev in root.devices: Rectangle {
                                 height: dev.notes != "" ? 70px : 58px;
                                 border-radius: 8px;
-                                background: white;
+                                background: AbTheme.surface;
                                 border-width: 1px;
                                 border-color: dev-hover.has-hover ? #93c5fd : #e2e8f0;
 
@@ -743,7 +772,7 @@ export component AddressBookPanel inherits Rectangle {
                                                 text: dev.name;
                                                 font-size: 13px;
                                                 font-weight: 600;
-                                                color: #0f172a;
+                                                color: AbTheme.text-primary;
                                                 overflow: elide;
                                             }
                                             if root.selected-folder-id == 0: Rectangle {
@@ -755,7 +784,7 @@ export component AddressBookPanel inherits Rectangle {
                                                     text: dev.folder-name;
                                                     font-size: 10px;
                                                     font-weight: 600;
-                                                    color: #005b9e;
+                                                    color: AbTheme.text-accent;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
                                                 }
@@ -768,7 +797,7 @@ export component AddressBookPanel inherits Rectangle {
                                                 text: "ID: " + dev.formatted-id;
                                                 font-size: 11px;
                                                 font-weight: 500;
-                                                color: #475569;
+                                                color: AbTheme.text-body;
                                             }
                                             Text {
                                                 text: dev.online ? "● En línea" : "○ Desconectado";
@@ -786,7 +815,7 @@ export component AddressBookPanel inherits Rectangle {
                                         if dev.notes != "": Text {
                                             text: dev.notes;
                                             font-size: 11px;
-                                            color: #64748b;
+                                            color: AbTheme.text-muted;
                                             overflow: elide;
                                         }
                                     }
@@ -830,7 +859,7 @@ export component AddressBookPanel inherits Rectangle {
                         height: 16px;
                         text: root.status-text;
                         font-size: 11px;
-                        color: #64748b;
+                        color: AbTheme.text-muted;
                         vertical-alignment: center;
                     }
                 }
@@ -849,21 +878,21 @@ export component AddressBookPanel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 370px;
             height: folder-dialog.preferred-height;
-            background: white;
+            background: AbTheme.surface;
             border-radius: 10px;
             border-width: 1px;
-            border-color: #cbd5e1;
+            border-color: AbTheme.border-input;
 
             folder-dialog := VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
                 Text {
                     text: root.folder-modal-id == 0 ? "Nueva empresa / carpeta" : "Renombrar empresa / carpeta";
-                    font-size: 15px; font-weight: 700; color: #0f172a;
+                    font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 VerticalLayout {
                     spacing: 4px;
-                    Text { text: "Nombre"; font-size: 12px; font-weight: 600; color: #334155; }
+                    Text { text: "Nombre"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.folder-modal-name;
                         placeholder: "ej: SERVIDORES, TOROBYTE, SLIMMING";
@@ -899,21 +928,21 @@ export component AddressBookPanel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 430px;
             height: min(parent.height - 24px, device-dialog.preferred-height);
-            background: white;
+            background: AbTheme.surface;
             border-radius: 10px;
             border-width: 1px;
-            border-color: #cbd5e1;
+            border-color: AbTheme.border-input;
 
             device-dialog := VerticalLayout {
                 padding: 18px;
                 spacing: 9px;
                 Text {
                     text: root.device-modal-id == 0 ? "Agregar equipo" : "Editar equipo";
-                    font-size: 15px; font-weight: 700; color: #0f172a;
+                    font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 VerticalLayout {
                     spacing: 3px;
-                    Text { text: "Empresa / Carpeta"; font-size: 11px; font-weight: 600; color: #334155; }
+                    Text { text: "Empresa / Carpeta"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                     ComboBox {
                         model: root.editable-folder-names;
                         current-index <=> root.device-modal-folder-index;
@@ -921,7 +950,7 @@ export component AddressBookPanel inherits Rectangle {
                 }
                 VerticalLayout {
                     spacing: 3px;
-                    Text { text: "Nombre del equipo / usuario"; font-size: 11px; font-weight: 600; color: #334155; }
+                    Text { text: "Nombre del equipo / usuario"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.device-modal-name;
                         placeholder: "ej: Server Mac Mini 2 VDA";
@@ -929,7 +958,7 @@ export component AddressBookPanel inherits Rectangle {
                 }
                 VerticalLayout {
                     spacing: 3px;
-                    Text { text: "ID del equipo (9 dígitos)"; font-size: 11px; font-weight: 600; color: #334155; }
+                    Text { text: "ID del equipo (9 dígitos)"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.device-modal-device-id;
                         placeholder: "ej: 125 481 436";
@@ -941,7 +970,7 @@ export component AddressBookPanel inherits Rectangle {
                         text: root.device-modal-id > 0 && root.device-modal-has-existing-password
                             ? "Contraseña de acceso (dejar vacío para mantener la guardada)"
                             : "Contraseña de acceso (opcional, 6–32 caracteres)";
-                        font-size: 11px; font-weight: 600; color: #334155;
+                        font-size: 11px; font-weight: 600; color: AbTheme.text-label;
                     }
                     AbInput {
                         text <=> root.device-modal-password;
@@ -953,7 +982,7 @@ export component AddressBookPanel inherits Rectangle {
                 }
                 VerticalLayout {
                     spacing: 3px;
-                    Text { text: "Notas (opcional)"; font-size: 11px; font-weight: 600; color: #334155; }
+                    Text { text: "Notas (opcional)"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.device-modal-notes;
                         placeholder: "ej: Recepción, piso 2";
@@ -992,26 +1021,26 @@ export component AddressBookPanel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 470px;
             height: min(parent.height - 24px, share-dialog.preferred-height);
-            background: white;
+            background: AbTheme.surface;
             border-radius: 10px;
             border-width: 1px;
-            border-color: #cbd5e1;
+            border-color: AbTheme.border-input;
 
             share-dialog := VerticalLayout {
                 padding: 18px;
                 spacing: 10px;
                 Text {
                     text: "Compartir empresa: " + root.share-folder-name;
-                    font-size: 15px; font-weight: 700; color: #0f172a;
+                    font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 Text {
                     text: "Los técnicos con quienes compartas esta carpeta verán sus equipos sincronizados automáticamente en su libreta.";
-                    font-size: 11px; color: #64748b; wrap: word-wrap;
+                    font-size: 11px; color: AbTheme.text-muted; wrap: word-wrap;
                 }
 
                 VerticalLayout {
                     spacing: 5px;
-                    Text { text: "Compartir con técnico (usuario)"; font-size: 11px; font-weight: 600; color: #334155; }
+                    Text { text: "Compartir con técnico (usuario)"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                     HorizontalLayout {
                         spacing: 6px;
                         AbInput {
@@ -1036,7 +1065,7 @@ export component AddressBookPanel inherits Rectangle {
 
                 if root.available-technicians.length > 0: VerticalLayout {
                     spacing: 4px;
-                    Text { text: "Técnicos disponibles (clic para elegir):"; font-size: 11px; color: #64748b; }
+                    Text { text: "Técnicos disponibles (clic para elegir):"; font-size: 11px; color: AbTheme.text-muted; }
                     ScrollView {
                         height: 62px;
                         VerticalLayout {
@@ -1046,11 +1075,11 @@ export component AddressBookPanel inherits Rectangle {
                                 border-radius: 5px;
                                 background: tech-touch.has-hover ? #eff6ff : #f8fafc;
                                 border-width: 1px;
-                                border-color: #e2e8f0;
+                                border-color: AbTheme.border-subtle;
                                 Text {
                                     x: 10px; width: parent.width - 20px; height: parent.height;
                                     text: tech.display-name + " (@" + tech.username + ")";
-                                    font-size: 11px; color: #1e293b; vertical-alignment: center;
+                                    font-size: 11px; color: AbTheme.text-strong; vertical-alignment: center;
                                 }
                                 tech-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1061,9 +1090,9 @@ export component AddressBookPanel inherits Rectangle {
                     }
                 }
 
-                Rectangle { height: 1px; background: #e2e8f0; }
+                Rectangle { height: 1px; background: AbTheme.border-subtle; }
 
-                Text { text: "Actualmente compartida con:"; font-size: 11px; font-weight: 600; color: #334155; }
+                Text { text: "Actualmente compartida con:"; font-size: 11px; font-weight: 600; color: AbTheme.text-label; }
                 if root.share-list.length == 0: Text {
                     text: "Esta empresa todavía no está compartida con otros técnicos.";
                     font-size: 11px; color: #94a3b8;
@@ -1075,20 +1104,20 @@ export component AddressBookPanel inherits Rectangle {
                         for sh in root.share-list: Rectangle {
                             height: 36px;
                             border-radius: 6px;
-                            background: #f8fafc;
+                            background: AbTheme.canvas-alt;
                             border-width: 1px;
-                            border-color: #e2e8f0;
+                            border-color: AbTheme.border-subtle;
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 8px; spacing: 8px;
                                 VerticalLayout {
                                     horizontal-stretch: 1; alignment: center;
                                     Text {
                                         text: sh.display-name + " (@" + sh.username + ")";
-                                        font-size: 11px; font-weight: 600; color: #0f172a;
+                                        font-size: 11px; font-weight: 600; color: AbTheme.text-primary;
                                     }
                                     Text {
                                         text: sh.permission == "edit" ? "Puede ver, conectar y editar equipos" : "Puede ver y conectar";
-                                        font-size: 10px; color: #64748b;
+                                        font-size: 10px; color: AbTheme.text-muted;
                                     }
                                 }
                                 AbButton {
@@ -1123,23 +1152,23 @@ export component AddressBookPanel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 380px;
             height: del-dialog.preferred-height;
-            background: white;
+            background: AbTheme.surface;
             border-radius: 10px;
             border-width: 1px;
-            border-color: #cbd5e1;
+            border-color: AbTheme.border-input;
 
             del-dialog := VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
                 Text {
                     text: root.delete-kind == "folder" ? "Eliminar empresa / carpeta" : "Eliminar equipo";
-                    font-size: 15px; font-weight: 700; color: #0f172a;
+                    font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 Text {
                     text: root.delete-kind == "folder"
                         ? "¿Seguro que deseas eliminar «" + root.delete-target-name + "» junto con todos sus equipos guardados?"
                         : "¿Seguro que deseas eliminar el equipo «" + root.delete-target-name + "» de la libreta?";
-                    font-size: 12px; color: #475569; wrap: word-wrap;
+                    font-size: 12px; color: AbTheme.text-body; wrap: word-wrap;
                 }
                 HorizontalLayout {
                     spacing: 10px; alignment: end;

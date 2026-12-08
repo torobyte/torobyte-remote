@@ -26,6 +26,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/devices/virtual_microphone.h"
 #include "features/file_transfer/file_transfer_manager.h"
 #include "features/remote_print/remote_print_manager.h"
+#include "features/wallpaper/wallpaper_controller.h"
 #include "features/input/keyboard_controller.h"
 #include "features/input/remote_input_dispatcher.h"
 #include "features/settings/settings_manager.h"
@@ -261,7 +262,35 @@ class GuiRuntime : protected gui_detail::GuiState {
                                  const std::string& wire_name,
                                  const std::string& received_path);
   void PollRemotePrintSpool();
+  void SyncHostWallpaperState();
+  void SetHostWallpaperOverride(const std::string& remote_id, bool hidden);
+  void HandleIncomingChat(const std::string& remote_id, bool is_controller_side,
+                          const std::string& sender, const std::string& text,
+                          const std::string& timestamp);
+  void SendHostChatMessage(const std::string& text);
+  void SendControllerChatMessage(const std::shared_ptr<RemoteSession>& props,
+                                 const std::string& text);
+  void SendSessionControlJson(const std::shared_ptr<RemoteSession>& props,
+                              const nlohmann::json& payload);
+  void HandleRemotePrinterCommand(const std::string& remote_id,
+                                  const std::string& op);
+  void HandleRemotePrinterStatus(const std::string& remote_id, bool installed,
+                                 const std::string& message);
   RemotePrintManager remote_print_;
+  WallpaperController wallpaper_;
+  std::mutex host_wallpaper_mutex_;
+  std::unordered_set<std::string> wallpaper_override_controllers_;
+  struct HostChatMessage {
+    std::string sender;
+    std::string text;
+    std::string timestamp;
+    bool from_local = false;
+  };
+  std::mutex host_chat_mutex_;
+  std::vector<HostChatMessage> host_chat_messages_;
+  std::string host_chat_peer_id_;
+  bool host_chat_open_requested_ = false;
+  uint64_t host_chat_revision_ = 0;
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;

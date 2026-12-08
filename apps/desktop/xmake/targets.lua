@@ -758,6 +758,7 @@ function setup_targets()
             "apps/desktop/src/gui/features/devices/*.cpp", "apps/desktop/src/gui/features/input/*.cpp",
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
             "apps/desktop/src/gui/features/remote_print/*.cpp",
+            "apps/desktop/src/gui/features/wallpaper/*.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
@@ -810,7 +811,8 @@ function setup_targets()
             add_files("apps/desktop/src/platform/macos/gui/window_drag_mac.mm",
                 "apps/desktop/src/platform/macos/gui/native_cursor_mac.mm")
             add_mxxflags("-fobjc-arc")
-            add_frameworks("Security", "UniformTypeIdentifiers", {public = true})
+            add_frameworks("Security", {public = true})
+            add_ldflags("-Wl,-weak_framework,UniformTypeIdentifiers", {force = true, public = true})
             add_includedirs("apps/desktop/src/platform/macos/gui",
                 "apps/desktop/src/platform/macos/gui/tray")
         elseif is_os("linux") then

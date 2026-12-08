@@ -330,18 +330,12 @@ FunctionEnd
 
 Function InstallRemotePrinter
     DetailPrint "Instalando impresora virtual Torobyte Remote Printer..."
-    CreateDirectory "C:\ProgramData\TorobyteRemote\PrintSpool"
-    nsExec::ExecToLog 'icacls "C:\ProgramData\TorobyteRemote\PrintSpool" /grant *S-1-1-0:(OI)(CI)F /T /Q'
-    Pop $0
-    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Try { $$p = 'C:\ProgramData\TorobyteRemote\PrintSpool\torobyte_job.pdf'; if (-not (Get-PrinterPort -Name $$p -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $$p }; if (-not (Get-Printer -Name 'Torobyte Remote Printer' -ErrorAction SilentlyContinue)) { if (Get-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue) { Add-Printer -Name 'Torobyte Remote Printer' -DriverName 'Microsoft Print To PDF' -PortName $$p } } } Catch { }"`
-    Pop $0
+    ExecWait '"$INSTDIR\CrossDesk.exe" --install-remote-printer' $0
 FunctionEnd
 
 Function un.RemoveRemotePrinter
     DetailPrint "Eliminando impresora virtual Torobyte Remote Printer..."
-    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Try { $$p = 'C:\ProgramData\TorobyteRemote\PrintSpool\torobyte_job.pdf'; if (Get-Printer -Name 'Torobyte Remote Printer' -ErrorAction SilentlyContinue) { Remove-Printer -Name 'Torobyte Remote Printer' }; if (Get-PrinterPort -Name $$p -ErrorAction SilentlyContinue) { Remove-PrinterPort -Name $$p } } Catch { }"`
-    Pop $0
-    RMDir /r "C:\ProgramData\TorobyteRemote\PrintSpool"
+    ExecWait '"$INSTDIR\CrossDesk.exe" --uninstall-remote-printer' $0
 FunctionEnd
 
 Function StopInstalledService
@@ -378,20 +372,26 @@ Function RegisterInstalledService
         Abort
     ${EndIf}
 
-    ; Preserve an existing unattended opt-in and resume it after upgrades.
-    ; A fresh install still registers the ordinary on-demand lock-screen service.
+    ; Enable unattended autostart by default and start the Windows service immediately
+    ; so lock-screen control and auto-launch on login work out of the box.
     ${If} ${RunningX64}
         SetRegView 64
     ${EndIf}
+    ClearErrors
     ReadRegDWORD $1 HKLM "Software\CrossDesk\Unattended" "Enabled"
-    SetRegView 32
-    ${If} $1 = 1
-        ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
-        ${If} $0 != 0
-            MessageBox MB_ICONEXCLAMATION|MB_OK "No se pudo reiniciar el servicio desatendido. Ejecuta CrossDesk.exe --service-start desde una terminal como administrador."
-        ${EndIf}
+    ${If} ${Errors}
+        WriteRegDWORD HKLM "Software\CrossDesk\Unattended" "Enabled" 1
+        StrCpy $1 1
     ${EndIf}
-    DetailPrint "Servicio de Torobyte Remote registrado"
+    SetRegView 32
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${PRODUCT_SERVICE_NAME} start= auto'
+    Pop $0
+    ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
+    ${If} $0 != 0
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}'
+        Pop $0
+    ${EndIf}
+    DetailPrint "Servicio de Torobyte Remote registrado e iniciado"
 
     Return
 

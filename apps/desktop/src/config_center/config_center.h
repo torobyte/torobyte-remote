@@ -115,6 +115,10 @@ class ConfigCenter {
   int SetLastPresentedRelease(const std::string& version);
   int SetFileTransferSavePath(const std::string& path);
   int SetHasPersonalPassword(bool enabled);
+  int SetDeskHubEnabled(bool enabled);
+  int SetHideWallpaperOnConnect(bool enabled);
+  int SetThemeMode(int mode);
+  int SetAutostartBootstrapApplied(bool applied);
 
   // read config
 
@@ -175,6 +179,10 @@ class ConfigCenter {
   std::string GetLastPresentedRelease() const;
   std::string GetFileTransferSavePath() const;
   bool HasPersonalPassword() const { return has_personal_password_.load(); }
+  bool IsDeskHubEnabled() const { return deskhub_enabled_.load(); }
+  bool IsHideWallpaperOnConnect() const { return hide_wallpaper_on_connect_.load(); }
+  int GetThemeMode() const { return theme_mode_.load(); }
+  bool IsAutostartBootstrapApplied() const { return autostart_bootstrap_applied_.load(); }
 
   int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
@@ -202,7 +210,7 @@ class ConfigCenter {
 
   LANGUAGE language_ = LANGUAGE::SPANISH;
   CONNECTION_MODE connection_mode_ = CONNECTION_MODE::DEVICE_ID;
-  bool enable_ip_direct_ = true;
+  bool enable_ip_direct_ = false;
   std::atomic<bool> ip_direct_only_{false};
   std::atomic<bool> desktop_realtime_rate_control_{true};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
@@ -215,12 +223,12 @@ class ConfigCenter {
   bool disable_receiver_padding_probing_ = kDefaultDisableReceiverPaddingProbing;
   std::string signaling_proxy_;
   bool signaling_proxy_valid_ = true;
-  std::string signal_server_host_ = "remoto.torobyte.com";
-  std::string signal_server_host_default_ = "remoto.torobyte.com";
-  int signal_server_port_ = 9099;
+  std::string signal_server_host_ = "";
+  std::string signal_server_host_default_ = "";
+  int signal_server_port_ = 0;
   int server_port_default_ = 9099;
-  bool enable_self_hosted_ = true;
-  bool enable_autostart_ = false;
+  bool enable_self_hosted_ = false;
+  bool enable_autostart_ = true;
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
@@ -246,6 +254,10 @@ class ConfigCenter {
   std::string last_presented_release_;
   std::string file_transfer_save_path_ = "";
   std::atomic<bool> has_personal_password_{false};
+  std::atomic<bool> deskhub_enabled_{false};
+  std::atomic<bool> hide_wallpaper_on_connect_{false};
+  std::atomic<int> theme_mode_{0};
+  std::atomic<bool> autostart_bootstrap_applied_{false};
 };
 }  // namespace crossdesk
 #endif

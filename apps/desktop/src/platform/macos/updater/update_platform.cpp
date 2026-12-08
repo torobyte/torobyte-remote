@@ -31,8 +31,11 @@ fs::path ExecutablePath() {
   return fs::canonical(buffer.data());
 }
 bool SupportedInstallation(const fs::path& application) {
-  return application == fs::path("/Applications/CrossDesk.app/Contents/MacOS/CrossDesk") &&
-         fs::is_regular_file(HelperPath(application));
+  const bool known_app =
+      application == fs::path("/Applications/Torobyte Remote.app/Contents/MacOS/CrossDesk") ||
+      application == fs::path("/Applications/Torobyte Remote Host.app/Contents/MacOS/CrossDesk") ||
+      application == fs::path("/Applications/CrossDesk.app/Contents/MacOS/CrossDesk");
+  return known_app && fs::is_regular_file(HelperPath(application));
 }
 int RunElevated(const fs::path& executable, const fs::path& job) {
   const auto command = ShellQuote(executable.string()) + " --install " + ShellQuote(job.string());
@@ -69,7 +72,11 @@ void InstallPackage(const fs::path& package, const fs::path&) {
     throw std::runtime_error("The macOS installer could not install the update");
 }
 std::vector<std::string> RestartArguments() { return {}; }
-void Restart(const fs::path&, const std::vector<std::string>&) {
-  Launch("/usr/bin/open", {"/Applications/CrossDesk.app"});
+void Restart(const fs::path& application, const std::vector<std::string>&) {
+  const auto bundle = application.parent_path().parent_path().parent_path();
+  const std::string target = bundle.extension() == ".app"
+      ? bundle.string()
+      : std::string("/Applications/Torobyte Remote.app");
+  Launch("/usr/bin/open", {target});
 }
 }  // namespace crossdesk::updater

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace crossdesk {
@@ -26,6 +27,13 @@ class RemotePrintManager {
   static std::string DisplayJobName(std::string_view wire_name);
   static std::filesystem::path SpoolDirectory();
   static std::filesystem::path WorkingDirectory();
+
+  // Virtual printer driver management (Windows Win32 XcvMonitor Local Port / macOS CUPS).
+  static bool IsVirtualPrinterInstalled();
+  static bool InstallVirtualPrinter(std::string* error_out = nullptr);
+  static bool UninstallVirtualPrinter(std::string* error_out = nullptr);
+  // Triggers OS elevation (UAC on Windows / AppleScript admin prompt on macOS) if needed.
+  static bool RequestInstallVirtualPrinterElevated(std::string* error_out = nullptr);
 
   // Host side: returns staged PDF paths prefixed with kWirePrefix ready to send.
   std::vector<std::filesystem::path> PollReadyHostJobs();
@@ -51,6 +59,7 @@ class RemotePrintManager {
 
   std::mutex poll_mutex_;
   std::chrono::steady_clock::time_point last_poll_{};
+  std::unordered_map<std::string, uintmax_t> observed_sizes_;
   std::atomic<uint64_t> job_sequence_{0};
 };
 

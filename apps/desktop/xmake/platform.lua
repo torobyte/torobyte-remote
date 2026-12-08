@@ -109,7 +109,8 @@ function setup_platform_settings()
         add_cxflags("-Wno-unused-variable")
         add_frameworks("Cocoa", "CoreGraphics", "ColorSync", "Metal", "QuartzCore", "IOKit",
             "IOSurface",
-            "ScreenCaptureKit", "AVFoundation", "CoreMedia", "CoreVideo",
+            "AVFoundation", "CoreMedia", "CoreVideo",
             "CoreAudio", "AudioToolbox")
+        add_ldflags("-Wl,-weak_framework,ScreenCaptureKit", {force = true})
     end
 end

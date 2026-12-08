@@ -1152,10 +1152,19 @@ MacMetalVideoRenderer::SubmitResult MacMetalVideoRenderer::SubmitNativeFrame(
   target->y_texture = y_texture;
   target->uv_texture = uv_texture;
   target->native_frame = std::move(retained);
-  CFTypeRef matrix = CVBufferCopyAttachment(pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
-  target->color = {pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-                   matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)};
-  if (matrix) CFRelease(matrix);
+  bool is_bt709 = false;
+  if (@available(macOS 12.0, *)) {
+    CFTypeRef matrix = CVBufferCopyAttachment(pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+    is_bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+    if (matrix) CFRelease(matrix);
+  } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    CFTypeRef matrix = CVBufferGetAttachment(pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+#pragma clang diagnostic pop
+    is_bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+  }
+  target->color = {pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, is_bt709};
   target->width = width;
   target->height = height;
   target->remote_id.assign(remote_id);

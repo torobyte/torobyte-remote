@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -114,7 +115,7 @@ UpdateCheckResult CheckUpdate() {
   httplib::Client cli(std::string("https://") + kUpdateServerHost);
 
   cli.set_connection_timeout(5);
-  cli.set_read_timeout(5);
+  cli.set_read_timeout(8);
   cli.set_write_timeout(5);
   cli.set_max_timeout(std::chrono::seconds(15));
   cli.set_follow_location(true);
@@ -123,30 +124,29 @@ UpdateCheckResult CheckUpdate() {
   ConfigureLinuxCaCerts(&cli);
 #endif
 
-  auto res = cli.Get("/version.json");
+  httplib::Headers headers = {
+      {"User-Agent", "Torobyte-Remote-Updater"},
+      {"Accept", "application/vnd.github+json"},
+  };
+  auto res = cli.Get("/repos/torobyte/torobyte-remote/releases/latest", headers);
   if (res) {
     if (res->status == 200) {
       try {
-        const auto manifest = nlohmann::json::parse(res->body);
-        auto info = ParseVersionInfo(manifest);
-        if (info) {
-#if defined(__OHOS__)
-          // A Linux package cannot be installed by Harmony's package manager.
-          // Until the manifest has a Harmony artifact, use the release website.
-          info->download_url = "https://crossdesk.cn";
-#elif defined(__linux__)
-          std::string architecture;
-#if defined(__x86_64__)
-          architecture = "amd64";
-#elif defined(__aarch64__)
-          architecture = "arm64";
-#endif
-          std::error_code error;
-          const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-          info->download_url = LinuxUpdateDownloadUrl(
-              manifest, *info, architecture,
-              error ? std::filesystem::path{} : executable.parent_path());
-#endif
+        const auto release = nlohmann::json::parse(res->body);
+        std::string tag = release.value("tag_name", std::string{});
+        if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
+        if (IsValidAppVersion(tag)) {
+          VersionInfo info{};
+          info.version = tag;
+          const std::string published = release.value("published_at", std::string{});
+          info.release_date = published.size() >= 10 ? published.substr(0, 10) : published;
+          info.download_url = "https://remoto.torobyte.com/";
+          info.release_name = release.value("name", std::string{});
+          const std::string body = release.value("body", std::string{});
+          if (!body.empty()) {
+            info.release_notes = body;
+          }
+
 #ifndef __OHOS__
           const auto platform = updater::PlatformKey(updater::ExecutablePath(),
 #if CROSSDESK_PORTABLE
@@ -155,24 +155,76 @@ UpdateCheckResult CheckUpdate() {
                                                      false
 #endif
           );
-#if !defined(__linux__)
-          info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
-#endif
+          auto matches_platform = [&](const std::string& name) -> bool {
+            const auto starts = [&](const char* p) { return name.rfind(p, 0) == 0; };
+            const auto ends = [&](const char* s) {
+              const size_t n = std::strlen(s);
+              return name.size() >= n && name.compare(name.size() - n, n, s) == 0;
+            };
+            if (platform == "windows-x64")
+              return starts("torobyte-remote-win-x64-v") && ends(".exe");
+            if (platform == "windows-x86")
+              return starts("torobyte-remote-win-x86-v") && ends(".exe");
+            if (platform == "windows-x64-host")
+              return starts("torobyte-remote-host-win-x64-v") && ends(".exe");
+            if (platform == "windows-x86-host")
+              return starts("torobyte-remote-host-win-x86-v") && ends(".exe");
+            if (platform == "windows-x64-portable")
+              return starts("torobyte-remote-win-x64-portable-v") && ends(".zip");
+            if (platform == "windows-x86-portable")
+              return starts("torobyte-remote-win-x86-portable-v") && ends(".zip");
+            if (platform == "macos-arm64")
+              return starts("torobyte-remote-macos-arm64-v") && ends(".pkg");
+            if (platform == "macos-x64")
+              return starts("torobyte-remote-macos-x64-v") && ends(".pkg");
+            if (platform == "macos-arm64-host")
+              return starts("torobyte-remote-host-macos-arm64-v") && ends(".pkg");
+            if (platform == "macos-x64-host")
+              return starts("torobyte-remote-host-macos-x64-v") && ends(".pkg");
+            return false;
+          };
+
+          if (release.contains("assets") && release["assets"].is_array()) {
+            for (const auto& asset : release["assets"]) {
+              if (!asset.is_object()) continue;
+              const std::string name = asset.value("name", std::string{});
+              const std::string url = asset.value("browser_download_url", std::string{});
+              const std::uint64_t size = asset.value("size", std::uint64_t{0});
+              if (!matches_platform(name) || url.empty() || size == 0) continue;
+              info.download_url = url;
+              std::string sha256;
+              if (asset.contains("digest") && asset["digest"].is_string()) {
+                const std::string digest = asset["digest"].get<std::string>();
+                if (digest.rfind("sha256:", 0) == 0 && digest.size() == 71) {
+                  sha256 = digest.substr(7);
+                }
+              }
 #if !CROSSDESK_PORTABLE
-          if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
-            info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
+              info.update_envelope = nlohmann::json{
+                  {"schema", 2},
+                  {"source", "github-torobyte"},
+                  {"platform", platform},
+                  {"version", info.version},
+                  {"filename", name},
+                  {"url", url},
+                  {"size", size},
+                  {"sha256", sha256},
+              }.dump();
 #endif
+              break;
+            }
+          }
 #endif
-          LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
-                   info->version, info->release_date, info->patch);
-          return std::move(*info);
+          LOG_INFO("Fetched GitHub latest release: version={}, date={}, url={}",
+                   info.version, info.release_date, info.download_url);
+          return std::move(info);
         }
-        LOG_WARN("version.json does not contain a valid version");
+        LOG_WARN("GitHub release tag is not a valid app version: {}", tag);
       } catch (const std::exception& e) {
-        LOG_WARN("Failed to parse version.json: {}", e.what());
+        LOG_WARN("Failed to parse GitHub release JSON: {}", e.what());
       }
     } else {
-      LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
+      LOG_WARN("Failed to fetch GitHub latest release: HTTP status={}", res->status);
     }
   } else {
     LogHttpError(res);

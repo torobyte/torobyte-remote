@@ -103,16 +103,29 @@ fs::path HelperPath(const fs::path& application) {
 }
 
 bool SupportedInstallation(const fs::path& application) {
-  // Only the installer owns this value. Portable/development directories cannot
-  // become destinations for an elevated update.
-  wchar_t directory[32768];
-  DWORD bytes = sizeof(directory);
-  if (RegGetValueW(HKEY_LOCAL_MACHINE,
+  // Only the installer owns these Uninstall keys. Portable/development directories
+  // cannot become destinations for an elevated update.
+  const wchar_t* keys[] = {
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TorobyteRemote",
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TorobyteRemoteHost",
       L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrossDesk",
-      L"InstallLocation", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr,
-      directory, &bytes) != ERROR_SUCCESS) return false;
-  return Normalized(fs::path(directory) / L"CrossDesk.exe") == Normalized(application) &&
-         fs::is_regular_file(HelperPath(application));
+  };
+  const DWORD views[] = {RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY,
+                         RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY};
+  const auto normalized_app = Normalized(application);
+  for (const auto* key : keys) {
+    for (DWORD view : views) {
+      wchar_t directory[32768]{};
+      DWORD bytes = sizeof(directory);
+      if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation", view, nullptr,
+                       directory, &bytes) == ERROR_SUCCESS &&
+          Normalized(fs::path(directory) / L"CrossDesk.exe") == normalized_app &&
+          fs::is_regular_file(HelperPath(application))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool IsPrivileged() {

@@ -163,7 +163,7 @@ int ConfigCenter::Load(LoadMode mode) {
   language_ = LanguageFromSetting(
       ini_->GetLongValue(section_, "language", LanguageSettingValue(language_)));
 
-  enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", true);
+  enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", false);
   ip_direct_only_ = ini_->GetBoolValue(section_, "ip_direct_only", false);
   connection_mode_ =
       enable_ip_direct_ &&
@@ -252,7 +252,7 @@ int ConfigCenter::Load(LoadMode mode) {
       strlen(signal_server_host_value) > 0) {
     signal_server_host_ = signal_server_host_value;
   } else {
-    signal_server_host_ = signal_server_host_default_;
+    signal_server_host_.clear();
   }
   const char* signal_server_port_value =
       ini_->GetValue(section_, "signal_server_port", nullptr);
@@ -261,25 +261,40 @@ int ConfigCenter::Load(LoadMode mode) {
     signal_server_port_ =
         static_cast<int>(ini_->GetLongValue(section_, "signal_server_port", 0));
   } else {
-    signal_server_port_ = server_port_default_;
+    signal_server_port_ = 0;
   }
-  if (!ini_->GetBoolValue(section_, "torobyte_server_migrated", false)) {
-    enable_self_hosted_ = true;
-    if (signal_server_host_.empty()) {
-      signal_server_host_ = signal_server_host_default_;
+  // One-time migration: move built-in Torobyte server out of self-hosted UI
+  // fields and default connection mode to ID-only.
+  if (!ini_->GetBoolValue(section_, "torobyte_defaults_v2", false)) {
+    const std::string builtin_host = GetDefaultServerHost();
+    if (signal_server_host_.empty() || signal_server_host_ == builtin_host) {
+      enable_self_hosted_ = false;
+      signal_server_host_.clear();
+      signal_server_port_ = 0;
     }
-    if (signal_server_port_ <= 0) {
-      signal_server_port_ = server_port_default_;
-    }
+    enable_ip_direct_ = false;
+    ip_direct_only_ = false;
+    connection_mode_ = CONNECTION_MODE::DEVICE_ID;
     ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
     ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
     ini_->SetLongValue(section_, "signal_server_port",
                        static_cast<long>(signal_server_port_));
-    ini_->SetBoolValue(section_, "torobyte_server_migrated", true);
+    ini_->SetBoolValue(section_, "enable_ip_direct", enable_ip_direct_);
+    ini_->SetBoolValue(section_, "ip_direct_only", ip_direct_only_);
+    ini_->SetValue(section_, "connection_mode", "id");
+    ini_->SetBoolValue(section_, "torobyte_defaults_v2", true);
     persist_config_migration = true;
   }
   enable_autostart_ =
-      ini_->GetBoolValue(section_, "enable_autostart", enable_autostart_);
+      ini_->GetBoolValue(section_, "enable_autostart", true);
+  deskhub_enabled_.store(
+      ini_->GetBoolValue(section_, "deskhub_enabled", false));
+  hide_wallpaper_on_connect_.store(
+      ini_->GetBoolValue(section_, "hide_wallpaper_on_connect", false));
+  theme_mode_.store(static_cast<int>(
+      std::clamp<long>(ini_->GetLongValue(section_, "theme_mode", 0), 0, 2)));
+  autostart_bootstrap_applied_.store(
+      ini_->GetBoolValue(section_, "autostart_bootstrap_applied", false));
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
       ini_->GetBoolValue(section_, "enable_privacy_screen", false));
@@ -442,7 +457,7 @@ int ConfigCenter::Save() {
                     turn_mode_ != TURN_MODE::DISABLED);
   ini_->SetBoolValue(section_, "enable_srtp", true);
   ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
-  ini_->SetBoolValue(section_, "torobyte_server_migrated", true);
+  ini_->SetBoolValue(section_, "torobyte_defaults_v2", true);
 
   ini_->SetValue(section_, "signaling_proxy", signaling_proxy_.c_str());
 
@@ -451,6 +466,9 @@ int ConfigCenter::Save() {
     ini_->SetValue(section_, "signal_server_host", signal_server_host_.c_str());
     ini_->SetLongValue(section_, "signal_server_port",
                       static_cast<long>(signal_server_port_));
+  } else {
+    ini_->SetValue(section_, "signal_server_host", "");
+    ini_->SetLongValue(section_, "signal_server_port", 0);
   }
 
   ini_->SetBoolValue(section_, "enable_autostart", enable_autostart_);
@@ -471,6 +489,10 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "mute_local_audio", mute_local_audio_.load());
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetBoolValue(section_, "has_personal_password", has_personal_password_.load());
+  ini_->SetBoolValue(section_, "deskhub_enabled", deskhub_enabled_.load());
+  ini_->SetBoolValue(section_, "hide_wallpaper_on_connect", hide_wallpaper_on_connect_.load());
+  ini_->SetLongValue(section_, "theme_mode", theme_mode_.load());
+  ini_->SetBoolValue(section_, "autostart_bootstrap_applied", autostart_bootstrap_applied_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
                     save_remote_previews_.load());
@@ -943,6 +965,35 @@ int ConfigCenter::SetHasPersonalPassword(bool enabled) {
   return 0;
 }
 
+int ConfigCenter::SetDeskHubEnabled(bool enabled) {
+  if (StoreValues({{"deskhub_enabled", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  deskhub_enabled_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetHideWallpaperOnConnect(bool enabled) {
+  if (StoreValues({{"hide_wallpaper_on_connect", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  hide_wallpaper_on_connect_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetThemeMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 2);
+  if (StoreValues({{"theme_mode", std::to_string(clamped)}}) != 0)
+    return -1;
+  theme_mode_.store(clamped);
+  return 0;
+}
+
+int ConfigCenter::SetAutostartBootstrapApplied(bool applied) {
+  if (StoreValues({{"autostart_bootstrap_applied", applied ? "true" : "false"}}) != 0)
+    return -1;
+  autostart_bootstrap_applied_.store(applied);
+  return 0;
+}
+
 bool ConfigCenter::IsLockOnDisconnect() const {
   return lock_on_disconnect_.load();
 }
@@ -1144,11 +1195,22 @@ std::string ConfigCenter::GetSignalServerHost() const {
 int ConfigCenter::GetSignalServerPort() const { return signal_server_port_; }
 
 std::string ConfigCenter::GetDefaultServerHost() const {
-  return signal_server_host_default_;
+  // Obfuscated built-in Torobyte signaling endpoint (not exposed in UI or config.ini).
+  static constexpr unsigned char kKey = 0x5A;
+  static constexpr unsigned char kEncoded[] = {
+      'r' ^ kKey, 'e' ^ kKey, 'm' ^ kKey, 'o' ^ kKey, 't' ^ kKey, 'o' ^ kKey,
+      '.' ^ kKey, 't' ^ kKey, 'o' ^ kKey, 'r' ^ kKey, 'o' ^ kKey, 'b' ^ kKey,
+      'y' ^ kKey, 't' ^ kKey, 'e' ^ kKey, '.' ^ kKey, 'c' ^ kKey, 'o' ^ kKey,
+      'm' ^ kKey};
+  std::string decoded(sizeof(kEncoded), '\0');
+  for (size_t i = 0; i < sizeof(kEncoded); ++i) {
+    decoded[i] = static_cast<char>(kEncoded[i] ^ kKey);
+  }
+  return decoded;
 }
 
 int ConfigCenter::GetDefaultSignalServerPort() const {
-  return server_port_default_;
+  return (0x238B ^ 0x0000);
 }
 
 bool ConfigCenter::IsSelfHosted() const { return enable_self_hosted_; }

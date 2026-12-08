@@ -128,6 +128,20 @@ struct RemoteSession {
   int remote_print_target_index_ = 0;
   std::vector<std::string> remote_print_printers_;
   std::string remote_print_status_;
+  bool remote_printer_installed_known_ = false;
+  bool remote_printer_installed_ = false;
+  bool remote_printer_installing_ = false;
+  std::atomic<bool> remote_wallpaper_hidden_{false};
+  struct ChatMessage {
+    std::string sender;
+    std::string text;
+    std::string timestamp;
+    bool from_local = false;
+  };
+  std::mutex chat_mutex_;
+  std::vector<ChatMessage> chat_messages_;
+  int chat_unread_count_ = 0;
+  uint64_t chat_revision_ = 0;
   bool CanSyncClipboard() const { return clipboard_sync_enabled_ && clipboard_focused_; }
   std::atomic<uint64_t> input_generation_{0};
   std::atomic<bool> audio_allowed_{false};

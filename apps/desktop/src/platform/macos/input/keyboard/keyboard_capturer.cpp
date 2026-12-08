@@ -466,7 +466,7 @@ static bool NextMacCapsLockState(bool cg_event_locked, bool hid_locked) {
 
 static bool ToggleMacCapsLockState(bool& caps_locked) {
   io_service_t service = IOServiceGetMatchingService(
-      kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
+      MACH_PORT_NULL, IOServiceMatching(kIOHIDSystemClass));
   if (!service) {
     return false;
   }

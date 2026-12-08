@@ -293,7 +293,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         signalBadge=text("",12,true);signalBadge.setGravity(Gravity.CENTER);signalBadge.setPadding(dp(11),0,dp(11),0);signalBadge.setSingleLine(true);
         signalBadge.setOnClickListener(v->{
             if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);
-            else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
+            else if(signalState==1)toast(L10n.isEnglish()?"Connected":"Conectado");
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,34));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         View bookButton=ui.iconButton("book",L10n.isEnglish()?"Address Book":"Libreta de conexiones",this::addressBook);
@@ -906,7 +906,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         EditText address = serverField(endpoint, L10n.tr("服务器地址"), "server.example.com", addressType);
         address.setText(custom ? host : "");
         ui.gap(endpoint, 12);
-        EditText number = serverField(endpoint, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+        EditText number = serverField(endpoint, L10n.tr("服务器端口"), "", InputType.TYPE_CLASS_NUMBER);
         number.setText(custom ? String.valueOf(port) : "");
         ui.gap(endpoint, 12);
         endpoint.setVisibility(custom ? View.VISIBLE : View.GONE);

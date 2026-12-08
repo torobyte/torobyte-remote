@@ -18,6 +18,7 @@
 #include <IOKit/graphics/IOGraphicsLib.h>
 #include <IOSurface/IOSurface.h>
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <dlfcn.h>
 #include <chrono>
 #include <cstring>
 #include <limits>
@@ -43,10 +44,12 @@ static constexpr auto kCaptureStartTimeout = std::chrono::seconds(5);
 enum class CaptureInterruption { failure, display_loss, user_stop };
 
 static CaptureInterruption ClassifyCaptureError(NSError* error) {
-  if ([error.domain isEqualToString:SCStreamErrorDomain]) {
-    if (error.code == SCStreamErrorUserStopped) return CaptureInterruption::user_stop;
-    if (error.code == SCStreamErrorNoCaptureSource || error.code == SCStreamErrorNoDisplayList)
-      return CaptureInterruption::display_loss;
+  if (@available(macOS 12.3, *)) {
+    if ([error.domain isEqualToString:SCStreamErrorDomain]) {
+      if (error.code == SCStreamErrorUserStopped) return CaptureInterruption::user_stop;
+      if (error.code == SCStreamErrorNoCaptureSource || error.code == SCStreamErrorNoDisplayList)
+        return CaptureInterruption::display_loss;
+    }
   }
   return CaptureInterruption::failure;
 }
@@ -119,12 +122,23 @@ static int CopyCapturedPixelBufferToNv12(void *owner, uint8_t *destination,
   }
   CVPixelBufferUnlockBaseAddress(pixel_buffer, kCVPixelBufferLock_ReadOnly);
   if (result == 0) {
-    CFTypeRef matrix = CVBufferCopyAttachment(
-        pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+    bool is_bt709 = false;
+    if (@available(macOS 12.0, *)) {
+      CFTypeRef matrix = CVBufferCopyAttachment(
+          pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+      is_bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+      if (matrix) CFRelease(matrix);
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      CFTypeRef matrix = CVBufferGetAttachment(
+          pixel_buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+#pragma clang diagnostic pop
+      is_bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+    }
     const minirtc::SdrColor color{
         pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-        matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)};
-    if (matrix) CFRelease(matrix);
+        is_bt709};
     color.Normalize(destination, width, height);
   }
   return result;
@@ -313,7 +327,7 @@ std::string GetDisplayName(CGDirectDisplayID display_id) {
   io_service_t serv = 0, matched_serv = 0;
 
   CFMutableDictionaryRef matching = IOServiceMatching("IODisplayConnect");
-  if (IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iter) != KERN_SUCCESS) {
+  if (IOServiceGetMatchingServices(MACH_PORT_NULL, matching, &iter) != KERN_SUCCESS) {
     return "";
   }
 
@@ -1322,6 +1336,247 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
 
 @end
 
+namespace {
+
+// Fallback CoreGraphics capturer for older macOS (10.15 Catalina - 13 Ventura)
+// where ScreenCaptureKit 14.0+ is unavailable.
+class ScreenCapturerLegacyMac final : public ScreenCapturer {
+ public:
+  ScreenCapturerLegacyMac() = default;
+  ~ScreenCapturerLegacyMac() override { Destroy(); }
+
+  int Init(const int fps, cb_desktop_data cb) override {
+    std::lock_guard lock(mutex_);
+    if (!cb) return -1;
+    fps_ = std::clamp(fps, 5, 30);
+    on_data_ = std::move(cb);
+    RefreshDisplaysLocked();
+    return 0;
+  }
+
+  void SetCaptureFrameRate(int fps) override {
+    std::lock_guard lock(mutex_);
+    fps_ = std::clamp(fps, 5, 30);
+  }
+
+  int Destroy() override {
+    Stop();
+    std::lock_guard lock(mutex_);
+    on_data_ = nullptr;
+    return 0;
+  }
+
+  int Start(bool) override {
+    Stop();
+    {
+      std::lock_guard lock(mutex_);
+      RefreshDisplaysLocked();
+      if (displays_.empty()) return -1;
+      running_ = true;
+      paused_ = false;
+      sent_first_frame_ = false;
+    }
+    worker_ = std::thread([this]() { CaptureLoop(); });
+    return 0;
+  }
+
+  int Stop() override {
+    {
+      std::lock_guard lock(mutex_);
+      running_ = false;
+    }
+    if (worker_.joinable()) worker_.join();
+    return 0;
+  }
+
+  int Pause(int) override {
+    paused_.store(true);
+    return 0;
+  }
+
+  int Resume(int) override {
+    paused_.store(false);
+    return 0;
+  }
+
+  int SwitchTo(int monitor_index) override {
+    std::lock_guard lock(mutex_);
+    if (monitor_index < 0 || static_cast<size_t>(monitor_index) >= displays_.size()) {
+      return -1;
+    }
+    current_index_ = monitor_index;
+    sent_first_frame_ = false;
+    return 0;
+  }
+
+  int ResetToInitialMonitor() override { return SwitchTo(0); }
+
+  int GetCurrentMonitorIndex() const override {
+    std::lock_guard lock(mutex_);
+    return current_index_;
+  }
+
+  std::vector<DisplayInfo> GetDisplayInfoList() override {
+    std::lock_guard lock(mutex_);
+    if (displays_.empty()) RefreshDisplaysLocked();
+    return displays_;
+  }
+
+  bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override {
+    std::lock_guard lock(mutex_);
+    RefreshDisplaysLocked();
+    return accept ? accept(displays_.size()) : true;
+  }
+
+ private:
+  void RefreshDisplaysLocked() {
+    displays_.clear();
+    display_ids_.clear();
+    CGDirectDisplayID active[16]{};
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(16, active, &count) != kCGErrorSuccess || count == 0) {
+      active[0] = CGMainDisplayID();
+      count = 1;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+      const CGRect bounds = CGDisplayBounds(active[i]);
+      const int left = static_cast<int>(bounds.origin.x);
+      const int top = static_cast<int>(bounds.origin.y);
+      const int right = left + static_cast<int>(bounds.size.width);
+      const int bottom = top + static_cast<int>(bounds.size.height);
+      const std::string name = "Display " + std::to_string(i + 1);
+      displays_.emplace_back(reinterpret_cast<void*>(static_cast<uintptr_t>(active[i])),
+                             name, active[i] == CGMainDisplayID(), left, top, right, bottom);
+      display_ids_.push_back(active[i]);
+    }
+    if (current_index_ >= static_cast<int>(displays_.size())) current_index_ = 0;
+  }
+
+  static void BgraToNv12(const uint8_t* bgra, int stride, int width, int height,
+                         std::vector<uint8_t>& nv12) {
+    nv12.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 3 / 2);
+    uint8_t* y_plane = nv12.data();
+    uint8_t* uv_plane = nv12.data() + static_cast<size_t>(width) * static_cast<size_t>(height);
+    for (int y = 0; y < height; ++y) {
+      const uint8_t* row = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      uint8_t* y_dst = y_plane + static_cast<size_t>(y) * static_cast<size_t>(width);
+      for (int x = 0; x < width; ++x) {
+        const int b = row[x * 4 + 0];
+        const int g = row[x * 4 + 1];
+        const int r = row[x * 4 + 2];
+        const int y_val = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+        y_dst[x] = static_cast<uint8_t>(std::clamp(y_val, 16, 235));
+      }
+    }
+    for (int y = 0; y < height; y += 2) {
+      const uint8_t* row0 = bgra + static_cast<size_t>(y) * static_cast<size_t>(stride);
+      const uint8_t* row1 = bgra + static_cast<size_t>(y + 1) * static_cast<size_t>(stride);
+      uint8_t* uv_dst = uv_plane + static_cast<size_t>(y / 2) * static_cast<size_t>(width);
+      for (int x = 0; x < width; x += 2) {
+        const int idx0 = x * 4;
+        const int idx1 = (x + 1) * 4;
+        const int b = (row0[idx0 + 0] + row0[idx1 + 0] + row1[idx0 + 0] + row1[idx1 + 0]) >> 2;
+        const int g = (row0[idx0 + 1] + row0[idx1 + 1] + row1[idx0 + 1] + row1[idx1 + 1]) >> 2;
+        const int r = (row0[idx0 + 2] + row0[idx1 + 2] + row1[idx0 + 2] + row1[idx1 + 2]) >> 2;
+        const int u_val = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+        const int v_val = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+        uv_dst[x + 0] = static_cast<uint8_t>(std::clamp(u_val, 16, 240));
+        uv_dst[x + 1] = static_cast<uint8_t>(std::clamp(v_val, 16, 240));
+      }
+    }
+  }
+
+  void CaptureLoop() {
+    using CreateImageFn = CGImageRef (*)(CGDirectDisplayID);
+    auto create_image = reinterpret_cast<CreateImageFn>(
+        dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
+    if (!create_image) {
+      LOG_ERROR("Legacy macOS capture unavailable: CGDisplayCreateImage missing");
+      return;
+    }
+    LOG_INFO("Started legacy macOS CoreGraphics screen capturer (macOS < 14.0)");
+    std::vector<uint8_t> bgra;
+    std::vector<uint8_t> nv12;
+    CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+    while (true) {
+      const auto frame_start = std::chrono::steady_clock::now();
+      CGDirectDisplayID display_id = 0;
+      int monitor_index = 0;
+      int fps = 20;
+      cb_desktop_data callback;
+      bool need_reset = false;
+      {
+        std::lock_guard lock(mutex_);
+        if (!running_) break;
+        fps = fps_;
+        callback = on_data_;
+        monitor_index = current_index_;
+        if (monitor_index >= 0 &&
+            static_cast<size_t>(monitor_index) < display_ids_.size()) {
+          display_id = display_ids_[static_cast<size_t>(monitor_index)];
+        }
+        if (!sent_first_frame_) {
+          sent_first_frame_ = true;
+          need_reset = true;
+        }
+      }
+      if (!paused_.load() && display_id != 0 && callback) {
+        CGImageRef image = create_image(display_id);
+        if (image) {
+          int w = static_cast<int>(CGImageGetWidth(image)) & ~1;
+          int h = static_cast<int>(CGImageGetHeight(image)) & ~1;
+          // Cap legacy CPU capture at 1920x1080 equivalent to keep older Macs smooth.
+          if (w > 1920) {
+            h = static_cast<int>(static_cast<int64_t>(h) * 1920 / w) & ~1;
+            w = 1920;
+          }
+          if (w >= 64 && h >= 64) {
+            const int stride = w * 4;
+            bgra.resize(static_cast<size_t>(stride) * static_cast<size_t>(h));
+            CGContextRef ctx = CGBitmapContextCreate(
+                bgra.data(), static_cast<size_t>(w), static_cast<size_t>(h), 8,
+                static_cast<size_t>(stride), color_space,
+                kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+            if (ctx) {
+              CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+              CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+              CGContextRelease(ctx);
+              BgraToNv12(bgra.data(), stride, w, h, nv12);
+              const std::string stream_id = MakeDisplayStreamId(monitor_index);
+              if (need_reset) callback(nullptr, kBackendReset, 0, 0, "", nullptr);
+              callback(nv12.data(), static_cast<int>(nv12.size()), w, h,
+                       stream_id.c_str(), nullptr);
+            }
+          }
+          CGImageRelease(image);
+        }
+      }
+      const auto period = std::chrono::milliseconds(std::max(33, 1000 / std::max(1, fps)));
+      const auto elapsed = std::chrono::steady_clock::now() - frame_start;
+      if (elapsed < period) {
+        std::this_thread::sleep_for(period - elapsed);
+      }
+    }
+    if (color_space) CGColorSpaceRelease(color_space);
+  }
+
+  mutable std::mutex mutex_;
+  std::thread worker_;
+  bool running_ = false;
+  std::atomic<bool> paused_{false};
+  bool sent_first_frame_ = false;
+  int fps_ = 20;
+  int current_index_ = 0;
+  cb_desktop_data on_data_;
+  std::vector<DisplayInfo> displays_;
+  std::vector<CGDirectDisplayID> display_ids_;
+};
+
+}  // namespace
+
 std::unique_ptr<ScreenCapturer> ScreenCapturerSck::CreateScreenCapturerSck() {
-  return std::make_unique<ScreenCapturerSckImpl>();
+  if (@available(macOS 14.0, *)) {
+    return std::make_unique<ScreenCapturerSckImpl>();
+  }
+  return std::make_unique<ScreenCapturerLegacyMac>();
 }

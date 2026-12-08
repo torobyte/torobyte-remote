@@ -18,7 +18,7 @@ PLATFORM="macos"
 ARCH="x64"
 BINARY_ARCH="x86_64"
 ICON_PATH="${PROJECT_ROOT}/apps/desktop/resources/macos/crossdesk.icns"
-MACOS_MIN_VERSION="14.0"
+MACOS_MIN_VERSION="10.15"
 
 if [[ $# -ne 1 ]]; then
     echo "Usage: $0 <version>" >&2

@@ -200,6 +200,51 @@ void PeerEventHandler::OnReceiveDataBuffer(
       return;
     }
   }
+  if (json_str.find("\"torobyte_") != std::string::npos) {
+    const auto msg = nlohmann::json::parse(json_str, nullptr, false);
+    if (msg.is_object() && msg.contains("type") && msg["type"].is_string()) {
+      const std::string msg_type = msg["type"].get<std::string>();
+      if (msg_type == "torobyte_chat") {
+        const std::string text = msg.value("text", std::string{});
+        const std::string sender = msg.value("sender", std::string{});
+        const std::string ts = msg.value("ts", std::string{});
+        if (!text.empty()) {
+          if (auto props = runtime->FindRemoteSession(remote_id);
+              props && source_id == props->control_data_label_) {
+            runtime->HandleIncomingChat(remote_id, true, sender, text, ts);
+          } else if (source_id == runtime->control_data_label_ &&
+                     runtime->IsAuthorizedController(remote_id)) {
+            runtime->HandleIncomingChat(remote_id, false, sender, text, ts);
+          }
+        }
+        return;
+      }
+      if (msg_type == "torobyte_wallpaper") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id)) {
+          runtime->SetHostWallpaperOverride(remote_id, msg.value("hidden", false));
+        }
+        return;
+      }
+      if (msg_type == "torobyte_query_printer" ||
+          msg_type == "torobyte_install_printer") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id)) {
+          runtime->HandleRemotePrinterCommand(remote_id, msg_type);
+        }
+        return;
+      }
+      if (msg_type == "torobyte_printer_status") {
+        if (auto props = runtime->FindRemoteSession(remote_id);
+            props && source_id == props->control_data_label_) {
+          runtime->HandleRemotePrinterStatus(
+              remote_id, msg.value("installed", false),
+              msg.value("message", std::string{}));
+        }
+        return;
+      }
+    }
+  }
   if (json_str.find("\"automation\"") != std::string::npos) {
     const auto request = nlohmann::json::parse(json_str, nullptr, false);
     if (request.is_object() && request.value("type", nlohmann::json{}) == "automation") {

@@ -1192,6 +1192,10 @@ struct GuiApplication::StreamView {
   std::optional<int> confirmed_frame_rate;
   std::shared_ptr<slint::VectorModel<ui::NetworkStatsRow>> stats_model =
       std::make_shared<slint::VectorModel<ui::NetworkStatsRow>>();
+  std::shared_ptr<slint::VectorModel<ui::ChatEntry>> chat_model =
+      std::make_shared<slint::VectorModel<ui::ChatEntry>>();
+  uint64_t chat_revision = 0;
+  bool printer_queried = false;
   WindowDragState drag;
   RelativeMouseMotion game_motion;
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
@@ -1381,6 +1385,14 @@ struct GuiApplication::SlintUi {
   std::chrono::steady_clock::time_point gallery_network_synced{};
   std::shared_ptr<slint::VectorModel<ui::GalleryNetworkDevice>> gallery_network_model =
       std::make_shared<slint::VectorModel<ui::GalleryNetworkDevice>>();
+  std::shared_ptr<slint::VectorModel<ui::HostChatEntry>> host_chat_model =
+      std::make_shared<slint::VectorModel<ui::HostChatEntry>>();
+  uint64_t host_chat_revision = 0;
+  std::chrono::steady_clock::time_point last_theme_poll{};
+  std::chrono::steady_clock::time_point last_printer_poll{};
+  bool current_dark_mode = false;
+  bool theme_initialized = false;
+  std::atomic<bool> local_printer_installing{false};
   gallery::WindowState connection_window, gallery_window;
   gallery::FullscreenTransition gallery_transition;
   int restore_ticks[2] = {};
@@ -1559,6 +1571,9 @@ GuiApplication::GuiApplication(std::unique_ptr<ConfigCenter> config) {
   config_center_ = std::move(config);
 }
 GuiApplication::~GuiApplication() {
+  if (!cache_path_.empty()) {
+    wallpaper_.SetHidden(false, std::filesystem::path(cache_path_));
+  }
 #if defined(__linux__) && !defined(__OHOS__)
   crossdesk_set_wayland_keyboard_observer(nullptr, nullptr);
 #endif
@@ -1584,6 +1599,7 @@ int GuiApplication::Run(bool login_launch) {
   if (!activation_error.empty()) LOG_WARN("{}", activation_error);
 #endif
   cache_path_ = path_manager_->GetCachePath().string();
+  wallpaper_.RecoverIfNeeded(path_manager_->GetCachePath());
   announcements_.SetStorageDirectory(path_manager_->GetCachePath() /
                                      "announcement_reads");
   if (!config_center_)
@@ -1663,10 +1679,27 @@ int GuiApplication::Run(bool login_launch) {
 #else
   if (!InitializeSettings()) return -1;
 #endif
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  if (config_center_ && !config_center_->IsAutostartBootstrapApplied()) {
+    config_center_->SetAutostart(true);
+    config_center_->SetAutostartBootstrapApplied(true);
+    enable_autostart_ = config_center_->IsEnableAutostart();
+  }
+#endif
 #ifdef _WIN32
   // Older credential caches and trust stores are available after settings initialization.
   std::string autostart_migration_error;
   MigrateServiceAutostart(true, autostart_migration_error);
+  if (!unattended_host_ && config_center_ && !config_center_->IsAutostartBootstrapApplied()) {
+    std::string bootstrap_error;
+    if (SupportsServiceAutostart()) {
+      SetGuiAutostart(true, bootstrap_error);
+    } else {
+      config_center_->SetAutostart(true);
+    }
+    config_center_->SetAutostartBootstrapApplied(true);
+    enable_autostart_ = config_center_->IsEnableAutostart();
+  }
   // Upgrade an already-enabled standalone host before the GUI opens its peer.
   // Until an identity is attached the GUI can still run on its own identity,
   // e.g. before its first connection has obtained a device ID.
@@ -2199,6 +2232,11 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   }
   main->set_force_relay_enabled(config_center_->IsForceRelay());
   main->set_self_hosted_enabled(enable_self_hosted_);
+  main->set_deskhub_enabled(config_center_->IsDeskHubEnabled());
+  main->set_deskhub_enabled_draft(config_center_->IsDeskHubEnabled());
+  main->set_hide_wallpaper_on_connect(config_center_->IsHideWallpaperOnConnect());
+  main->set_theme_mode_index(config_center_->GetThemeMode());
+  main->set_local_remote_printer_installed(RemotePrintManager::IsVirtualPrinterInstalled());
 #ifdef _WIN32
   // The machine setting can also be changed by the CLI or another admin.
   enable_autostart_ = config_center_->IsEnableAutostart();
@@ -2472,6 +2510,17 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_set_personal_password([this](slint::SharedString value) {
     return RequestPersonalPasswordChange(std::string(value));
+  });
+  main->on_send_host_chat([this](slint::SharedString value) {
+    SendHostChatMessage(std::string(value));
+  });
+  main->on_install_local_remote_printer([this] {
+    if (!ui_ || ui_->local_printer_installing.exchange(true)) return;
+    std::thread([this]() {
+      std::string err;
+      RemotePrintManager::RequestInstallVirtualPrinterElevated(&err);
+      ui_->local_printer_installing.store(false);
+    }).detach();
   });
   main->on_refresh_password([this] {
     const auto password = GenerateRandomPassword(password_saved_);
@@ -3092,8 +3141,27 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     std::lock_guard lock(view.session->remote_print_mutex_);
     view.session->remote_print_target_index_ = index >= 0 ? index : 0;
   });
-  stream->on_refresh_remote_printers([populate_printers] {
+  stream->on_refresh_remote_printers([this, &view, populate_printers] {
     populate_printers();
+    SendSessionControlJson(view.session, {{"type", "torobyte_query_printer"}});
+  });
+  stream->on_install_remote_printer([this, &view] {
+    {
+      std::lock_guard lock(view.session->remote_print_mutex_);
+      view.session->remote_printer_installing_ = true;
+    }
+    SendSessionControlJson(view.session, {{"type", "torobyte_install_printer"}});
+  });
+  stream->on_toggle_remote_wallpaper([this, &view](bool enabled) {
+    view.session->remote_wallpaper_hidden_.store(enabled);
+    SendSessionControlJson(view.session, {{"type", "torobyte_wallpaper"}, {"hidden", enabled}});
+  });
+  stream->on_send_chat_message([this, &view](slint::SharedString value) {
+    SendControllerChatMessage(view.session, std::string(value));
+  });
+  stream->on_mark_chat_read([&view] {
+    std::lock_guard lock(view.session->chat_mutex_);
+    view.session->chat_unread_count_ = 0;
   });
   stream->on_toggle_clipboard([this, &view] {
     if (view.session->view_only_ || !config_center_->IsClipboardSyncEnabled()) return;
@@ -3668,6 +3736,7 @@ void GuiApplication::Tick() {
   if (!managed_host_frontend_) {
     PollRemotePrintSpool();
   }
+  SyncHostWallpaperState();
   if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
     CreateConnectionPeer();
@@ -4493,6 +4562,184 @@ void GuiRuntime::HandleIncomingRemotePrint(const std::string& remote_id,
   LOG_INFO("RemotePrint: {}", status);
 }
 
+namespace {
+std::string CurrentChatTimestamp() {
+  const auto now = std::chrono::system_clock::now();
+  const std::time_t t = std::chrono::system_clock::to_time_t(now);
+  std::tm local_tm{};
+#ifdef _WIN32
+  localtime_s(&local_tm, &t);
+#else
+  localtime_r(&t, &local_tm);
+#endif
+  char buf[16]{};
+  std::snprintf(buf, sizeof(buf), "%02d:%02d", local_tm.tm_hour, local_tm.tm_min);
+  return buf;
+}
+}  // namespace
+
+void GuiRuntime::SyncHostWallpaperState() {
+  if (cache_path_.empty() || !config_center_) return;
+  const auto controllers = ConnectedControllers();
+  if (controllers.empty()) {
+    {
+      std::lock_guard lock(host_wallpaper_mutex_);
+      wallpaper_override_controllers_.clear();
+    }
+    if (wallpaper_.IsHidden()) {
+      wallpaper_.SetHidden(false, std::filesystem::path(cache_path_));
+    }
+    return;
+  }
+  bool want_hidden = config_center_->IsHideWallpaperOnConnect();
+  {
+    std::lock_guard lock(host_wallpaper_mutex_);
+    for (auto it = wallpaper_override_controllers_.begin();
+         it != wallpaper_override_controllers_.end();) {
+      if (std::find(controllers.begin(), controllers.end(), *it) == controllers.end()) {
+        it = wallpaper_override_controllers_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (!wallpaper_override_controllers_.empty()) want_hidden = true;
+  }
+  wallpaper_.SetHidden(want_hidden, std::filesystem::path(cache_path_));
+}
+
+void GuiRuntime::SetHostWallpaperOverride(const std::string& remote_id, bool hidden) {
+  {
+    std::lock_guard lock(host_wallpaper_mutex_);
+    if (hidden) wallpaper_override_controllers_.insert(remote_id);
+    else wallpaper_override_controllers_.erase(remote_id);
+  }
+  SyncHostWallpaperState();
+}
+
+void GuiRuntime::SendSessionControlJson(const std::shared_ptr<RemoteSession>& props,
+                                        const nlohmann::json& payload) {
+  if (!props || props->closing_) return;
+  MiniRtcPeerPtr* peer = nullptr;
+  std::shared_ptr<PeerEventHandler> events;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    peer = props->peer_;
+    events = props->peer_events_;
+  }
+  if (!peer || !events) return;
+  auto cb = events->EnterCallback();
+  if (!cb || !events->DataAllowed()) return;
+  const std::string dumped = payload.dump();
+  const std::string wire = events->WireId(props->remote_id_);
+  PeerSendReliableDataFrameToPeer(peer, dumped.data(), dumped.size(),
+                                  props->control_data_label_.c_str(),
+                                  wire.data(), wire.size());
+}
+
+void GuiRuntime::HandleIncomingChat(const std::string& remote_id,
+                                    bool is_controller_side,
+                                    const std::string& sender,
+                                    const std::string& text,
+                                    const std::string& timestamp) {
+  const std::string ts = timestamp.empty() ? CurrentChatTimestamp() : timestamp;
+  const bool english = localization_language_index_ == 1;
+  if (is_controller_side) {
+    const auto props = FindRemoteSession(remote_id);
+    if (!props) return;
+    std::lock_guard lock(props->chat_mutex_);
+    props->chat_messages_.push_back({
+        sender.empty() ? (english ? "Remote user" : "Usuario remoto") : sender,
+        text, ts, false});
+    ++props->chat_unread_count_;
+    ++props->chat_revision_;
+  } else {
+    std::lock_guard lock(host_chat_mutex_);
+    host_chat_peer_id_ = remote_id;
+    host_chat_messages_.push_back({
+        sender.empty() ? (english ? "Technician" : "Técnico") : sender,
+        text, ts, false});
+    host_chat_open_requested_ = true;
+    ++host_chat_revision_;
+  }
+}
+
+void GuiRuntime::SendControllerChatMessage(
+    const std::shared_ptr<RemoteSession>& props, const std::string& text) {
+  if (!props || text.empty()) return;
+  const bool english = localization_language_index_ == 1;
+  const std::string ts = CurrentChatTimestamp();
+  const std::string sender = english ? "Technician" : "Técnico";
+  {
+    std::lock_guard lock(props->chat_mutex_);
+    props->chat_messages_.push_back({english ? "You" : "Tú", text, ts, true});
+    ++props->chat_revision_;
+  }
+  SendSessionControlJson(props, {{"type", "torobyte_chat"},
+                                 {"sender", sender},
+                                 {"text", text},
+                                 {"ts", ts}});
+}
+
+void GuiRuntime::SendHostChatMessage(const std::string& text) {
+  if (text.empty()) return;
+  const bool english = localization_language_index_ == 1;
+  const std::string ts = CurrentChatTimestamp();
+  std::string target;
+  {
+    std::lock_guard lock(host_chat_mutex_);
+    target = host_chat_peer_id_;
+    if (target.empty()) {
+      const auto controllers = ConnectedControllers();
+      if (!controllers.empty()) target = controllers.front();
+    }
+    host_chat_messages_.push_back({english ? "You" : "Tú", text, ts, true});
+    ++host_chat_revision_;
+  }
+  if (target.empty()) return;
+  const std::string dumped = nlohmann::json{
+      {"type", "torobyte_chat"},
+      {"sender", english ? "Remote user" : "Usuario remoto"},
+      {"text", text},
+      {"ts", ts}}.dump();
+  SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
+}
+
+void GuiRuntime::HandleRemotePrinterCommand(const std::string& remote_id,
+                                            const std::string& op) {
+  if (op == "torobyte_query_printer") {
+    const bool installed = RemotePrintManager::IsVirtualPrinterInstalled();
+    const std::string dumped = nlohmann::json{
+        {"type", "torobyte_printer_status"},
+        {"installed", installed},
+        {"message", ""}}.dump();
+    SendControllerData(remote_id, dumped.data(), dumped.size(), control_data_label_.c_str());
+    return;
+  }
+  if (op == "torobyte_install_printer") {
+    std::thread([this, remote_id]() {
+      std::string err;
+      const bool ok = RemotePrintManager::RequestInstallVirtualPrinterElevated(&err);
+      const std::string dumped = nlohmann::json{
+          {"type", "torobyte_printer_status"},
+          {"installed", ok},
+          {"message", ok ? "Torobyte Remote Printer instalada ✓" : err}}.dump();
+      SendControllerData(remote_id, dumped.data(), dumped.size(), control_data_label_.c_str());
+    }).detach();
+  }
+}
+
+void GuiRuntime::HandleRemotePrinterStatus(const std::string& remote_id,
+                                           bool installed,
+                                           const std::string& message) {
+  const auto props = FindRemoteSession(remote_id);
+  if (!props) return;
+  std::lock_guard lock(props->remote_print_mutex_);
+  props->remote_printer_installed_known_ = true;
+  props->remote_printer_installed_ = installed;
+  props->remote_printer_installing_ = false;
+  if (!message.empty()) props->remote_print_status_ = message;
+}
+
 void GuiApplication::HandleCredentialRecovery() {
   if (managed_host_frontend_ || !IdConnectionsAllowed()) return;
   CredentialRecoveryAction action;
@@ -4698,6 +4945,73 @@ void GuiApplication::SyncMainWindow() {
   ui_->main->set_local_password(password_saved_);
   ui_->main->set_password_visible(show_password_);
   ui_->main->set_is_english(localization_language_index_ == 1);
+  if (config_center_) {
+    const bool dh = config_center_->IsDeskHubEnabled();
+    ui_->main->set_deskhub_enabled(dh);
+    if (!dh && ui_->main->get_settings_tab() == 1) {
+      ui_->main->set_settings_tab(0);
+    }
+    // Poll OS dark/light theme every 2.5s when set to Automatic (0).
+    const auto now_tp = std::chrono::steady_clock::now();
+    if (!ui_->theme_initialized || now_tp - ui_->last_theme_poll >= std::chrono::milliseconds(2500)) {
+      ui_->last_theme_poll = now_tp;
+      const int mode = config_center_->GetThemeMode();
+      bool want_dark = (mode == 2);
+      if (mode == 0) {
+#ifdef _WIN32
+        DWORD light_val = 1;
+        DWORD cb = sizeof(light_val);
+        if (RegGetValueW(HKEY_CURRENT_USER,
+                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light_val, &cb) == ERROR_SUCCESS) {
+          want_dark = (light_val == 0);
+        }
+#elif defined(__APPLE__)
+        FILE* pipe = popen("/usr/bin/defaults read -g AppleInterfaceStyle 2>/dev/null", "r");
+        if (pipe) {
+          char buf[64]{};
+          if (fgets(buf, sizeof(buf), pipe) != nullptr) {
+            want_dark = (std::string(buf).find("Dark") != std::string::npos);
+          }
+          pclose(pipe);
+        }
+#endif
+      }
+      if (!ui_->theme_initialized || want_dark != ui_->current_dark_mode) {
+        ui_->theme_initialized = true;
+        ui_->current_dark_mode = want_dark;
+        ui_->main->global<ui::UiSurface>().set_dark_mode(want_dark);
+        ui_->wall->global<ui::UiSurface>().set_dark_mode(want_dark);
+        for (auto& [_, sv] : ui_->streams) {
+          sv.window->global<ui::UiSurface>().set_dark_mode(want_dark);
+        }
+      }
+    }
+    if (ui_->main->get_settings_open() &&
+        now_tp - ui_->last_printer_poll >= std::chrono::seconds(2)) {
+      ui_->last_printer_poll = now_tp;
+      ui_->main->set_local_remote_printer_installed(
+          RemotePrintManager::IsVirtualPrinterInstalled());
+    }
+  }
+  {
+    std::lock_guard lock(host_chat_mutex_);
+    if (host_chat_open_requested_) {
+      host_chat_open_requested_ = false;
+      ui_->main->set_host_chat_open(true);
+    }
+    if (ui_->host_chat_revision != host_chat_revision_) {
+      ui_->host_chat_revision = host_chat_revision_;
+      std::vector<ui::HostChatEntry> entries;
+      entries.reserve(host_chat_messages_.size());
+      for (const auto& m : host_chat_messages_) {
+        entries.push_back(ui::HostChatEntry{
+            UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+      }
+      ui_->host_chat_model->set_vector(std::move(entries));
+      ui_->main->set_host_chat_messages(ui_->host_chat_model);
+    }
+  }
   {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
     ui_->main->set_password_change_pending(password_change_pending_);
@@ -5770,9 +6084,36 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
   stream->set_is_english(localization_language_index_ == 1);
+  if (ui_) {
+    stream->global<ui::UiSurface>().set_dark_mode(ui_->current_dark_mode);
+  }
+  if (!view.printer_queried &&
+      props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    view.printer_queried = true;
+    SendSessionControlJson(props, {{"type", "torobyte_query_printer"}});
+  }
   {
     std::lock_guard lock(props->remote_print_mutex_);
     stream->set_remote_print_status(UiText(props->remote_print_status_));
+    stream->set_remote_printer_installed_known(props->remote_printer_installed_known_);
+    stream->set_remote_printer_installed(props->remote_printer_installed_);
+    stream->set_remote_printer_installing(props->remote_printer_installing_);
+  }
+  stream->set_remote_wallpaper_hidden(props->remote_wallpaper_hidden_.load());
+  {
+    std::lock_guard lock(props->chat_mutex_);
+    stream->set_chat_unread_count(props->chat_unread_count_);
+    if (view.chat_revision != props->chat_revision_) {
+      view.chat_revision = props->chat_revision_;
+      std::vector<ui::ChatEntry> entries;
+      entries.reserve(props->chat_messages_.size());
+      for (const auto& m : props->chat_messages_) {
+        entries.push_back(ui::ChatEntry{
+            UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+      }
+      view.chat_model->set_vector(std::move(entries));
+      stream->set_chat_messages(view.chat_model);
+    }
   }
 #if _WIN32
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
@@ -5863,12 +6204,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   stream->set_swap_macos_ctrl_cmd_visible(
       MacosModifierSwap::AppliesTo(remote_platform));
-  stream->set_service_warning(UiText(
-      status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-              remote_platform == HostPlatform::Windows &&
-              GetRemoteUnlockState(*props) == RemoteUnlockState::service_unavailable
-          ? localization::remote_service_unavailable_message[localization_language_index_]
-          : std::string{}));
+  // Do not show the intrusive remote Windows service warning banner on normal connections.
+  stream->set_service_warning("");
   const auto codecs = props->net_traffic_stats_.LoadVideoCodecs();
   const bool hevc_timeout = status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
       !codecs.hevc_timeout_stream.empty() &&
@@ -7213,6 +7550,16 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   }
   config_center_->SetForceRelay(main->get_force_relay_enabled());
   main->set_force_relay_enabled(config_center_->IsForceRelay());
+  config_center_->SetDeskHubEnabled(main->get_deskhub_enabled_draft());
+  config_center_->SetHideWallpaperOnConnect(main->get_hide_wallpaper_on_connect());
+  config_center_->SetThemeMode(main->get_theme_mode_index());
+  if (ui_) {
+    ui_->theme_initialized = false;  // Re-apply theme immediately on next tick.
+    ui_->main->set_deskhub_enabled(config_center_->IsDeskHubEnabled());
+    if (!config_center_->IsDeskHubEnabled()) {
+      CloseGalleryWindow();
+    }
+  }
   if (config_center_->SetTrustedDevicesOnly(main->get_trusted_devices_only()) != 0) {
     main->set_settings_save_error(UiText(localization::Literal(
         "无法保存可信设备设置，请重试。", localization_language_index_)));
@@ -7456,10 +7803,13 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
 }
 
 std::pair<std::string, int> GuiApplication::ActiveAccountServer() const {
-  std::string host = config_center_ ? config_center_->GetSignalServerHost() : "";
-  int port = config_center_ ? config_center_->GetSignalServerPort() : 9099;
-  if (host.empty()) host = "remoto.torobyte.com";
-  if (port <= 0 || port > 65535) port = 9099;
+  const bool self_hosted = config_center_ && config_center_->IsSelfHosted();
+  std::string host = self_hosted ? config_center_->GetSignalServerHost() : "";
+  int port = self_hosted ? config_center_->GetSignalServerPort() : 0;
+  if (host.empty()) host = config_center_ ? config_center_->GetDefaultServerHost() : "";
+  if (port <= 0 || port > 65535) {
+    port = config_center_ ? config_center_->GetDefaultSignalServerPort() : 9099;
+  }
   return {host, port};
 }
 

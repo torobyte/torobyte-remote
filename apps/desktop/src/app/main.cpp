@@ -37,6 +37,7 @@
 #include "platform/single_instance.h"
 #include "rd_log.h"
 #include "render.h"
+#include "features/remote_print/remote_print_manager.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_platform.h"
 #endif
@@ -371,6 +372,14 @@ int main(int argc, char* argv[]) {
     return crossdesk::RunMacPrivacyDisplayGuard();
   }
 #endif
+  if (argc == 2 && std::strcmp(argv[1], "--install-remote-printer") == 0) {
+    std::string error;
+    return crossdesk::RemotePrintManager::InstallVirtualPrinter(&error) ? 0 : 1;
+  }
+  if (argc == 2 && std::strcmp(argv[1], "--uninstall-remote-printer") == 0) {
+    std::string error;
+    return crossdesk::RemotePrintManager::UninstallVirtualPrinter(&error) ? 0 : 1;
+  }
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   if (argc == 2 && std::strcmp(argv[1], "--autostart-migrate") == 0) {
     crossdesk::PathManager paths("CrossDesk");

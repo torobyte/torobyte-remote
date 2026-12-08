@@ -117,7 +117,8 @@ jobs:
                   "arch": "arm64",
                   "binary_arch": "arm64",
                   "runner": "macos-15",
-                  "cache_key": "arm-macos15-min14",
+                  "min_version": "11.0",
+                  "cache_key": "arm-macos15-min11",
                   "package_script": "./apps/desktop/scripts/macos/pkg_arm64.sh",
               })
           if want_mac_x64:
@@ -125,7 +126,8 @@ jobs:
                   "arch": "x64",
                   "binary_arch": "x86_64",
                   "runner": "macos-15-intel",
-                  "cache_key": "intel-macos15-min14",
+                  "min_version": "10.15",
+                  "cache_key": "intel-macos15-min1015",
                   "package_script": "./apps/desktop/scripts/macos/pkg_x64.sh",
               })
 
@@ -202,7 +204,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.min_version }}
       MACOS_SIGNING_REQUIRED: ${{ github.event_name == 'workflow_dispatch' && inputs.sign_macos }}
     strategy:
       fail-fast: false
@@ -257,6 +259,36 @@ jobs:
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
+
+      - name: Patch minirtc for macOS 10.15+ compatibility
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("deps/submodules/minirtc/src/frame/cv_pixel_buffer_frame.mm")
+          src = p.read_text()
+          old = (
+              "  CFTypeRef matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nullptr);\n"
+              "  const bool bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);\n"
+              "  if (matrix) CFRelease(matrix);"
+          )
+          new = (
+              "  bool bt709 = false;\n"
+              "  if (@available(macOS 12.0, *)) {\n"
+              "    CFTypeRef matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nullptr);\n"
+              "    bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);\n"
+              "    if (matrix) CFRelease(matrix);\n"
+              "  } else {\n"
+              "#pragma clang diagnostic push\n"
+              "#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"\n"
+              "    CFTypeRef matrix = CVBufferGetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nullptr);\n"
+              "#pragma clang diagnostic pop\n"
+              "    bt709 = matrix && CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);\n"
+              "  }"
+          )
+          assert old in src, "Expected CVBufferCopyAttachment snippet not found"
+          p.write_text(src.replace(old, new, 1))
+          PY
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
@@ -639,7 +671,16 @@ jobs:
           body: |
             ## Torobyte Remote (${{ needs.prepare-version.outputs.version }})
 
-            Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para `remoto.torobyte.com:9099`, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
+            Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para la plataforma de soporte **Torobyte**, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
+
+            ### Novedades en esta versión
+            - **Compatibilidad ampliada con macOS:** soporte para equipos Intel desde **macOS 10.15 Catalina** y Apple Silicon desde **macOS 11.0 Big Sur**.
+            - **Impresión remota mejorada:** instalador integrado de impresora virtual `Torobyte Remote Printer` (Windows y macOS) en Ajustes y desde la propia sesión remota.
+            - **Chat en vivo bidireccional** entre técnico y usuario remoto durante la sesión.
+            - **Ocultar fondo de escritorio (fondo negro)** opcional en Ajustes y en vivo desde la sesión remota, con restauración automática al desconectar.
+            - **Modo oscuro, claro y automático (sistema)** en toda la aplicación.
+            - **Actualización directa desde la app** conectada a GitHub Releases.
+            - **Ajustes predeterminados seguros:** modo **Solo por ID**, inicio automático activado, **DeskHub** oculto por defecto (habilitable en Ajustes) y configuración de servidor oculta en el binario.
 
             ### Descargas incluidas — Torobyte Remote (completo)
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`

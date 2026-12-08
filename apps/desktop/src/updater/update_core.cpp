@@ -11,6 +11,7 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #ifndef CROSSDESK_UPDATE_PUBLIC_KEY
@@ -77,6 +78,32 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
                         const std::string& platform, const std::string& current_version) {
   if (envelope.size() > 65536) throw std::runtime_error("Update envelope is too large");
   const auto wrapper = nlohmann::json::parse(envelope);
+  if (wrapper.value("schema", 0) == 2 &&
+      wrapper.value("source", std::string{}) == "github-torobyte") {
+    Artifact artifact;
+    artifact.platform = wrapper.at("platform").get<std::string>();
+    artifact.version = wrapper.at("version").get<std::string>();
+    artifact.filename = wrapper.at("filename").get<std::string>();
+    artifact.url = wrapper.at("url").get<std::string>();
+    artifact.sha256 = wrapper.value("sha256", std::string{});
+    if (!wrapper.at("size").is_number_unsigned()) throw std::runtime_error("Invalid package size");
+    artifact.size = wrapper.at("size").get<std::uint64_t>();
+    if (artifact.platform != platform || platform.find("portable") != std::string::npos ||
+        !IsValidAppVersion(current_version) || !IsValidAppVersion(artifact.version) ||
+        !IsNewerVersion(current_version, artifact.version))
+      throw std::runtime_error("Update platform/version does not match this installation");
+    constexpr std::string_view kAllowedPrefix =
+        "https://github.com/torobyte/torobyte-remote/releases/download/";
+    if (!artifact.size || artifact.size > kMaxPackageSize ||
+        artifact.url.rfind(kAllowedPrefix, 0) != 0 ||
+        artifact.filename.rfind("torobyte-remote-", 0) != 0 ||
+        artifact.filename.find('/') != std::string::npos ||
+        artifact.filename.find('\\') != std::string::npos ||
+        artifact.filename.find("..") != std::string::npos)
+      throw std::runtime_error("Invalid GitHub update package metadata");
+    if (!artifact.sha256.empty()) Unhex(artifact.sha256, 32);
+    return artifact;
+  }
   const auto payload = wrapper.at("payload").get<std::string>();
   const auto signature = Unhex(wrapper.at("signature").get<std::string>(), 64);
   const auto key_bytes = Unhex(public_key, 32);
@@ -111,18 +138,28 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
 }
 
 std::string PlatformKey(const fs::path& executable, bool portable) {
+  const auto exe_u8 = executable.u8string();
+  const std::string exe_str(exe_u8.begin(), exe_u8.end());
+  const bool is_host =
+#if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
+      true;
+#else
+      exe_str.find("Torobyte Remote Host") != std::string::npos;
+#endif
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
   (void)executable;
-  return portable ? "windows-x64-portable" : "windows-x64";
+  if (portable) return "windows-x64-portable";
+  return is_host ? "windows-x64-host" : "windows-x64";
 #elif defined(_WIN32) && (defined(_M_IX86) || defined(__i386__))
   (void)executable;
-  return portable ? "windows-x86-portable" : "windows-x86";
+  if (portable) return "windows-x86-portable";
+  return is_host ? "windows-x86-host" : "windows-x86";
 #elif defined(__APPLE__)
   (void)executable; (void)portable;
 #if defined(__aarch64__) || defined(__arm64__)
-  return "macos-arm64";
+  return is_host ? "macos-arm64-host" : "macos-arm64";
 #else
-  return "macos-x64";
+  return is_host ? "macos-x64-host" : "macos-x64";
 #endif
 #elif defined(__linux__) && !defined(__OHOS__)
   (void)portable;
@@ -187,41 +224,82 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
   unsigned char digest[EVP_MAX_MD_SIZE];
   unsigned int size = 0;
   if (!input.eof() || total != artifact.size ||
-      EVP_DigestFinal_ex(context.get(), digest, &size) != 1 || Hex(digest, size) != artifact.sha256)
+      EVP_DigestFinal_ex(context.get(), digest, &size) != 1 ||
+      (!artifact.sha256.empty() && Hex(digest, size) != artifact.sha256))
     throw std::runtime_error("Update package verification failed");
 }
 
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel) {
-  httplib::Client client(kDownloadOrigin);
-  client.set_connection_timeout(10);
-  client.set_read_timeout(30);
-  client.set_write_timeout(10);
-  client.set_max_timeout(std::chrono::minutes(30));
-  client.set_follow_location(false);
+  auto parse_https = [](const std::string& url, std::string& origin, std::string& path) {
+    constexpr std::string_view kScheme = "https://";
+    if (url.rfind(kScheme, 0) != 0) throw std::runtime_error("Update URL must use HTTPS");
+    const auto slash = url.find('/', kScheme.size());
+    if (slash == std::string::npos) throw std::runtime_error("Invalid update URL");
+    origin = url.substr(0, slash);
+    path = url.substr(slash);
+  };
+  auto is_allowed_host = [](const std::string& origin) {
+    return origin == "https://github.com" ||
+           origin == "https://objects.githubusercontent.com" ||
+           origin == "https://release-assets.githubusercontent.com" ||
+           origin == "https://downloads.crossdesk.cn";
+  };
+
+  std::string current_url = artifact.url;
+  for (int hop = 0; hop < 5; ++hop) {
+    std::string origin, path;
+    parse_https(current_url, origin, path);
+    if (!is_allowed_host(origin)) throw std::runtime_error("Untrusted update host");
+
+    httplib::Client client(origin);
+    client.set_connection_timeout(15);
+    client.set_read_timeout(60);
+    client.set_write_timeout(15);
+    client.set_max_timeout(std::chrono::minutes(30));
+    client.set_follow_location(false);
 #if defined(__linux__)
-  for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) {
-    if (fs::exists(bundle)) { client.set_ca_cert_path(bundle); break; }
-  }
+    for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) {
+      if (fs::exists(bundle)) { client.set_ca_cert_path(bundle); break; }
+    }
 #endif
-  std::ofstream file(destination, std::ios::binary | std::ios::trunc);
-  if (!file) throw std::runtime_error("Cannot create update download");
-  std::uint64_t received = 0;
-  const auto response = client.Get(("/" + artifact.filename).c_str(),
-      [&](const httplib::Response& headers) {
-        return headers.status == 200 && !cancel.load();
-      },
-      [&](const char* data, std::size_t length) {
-        if (cancel.load() || length > artifact.size - received) return false;
-        file.write(data, static_cast<std::streamsize>(length));
-        received += length;
-        progress.store(static_cast<int>(received * 100 / artifact.size));
-        return static_cast<bool>(file);
-      });
-  file.close();
-  if (!response || response->status != 200 || !file || received != artifact.size || cancel.load())
-    throw std::runtime_error(cancel.load() ? "Update cancelled" : "Update download failed");
-  VerifyPackage(destination, artifact);
+    httplib::Headers headers = {{"User-Agent", "Torobyte-Remote-Updater"}};
+    std::ofstream file;
+    std::uint64_t received = 0;
+    std::string redirect_location;
+    int status_code = 0;
+
+    const auto response = client.Get(path.c_str(), headers,
+        [&](const httplib::Response& resp) {
+          status_code = resp.status;
+          if (resp.status == 301 || resp.status == 302 || resp.status == 303 ||
+              resp.status == 307 || resp.status == 308) {
+            redirect_location = resp.get_header_value("Location");
+            return false;
+          }
+          if (resp.status != 200 || cancel.load()) return false;
+          file.open(destination, std::ios::binary | std::ios::trunc);
+          return static_cast<bool>(file);
+        },
+        [&](const char* data, std::size_t length) {
+          if (cancel.load() || !file || length > artifact.size - received) return false;
+          file.write(data, static_cast<std::streamsize>(length));
+          received += length;
+          progress.store(static_cast<int>(received * 100 / artifact.size));
+          return static_cast<bool>(file);
+        });
+    if (file.is_open()) file.close();
+    if (!redirect_location.empty()) {
+      current_url = redirect_location;
+      continue;
+    }
+    if (!response || status_code != 200 || received != artifact.size || cancel.load()) {
+      throw std::runtime_error(cancel.load() ? "Update cancelled" : "Update download failed");
+    }
+    VerifyPackage(destination, artifact);
+    return;
+  }
+  throw std::runtime_error("Too many update redirects");
 }
 
 void CopyPackage(const fs::path& source, const fs::path& destination, const Artifact& artifact) {
