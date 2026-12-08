@@ -1439,9 +1439,9 @@ struct GuiApplication::SlintUi {
   // native window independent. Only the wall instance ever uses gallery mode.
   slint::ComponentHandle<ui::MainWindow> main = ui::MainWindow::create();
   slint::ComponentHandle<ui::MainWindow> wall = ui::MainWindow::create();
-  std::optional<slint::ComponentHandle<ui::AddressBookWindow>> address_book;
   std::shared_ptr<std::atomic<bool>> account_alive =
       std::make_shared<std::atomic<bool>>(true);
+  bool ab_callbacks_bound = false;
   std::optional<account::SavedSession> account_session;
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
@@ -7259,6 +7259,324 @@ void GuiApplication::InitAccountSession() {
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
   SyncAccountMainBadge();
+  // Bind models & callbacks directly to ui_->main (integrated inside MainWindow).
+  if (!ui_->ab_callbacks_bound) {
+    ui_->ab_callbacks_bound = true;
+    auto& ab = ui_->main;
+    ab->set_ab_owned_folders(ui_->ab_owned_model);
+    ab->set_ab_shared_folders(ui_->ab_shared_model);
+    ab->set_ab_devices(ui_->ab_devices_model);
+    ab->set_ab_share_list(ui_->ab_shares_model);
+    ab->set_ab_available_technicians(ui_->ab_techs_model);
+    ab->set_ab_editable_folder_names(ui_->ab_edit_folder_names);
+    ab->set_ab_editable_folder_ids(ui_->ab_edit_folder_ids);
+
+    ab->on_ab_login_submitted([this](slint::SharedString username,
+                                     slint::SharedString password) {
+      if (!ui_) return;
+      const auto [host, port] = ActiveAccountServer();
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_login_error("");
+      const std::string user_str(username);
+      const std::string pass_str(password);
+      std::thread([this, alive, host, port, user_str, pass_str] {
+        auto res = account::Login(host, port, user_str, pass_str);
+        slint::invoke_from_event_loop(
+            [this, alive, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_login_error(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              ui_->main->set_ab_login_password("");
+              ui_->main->set_ab_login_error("");
+              ui_->account_session = res.session;
+              account::SaveSession(cache_path_, *ui_->account_session);
+              SyncAccountMainBadge();
+              RenderAddressBook();
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+
+    ab->on_ab_logout_requested([this] {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      std::thread([host, port, token] {
+        account::Logout(host, port, token);
+      }).detach();
+      account::ClearSession(cache_path_);
+      ui_->account_session.reset();
+      ui_->account_folders.clear();
+      ui_->account_technicians.clear();
+      ui_->ab_selected_folder_id = 0;
+      ui_->ab_share_folder_id = 0;
+      SyncAccountMainBadge();
+      ui_->main->set_ab_share_modal_open(false);
+      ui_->main->set_ab_device_modal_open(false);
+      ui_->main->set_ab_folder_modal_open(false);
+      ui_->main->set_ab_error_text("");
+    });
+
+    ab->on_ab_refresh_requested([this] { RefreshAddressBook(); });
+
+    ab->on_ab_select_folder([this](int folder_id) {
+      if (!ui_) return;
+      ui_->ab_selected_folder_id = folder_id;
+      RenderAddressBook();
+    });
+
+    ab->on_ab_search_changed([this](slint::SharedString query) {
+      if (!ui_) return;
+      ui_->ab_search_query = std::string(query);
+      RenderAddressBook();
+    });
+
+    ab->on_ab_connect_device([this](int device_row_id) {
+      ConnectFromAddressBook(device_row_id);
+    });
+
+    ab->on_ab_save_folder([this](int folder_id, slint::SharedString name) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string name_str(name);
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_error_text("");
+      std::thread([this, alive, host, port, token, folder_id, name_str] {
+        auto res = folder_id == 0
+                       ? account::CreateFolder(host, port, token, name_str)
+                       : account::RenameFolder(host, port, token, folder_id,
+                                               name_str);
+        slint::invoke_from_event_loop(
+            [this, alive, folder_id, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_error_text(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              ui_->main->set_ab_folder_modal_open(false);
+              if (folder_id == 0 && res.created_id > 0) {
+                ui_->ab_selected_folder_id = res.created_id;
+              }
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+
+    ab->on_ab_confirm_delete([this](slint::SharedString kind, int target_id) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string kind_str(kind);
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_error_text("");
+      std::thread([this, alive, host, port, token, kind_str, target_id] {
+        auto res = kind_str == "folder"
+                       ? account::DeleteFolder(host, port, token, target_id)
+                       : account::DeleteDevice(host, port, token, target_id);
+        slint::invoke_from_event_loop(
+            [this, alive, kind_str, target_id, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_error_text(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              if (kind_str == "folder" &&
+                  ui_->ab_selected_folder_id == target_id) {
+                ui_->ab_selected_folder_id = 0;
+              }
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+
+    ab->on_ab_open_add_device([this] {
+      if (!ui_) return;
+      auto& w = ui_->main;
+      int folder_idx = 0;
+      const size_t count = ui_->ab_edit_folder_ids->row_count();
+      for (size_t i = 0; i < count; ++i) {
+        if (auto val = ui_->ab_edit_folder_ids->row_data(i);
+            val && *val == ui_->ab_selected_folder_id) {
+          folder_idx = static_cast<int>(i);
+          break;
+        }
+      }
+      w->set_ab_device_modal_id(0);
+      w->set_ab_device_modal_folder_index(folder_idx);
+      w->set_ab_device_modal_name("");
+      w->set_ab_device_modal_device_id("");
+      w->set_ab_device_modal_password("");
+      w->set_ab_device_modal_has_existing_password(false);
+      w->set_ab_device_modal_notes("");
+      w->set_ab_device_modal_open(true);
+    });
+
+    ab->on_ab_open_edit_device([this](int device_row_id) {
+      if (!ui_) return;
+      const account::DeviceInfo* found = nullptr;
+      for (const auto& f : ui_->account_folders) {
+        for (const auto& d : f.devices) {
+          if (d.id == device_row_id) {
+            found = &d;
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (!found) return;
+      int folder_idx = 0;
+      const size_t count = ui_->ab_edit_folder_ids->row_count();
+      for (size_t i = 0; i < count; ++i) {
+        if (auto val = ui_->ab_edit_folder_ids->row_data(i);
+            val && *val == found->folder_id) {
+          folder_idx = static_cast<int>(i);
+          break;
+        }
+      }
+      auto& w = ui_->main;
+      w->set_ab_device_modal_id(static_cast<int>(found->id));
+      w->set_ab_device_modal_folder_index(folder_idx);
+      w->set_ab_device_modal_name(UiText(found->name));
+      w->set_ab_device_modal_device_id(UiText(FormatPeerId(found->device_id.c_str())));
+      w->set_ab_device_modal_password("");
+      w->set_ab_device_modal_has_existing_password(found->has_password);
+      w->set_ab_device_modal_notes(UiText(found->notes));
+      w->set_ab_device_modal_open(true);
+    });
+
+    ab->on_ab_save_device([this](int row_id, int folder_index,
+                                 slint::SharedString name,
+                                 slint::SharedString device_id,
+                                 slint::SharedString password,
+                                 slint::SharedString notes) {
+      if (!ui_ || !ui_->account_session) return;
+      int64_t folder_id = 0;
+      if (folder_index >= 0 &&
+          static_cast<size_t>(folder_index) <
+              ui_->ab_edit_folder_ids->row_count()) {
+        if (auto val = ui_->ab_edit_folder_ids->row_data(
+                static_cast<size_t>(folder_index))) {
+          folder_id = *val;
+        }
+      }
+      if (folder_id <= 0) {
+        ui_->main->set_ab_error_text(UiText("Selecciona una empresa válida."));
+        return;
+      }
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string name_str(name);
+      const std::string dev_id_str(device_id);
+      const std::string pw_str(password);
+      const std::string notes_str(notes);
+      const bool keep_pw =
+          row_id > 0 && pw_str.empty() &&
+          ui_->main->get_ab_device_modal_has_existing_password();
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_error_text("");
+      std::thread([this, alive, host, port, token, row_id, folder_id, name_str,
+                   dev_id_str, pw_str, keep_pw, notes_str] {
+        auto res = row_id == 0
+                       ? account::CreateDevice(host, port, token, folder_id,
+                                               name_str, dev_id_str, pw_str,
+                                               notes_str)
+                       : account::UpdateDevice(host, port, token, row_id,
+                                               folder_id, name_str, dev_id_str,
+                                               pw_str, keep_pw, notes_str);
+        slint::invoke_from_event_loop(
+            [this, alive, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_error_text(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              ui_->main->set_ab_device_modal_open(false);
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+
+    ab->on_ab_open_share_folder([this](int folder_id) {
+      if (!ui_) return;
+      ui_->ab_share_folder_id = folder_id;
+      ui_->main->set_ab_share_target_username("");
+      ui_->main->set_ab_share_can_edit(false);
+      RenderAddressBook();
+      ui_->main->set_ab_share_modal_open(true);
+    });
+
+    ab->on_ab_share_folder_submit([this](int folder_id,
+                                         slint::SharedString username,
+                                         bool can_edit) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string user_str(username);
+      const std::string perm = can_edit ? "edit" : "view";
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_error_text("");
+      std::thread([this, alive, host, port, token, folder_id, user_str, perm] {
+        auto res =
+            account::ShareFolder(host, port, token, folder_id, user_str, perm);
+        slint::invoke_from_event_loop(
+            [this, alive, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_error_text(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              ui_->main->set_ab_share_target_username("");
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+
+    ab->on_ab_unshare_folder_submit([this](int folder_id, int target_user_id) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      ui_->main->set_ab_error_text("");
+      std::thread([this, alive, host, port, token, folder_id, target_user_id] {
+        auto res =
+            account::UnshareFolder(host, port, token, folder_id, target_user_id);
+        slint::invoke_from_event_loop(
+            [this, alive, res = std::move(res)]() mutable {
+              if (!alive->load() || !ui_) return;
+              ui_->main->set_ab_busy(false);
+              if (!res.ok) {
+                ui_->main->set_ab_error_text(
+                    UiText(account::TranslateErrorSpanish(res.error)));
+                return;
+              }
+              RefreshAddressBook();
+            });
+      }).detach();
+    });
+  }
+  if (ui_->account_session.has_value()) {
+    RenderAddressBook();
+    RefreshAddressBook();
+  }
 #endif
 }
 
@@ -7277,18 +7595,14 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
   if (!found) return;
 
   if (!IdConnectionsAllowed()) {
-    if (ui_->address_book) {
-      (*ui_->address_book)
-          ->set_error_text(UiText("Las conexiones por ID están deshabilitadas en Ajustes."));
-    }
+    ui_->main->set_ab_error_text(
+        UiText("Las conexiones por ID están deshabilitadas en Ajustes."));
     return;
   }
   const std::string remote_id = CompactPeerId(found->device_id);
   if (!gallery::Workspace::ValidId(remote_id)) {
-    if (ui_->address_book) {
-      (*ui_->address_book)
-          ->set_error_text(UiText("El ID guardado no es un ID válido de 9 dígitos."));
-    }
+    ui_->main->set_ab_error_text(
+        UiText("El ID guardado no es un ID válido de 9 dígitos."));
     return;
   }
   if (auto existing = FindRemoteSession(remote_id);
@@ -7309,18 +7623,15 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
 }
 
 void GuiApplication::RenderAddressBook() {
-  if (!ui_ || !ui_->address_book) return;
-  auto& ab = *ui_->address_book;
-  const auto [host, port] = ActiveAccountServer();
-  ab->set_server_label(UiText(host + ":" + std::to_string(port)));
+  if (!ui_) return;
+  auto& ab = ui_->main;
 
   const bool logged_in = ui_->account_session.has_value();
-  ab->set_logged_in(logged_in);
   if (!logged_in) return;
 
   const auto& user = ui_->account_session->user;
-  ab->set_account_username(UiText(user.username));
-  ab->set_account_display_name(
+  ab->set_ab_account_username(UiText(user.username));
+  ab->set_ab_account_display_name(
       UiText(user.display_name.empty() ? user.username : user.display_name));
 
   auto to_lower = [](std::string s) {
@@ -7378,23 +7689,23 @@ void GuiApplication::RenderAddressBook() {
   ui_->ab_edit_folder_names->set_vector(edit_names);
   ui_->ab_edit_folder_ids->set_vector(edit_ids);
 
-  ab->set_total_device_count(total_devices);
-  ab->set_total_online_count(total_online);
-  ab->set_has_editable_folders(!edit_ids.empty());
-  ab->set_selected_folder_id(static_cast<int>(ui_->ab_selected_folder_id));
+  ab->set_ab_total_device_count(total_devices);
+  ab->set_ab_total_online_count(total_online);
+  ab->set_ab_has_editable_folders(!edit_ids.empty());
+  ab->set_ab_selected_folder_id(static_cast<int>(ui_->ab_selected_folder_id));
 
   if (!selected_folder) {
-    ab->set_selected_folder_name(UiText("Todas las empresas"));
-    ab->set_selected_folder_owned(false);
-    ab->set_selected_folder_can_edit(false);
-    ab->set_selected_folder_subtitle(
+    ab->set_ab_selected_folder_name(UiText("Todas las empresas"));
+    ab->set_ab_selected_folder_owned(false);
+    ab->set_ab_selected_folder_can_edit(false);
+    ab->set_ab_selected_folder_subtitle(
         UiText(std::to_string(owned_rows.size()) + " propias · " +
                std::to_string(shared_rows.size()) + " compartidas contigo"));
   } else {
-    ab->set_selected_folder_name(UiText(selected_folder->name));
-    ab->set_selected_folder_owned(selected_folder->owned);
-    ab->set_selected_folder_can_edit(selected_folder->owned ||
-                                     selected_folder->permission == "edit");
+    ab->set_ab_selected_folder_name(UiText(selected_folder->name));
+    ab->set_ab_selected_folder_owned(selected_folder->owned);
+    ab->set_ab_selected_folder_can_edit(selected_folder->owned ||
+                                        selected_folder->permission == "edit");
     if (selected_folder->owned) {
       std::string sub = "Empresa propia";
       if (!selected_folder->shares.empty()) {
@@ -7402,9 +7713,9 @@ void GuiApplication::RenderAddressBook() {
                std::to_string(selected_folder->shares.size()) +
                (selected_folder->shares.size() == 1 ? " técnico" : " técnicos");
       }
-      ab->set_selected_folder_subtitle(UiText(sub));
+      ab->set_ab_selected_folder_subtitle(UiText(sub));
     } else {
-      ab->set_selected_folder_subtitle(
+      ab->set_ab_selected_folder_subtitle(
           UiText("Compartida por " +
                  (selected_folder->owner_display_name.empty()
                       ? selected_folder->owner_username
@@ -7444,12 +7755,11 @@ void GuiApplication::RenderAddressBook() {
   }
   ui_->ab_devices_model->set_vector(dev_rows);
 
-  // Also refresh Share modal data if open
   if (ui_->ab_share_folder_id > 0) {
     for (const auto& f : ui_->account_folders) {
       if (f.id == ui_->ab_share_folder_id) {
-        ab->set_share_folder_id(static_cast<int>(f.id));
-        ab->set_share_folder_name(UiText(f.name));
+        ab->set_ab_share_folder_id(static_cast<int>(f.id));
+        ab->set_ab_share_folder_name(UiText(f.name));
         std::vector<ui::AddressBookShare> sh_rows;
         for (const auto& sh : f.shares) {
           ui::AddressBookShare sr{};
@@ -7477,7 +7787,7 @@ void GuiApplication::RenderAddressBook() {
   }
   ui_->ab_techs_model->set_vector(tech_rows);
 
-  ab->set_status_text(UiText(
+  ab->set_ab_status_text(UiText(
       "Sincronizado · " + std::to_string(total_devices) +
       (total_devices == 1 ? " equipo" : " equipos") + " (" +
       std::to_string(total_online) + " en línea)"));
@@ -7488,10 +7798,8 @@ void GuiApplication::RefreshAddressBook() {
   const auto [host, port] = ActiveAccountServer();
   const std::string token = ui_->account_session->token;
   auto alive = ui_->account_alive;
-  if (ui_->address_book) {
-    (*ui_->address_book)->set_busy(true);
-    (*ui_->address_book)->set_error_text("");
-  }
+  ui_->main->set_ab_busy(true);
+  ui_->main->set_ab_error_text("");
   std::thread([this, alive, host, port, token] {
     auto ab_res = account::FetchAddressBook(host, port, token);
     auto tech_res = ab_res.ok ? account::FetchTechnicians(host, port, token)
@@ -7500,21 +7808,18 @@ void GuiApplication::RefreshAddressBook() {
         [this, alive, ab_res = std::move(ab_res),
          tech_res = std::move(tech_res)]() mutable {
           if (!alive->load() || !ui_) return;
-          if (ui_->address_book) (*ui_->address_book)->set_busy(false);
+          ui_->main->set_ab_busy(false);
           if (!ab_res.ok) {
             if (ab_res.error.http_status == 401) {
               account::ClearSession(cache_path_);
               ui_->account_session.reset();
               ui_->account_folders.clear();
               SyncAccountMainBadge();
-              if (ui_->address_book) {
-                (*ui_->address_book)->set_logged_in(false);
-                (*ui_->address_book)
-                    ->set_login_error(UiText(account::TranslateErrorSpanish(ab_res.error)));
-              }
-            } else if (ui_->address_book) {
-              (*ui_->address_book)
-                  ->set_error_text(UiText(account::TranslateErrorSpanish(ab_res.error)));
+              ui_->main->set_ab_login_error(
+                  UiText(account::TranslateErrorSpanish(ab_res.error)));
+            } else {
+              ui_->main->set_ab_error_text(
+                  UiText(account::TranslateErrorSpanish(ab_res.error)));
             }
             return;
           }
@@ -7537,341 +7842,8 @@ void GuiApplication::OpenAddressBookWindow() {
   return;
 #else
   if (!ui_) return;
-  if (!ui_->address_book) {
-    auto ab = ui::AddressBookWindow::create();
-    ab->set_owned_folders(ui_->ab_owned_model);
-    ab->set_shared_folders(ui_->ab_shared_model);
-    ab->set_devices(ui_->ab_devices_model);
-    ab->set_share_list(ui_->ab_shares_model);
-    ab->set_available_technicians(ui_->ab_techs_model);
-    ab->set_editable_folder_names(ui_->ab_edit_folder_names);
-    ab->set_editable_folder_ids(ui_->ab_edit_folder_ids);
-
-    ab->window().on_close_requested([this] {
-      if (ui_ && ui_->address_book) {
-        (*ui_->address_book)->hide();
-      }
-      return slint::CloseRequestResponse::HideWindow;
-    });
-
-    ab->on_login_submitted([this](slint::SharedString username,
-                                  slint::SharedString password) {
-      if (!ui_ || !ui_->address_book) return;
-      const auto [host, port] = ActiveAccountServer();
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_login_error("");
-      const std::string user_str(username);
-      const std::string pass_str(password);
-      std::thread([this, alive, host, port, user_str, pass_str] {
-        auto res = account::Login(host, port, user_str, pass_str);
-        slint::invoke_from_event_loop(
-            [this, alive, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_login_error(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              (*ui_->address_book)->set_login_password("");
-              (*ui_->address_book)->set_login_error("");
-              ui_->account_session = res.session;
-              account::SaveSession(cache_path_, *ui_->account_session);
-              SyncAccountMainBadge();
-              RenderAddressBook();
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ab->on_logout_requested([this] {
-      if (!ui_ || !ui_->account_session) return;
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      std::thread([host, port, token] {
-        account::Logout(host, port, token);
-      }).detach();
-      account::ClearSession(cache_path_);
-      ui_->account_session.reset();
-      ui_->account_folders.clear();
-      ui_->account_technicians.clear();
-      ui_->ab_selected_folder_id = 0;
-      ui_->ab_share_folder_id = 0;
-      SyncAccountMainBadge();
-      if (ui_->address_book) {
-        (*ui_->address_book)->set_logged_in(false);
-        (*ui_->address_book)->set_share_modal_open(false);
-        (*ui_->address_book)->set_device_modal_open(false);
-        (*ui_->address_book)->set_folder_modal_open(false);
-        (*ui_->address_book)->set_error_text("");
-      }
-    });
-
-    ab->on_refresh_requested([this] { RefreshAddressBook(); });
-
-    ab->on_select_folder([this](int folder_id) {
-      if (!ui_) return;
-      ui_->ab_selected_folder_id = folder_id;
-      RenderAddressBook();
-    });
-
-    ab->on_search_changed([this](slint::SharedString query) {
-      if (!ui_) return;
-      ui_->ab_search_query = std::string(query);
-      RenderAddressBook();
-    });
-
-    ab->on_connect_device([this](int device_row_id) {
-      ConnectFromAddressBook(device_row_id);
-    });
-
-    ab->on_save_folder([this](int folder_id, slint::SharedString name) {
-      if (!ui_ || !ui_->account_session || !ui_->address_book) return;
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      const std::string name_str(name);
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_error_text("");
-      std::thread([this, alive, host, port, token, folder_id, name_str] {
-        auto res = folder_id == 0
-                       ? account::CreateFolder(host, port, token, name_str)
-                       : account::RenameFolder(host, port, token, folder_id,
-                                               name_str);
-        slint::invoke_from_event_loop(
-            [this, alive, folder_id, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_error_text(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              (*ui_->address_book)->set_folder_modal_open(false);
-              if (folder_id == 0 && res.created_id > 0) {
-                ui_->ab_selected_folder_id = res.created_id;
-              }
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ab->on_confirm_delete([this](slint::SharedString kind, int target_id) {
-      if (!ui_ || !ui_->account_session || !ui_->address_book) return;
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      const std::string kind_str(kind);
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_error_text("");
-      std::thread([this, alive, host, port, token, kind_str, target_id] {
-        auto res = kind_str == "folder"
-                       ? account::DeleteFolder(host, port, token, target_id)
-                       : account::DeleteDevice(host, port, token, target_id);
-        slint::invoke_from_event_loop(
-            [this, alive, kind_str, target_id, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_error_text(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              if (kind_str == "folder" &&
-                  ui_->ab_selected_folder_id == target_id) {
-                ui_->ab_selected_folder_id = 0;
-              }
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ab->on_open_add_device([this] {
-      if (!ui_ || !ui_->address_book) return;
-      auto& w = *ui_->address_book;
-      int folder_idx = 0;
-      const size_t count = ui_->ab_edit_folder_ids->row_count();
-      for (size_t i = 0; i < count; ++i) {
-        if (auto val = ui_->ab_edit_folder_ids->row_data(i);
-            val && *val == ui_->ab_selected_folder_id) {
-          folder_idx = static_cast<int>(i);
-          break;
-        }
-      }
-      w->set_device_modal_id(0);
-      w->set_device_modal_folder_index(folder_idx);
-      w->set_device_modal_name("");
-      w->set_device_modal_device_id("");
-      w->set_device_modal_password("");
-      w->set_device_modal_has_existing_password(false);
-      w->set_device_modal_notes("");
-      w->set_device_modal_open(true);
-    });
-
-    ab->on_open_edit_device([this](int device_row_id) {
-      if (!ui_ || !ui_->address_book) return;
-      const account::DeviceInfo* found = nullptr;
-      for (const auto& f : ui_->account_folders) {
-        for (const auto& d : f.devices) {
-          if (d.id == device_row_id) {
-            found = &d;
-            break;
-          }
-        }
-        if (found) break;
-      }
-      if (!found) return;
-      int folder_idx = 0;
-      const size_t count = ui_->ab_edit_folder_ids->row_count();
-      for (size_t i = 0; i < count; ++i) {
-        if (auto val = ui_->ab_edit_folder_ids->row_data(i);
-            val && *val == found->folder_id) {
-          folder_idx = static_cast<int>(i);
-          break;
-        }
-      }
-      auto& w = *ui_->address_book;
-      w->set_device_modal_id(static_cast<int>(found->id));
-      w->set_device_modal_folder_index(folder_idx);
-      w->set_device_modal_name(UiText(found->name));
-      w->set_device_modal_device_id(UiText(FormatPeerId(found->device_id.c_str())));
-      w->set_device_modal_password("");
-      w->set_device_modal_has_existing_password(found->has_password);
-      w->set_device_modal_notes(UiText(found->notes));
-      w->set_device_modal_open(true);
-    });
-
-    ab->on_save_device([this](int row_id, int folder_index,
-                              slint::SharedString name,
-                              slint::SharedString device_id,
-                              slint::SharedString password,
-                              slint::SharedString notes) {
-      if (!ui_ || !ui_->account_session || !ui_->address_book) return;
-      int64_t folder_id = 0;
-      if (folder_index >= 0 &&
-          static_cast<size_t>(folder_index) <
-              ui_->ab_edit_folder_ids->row_count()) {
-        if (auto val = ui_->ab_edit_folder_ids->row_data(
-                static_cast<size_t>(folder_index))) {
-          folder_id = *val;
-        }
-      }
-      if (folder_id <= 0) {
-        (*ui_->address_book)
-            ->set_error_text(UiText("Selecciona una empresa válida."));
-        return;
-      }
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      const std::string name_str(name);
-      const std::string dev_id_str(device_id);
-      const std::string pw_str(password);
-      const std::string notes_str(notes);
-      const bool keep_pw =
-          row_id > 0 && pw_str.empty() &&
-          (*ui_->address_book)->get_device_modal_has_existing_password();
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_error_text("");
-      std::thread([this, alive, host, port, token, row_id, folder_id, name_str,
-                   dev_id_str, pw_str, keep_pw, notes_str] {
-        auto res = row_id == 0
-                       ? account::CreateDevice(host, port, token, folder_id,
-                                               name_str, dev_id_str, pw_str,
-                                               notes_str)
-                       : account::UpdateDevice(host, port, token, row_id,
-                                               folder_id, name_str, dev_id_str,
-                                               pw_str, keep_pw, notes_str);
-        slint::invoke_from_event_loop(
-            [this, alive, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_error_text(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              (*ui_->address_book)->set_device_modal_open(false);
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ab->on_open_share_folder([this](int folder_id) {
-      if (!ui_ || !ui_->address_book) return;
-      ui_->ab_share_folder_id = folder_id;
-      (*ui_->address_book)->set_share_target_username("");
-      (*ui_->address_book)->set_share_can_edit(false);
-      RenderAddressBook();
-      (*ui_->address_book)->set_share_modal_open(true);
-    });
-
-    ab->on_share_folder_submit([this](int folder_id,
-                                      slint::SharedString username,
-                                      bool can_edit) {
-      if (!ui_ || !ui_->account_session || !ui_->address_book) return;
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      const std::string user_str(username);
-      const std::string perm = can_edit ? "edit" : "view";
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_error_text("");
-      std::thread([this, alive, host, port, token, folder_id, user_str, perm] {
-        auto res =
-            account::ShareFolder(host, port, token, folder_id, user_str, perm);
-        slint::invoke_from_event_loop(
-            [this, alive, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_error_text(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              (*ui_->address_book)->set_share_target_username("");
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ab->on_unshare_folder_submit([this](int folder_id, int target_user_id) {
-      if (!ui_ || !ui_->account_session || !ui_->address_book) return;
-      const auto [host, port] = ActiveAccountServer();
-      const std::string token = ui_->account_session->token;
-      auto alive = ui_->account_alive;
-      (*ui_->address_book)->set_busy(true);
-      (*ui_->address_book)->set_error_text("");
-      std::thread([this, alive, host, port, token, folder_id, target_user_id] {
-        auto res =
-            account::UnshareFolder(host, port, token, folder_id, target_user_id);
-        slint::invoke_from_event_loop(
-            [this, alive, res = std::move(res)]() mutable {
-              if (!alive->load() || !ui_ || !ui_->address_book) return;
-              (*ui_->address_book)->set_busy(false);
-              if (!res.ok) {
-                (*ui_->address_book)
-                    ->set_error_text(UiText(account::TranslateErrorSpanish(res.error)));
-                return;
-              }
-              RefreshAddressBook();
-            });
-      }).detach();
-    });
-
-    ui_->address_book.emplace(std::move(ab));
-  }
-
+  ui_->main->set_address_book_open(true);
   RenderAddressBook();
-  auto& ab = *ui_->address_book;
-  ab->window().set_minimized(false);
-  ab->show();
-#if defined(__APPLE__)
-  MacActivateWindow(ab->window().appkit_view());
-#elif defined(_WIN32)
-  SetForegroundWindow(ab->window().win32_hwnd());
-#endif
   if (ui_->account_session.has_value()) {
     RefreshAddressBook();
   }

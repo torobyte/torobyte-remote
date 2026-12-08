@@ -1,4 +1,5 @@
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
+import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician } from "address_book.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { TrustedDevicesDialog, TrustedDeviceEntry, TrustStrings } from "trusted_devices.slint";
 import { ControllerEntry, ServerPanel, ServerStrings } from "server_window.slint";
@@ -492,9 +493,71 @@ export component MainWindow inherits Window {
     // Fixed role for this window instance; opening DeskHub creates another window.
     in property <bool> gallery-mode: false;
     in property <bool> host-only-mode: false;
+    in-out property <bool> address-book-open: false;
     in property <bool> account-logged-in: false;
     in property <string> account-user-label: "";
     callback open-address-book();
+
+    // Integrated Address Book state & callbacks (embedded inside MainWindow)
+    in property <bool> ab-busy: false;
+    in property <string> ab-account-username: "";
+    in property <string> ab-account-display-name: "";
+    in-out property <string> ab-login-username: "";
+    in-out property <string> ab-login-password: "";
+    in property <string> ab-login-error: "";
+    in property <string> ab-status-text: "";
+    in property <string> ab-error-text: "";
+    in property <[AddressBookFolder]> ab-owned-folders;
+    in property <[AddressBookFolder]> ab-shared-folders;
+    in property <int> ab-total-device-count: 0;
+    in property <int> ab-total-online-count: 0;
+    in-out property <int> ab-selected-folder-id: 0;
+    in property <string> ab-selected-folder-name: "Todas las empresas";
+    in property <bool> ab-selected-folder-owned: false;
+    in property <bool> ab-selected-folder-can-edit: false;
+    in property <string> ab-selected-folder-subtitle: "";
+    in property <bool> ab-has-editable-folders: false;
+    in-out property <string> ab-search-query: "";
+    in property <[AddressBookDevice]> ab-devices;
+    in property <[string]> ab-editable-folder-names;
+    in property <[int]> ab-editable-folder-ids;
+    in-out property <bool> ab-folder-modal-open: false;
+    in-out property <int> ab-folder-modal-id: 0;
+    in-out property <string> ab-folder-modal-name: "";
+    in-out property <bool> ab-device-modal-open: false;
+    in-out property <int> ab-device-modal-id: 0;
+    in-out property <int> ab-device-modal-folder-index: 0;
+    in-out property <string> ab-device-modal-name: "";
+    in-out property <string> ab-device-modal-device-id: "";
+    in-out property <string> ab-device-modal-password: "";
+    in-out property <bool> ab-device-modal-has-existing-password: false;
+    in-out property <string> ab-device-modal-notes: "";
+    in-out property <bool> ab-share-modal-open: false;
+    in property <int> ab-share-folder-id: 0;
+    in property <string> ab-share-folder-name: "";
+    in property <[AddressBookShare]> ab-share-list;
+    in property <[AddressBookTechnician]> ab-available-technicians;
+    in-out property <string> ab-share-target-username: "";
+    in-out property <bool> ab-share-can-edit: false;
+    in-out property <bool> ab-delete-modal-open: false;
+    in-out property <string> ab-delete-kind: "";
+    in-out property <int> ab-delete-target-id: 0;
+    in-out property <string> ab-delete-target-name: "";
+
+    callback ab-login-submitted(string, string);
+    callback ab-logout-requested();
+    callback ab-refresh-requested();
+    callback ab-select-folder(int);
+    callback ab-search-changed(string);
+    callback ab-connect-device(int);
+    callback ab-save-folder(int, string);
+    callback ab-confirm-delete(string, int);
+    callback ab-open-add-device();
+    callback ab-open-edit-device(int);
+    callback ab-save-device(int, int, string, string, string, string);
+    callback ab-open-share-folder(int);
+    callback ab-share-folder-submit(int, string, bool);
+    callback ab-unshare-folder-submit(int, int);
     callback toggle-host-autostart(bool);
     in-out property <bool> gallery-simplified: false;
     changed gallery-simplified => {
@@ -595,10 +658,10 @@ export component MainWindow inherits Window {
     in property <bool> window-active: true;
     private property <length> titlebar-height:
         root.custom-titlebar && !root.gallery-fullscreen ? LinuxTitlebarStyle.height : 0px;
-    out property <length> minimum-window-width: root.host-only-mode ? 440px : 640px;
+    out property <length> minimum-window-width: root.host-only-mode ? 440px : 860px;
     out property <length> minimum-window-height:
         (root.host-only-mode ? 442px + config-notice.height
-            : (root.gallery-mode ? 448px : 546px + config-notice.height)) + root.titlebar-height;
+            : (root.gallery-mode ? 448px : 580px + config-notice.height)) + root.titlebar-height;
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
     in-out property <bool> controller-panel-open: false;
@@ -1529,42 +1592,147 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
             }
-            if !root.host-only-mode: Rectangle {
-                x: parent.width - self.width - 14px;
-                y: (parent.height - self.height) / 2;
-                width: ab-btn-layout.preferred-width + 24px;
+            if !root.host-only-mode: HorizontalLayout {
+                x: parent.width - self.preferred-width - 14px;
+                y: (parent.height - 34px) / 2;
                 height: 34px;
-                border-radius: 17px;
-                background: ab-touch.pressed ? #d3e7ff : ab-touch.has-hover ? #e3f0ff : #eff6ff;
-                border-width: 1px;
-                border-color: root.account-logged-in ? #86efac : #93c5fd;
-                ab-btn-layout := HorizontalLayout {
-                    x: 12px;
-                    spacing: 7px;
-                    Rectangle {
-                        width: 8px; height: 8px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: root.account-logged-in ? #16a34a : #0077cc;
-                    }
-                    Text {
-                        text: root.account-logged-in
-                            ? root.account-user-label + " · Libreta"
-                            : "Iniciar sesión · Libreta";
-                        color: #005b9e;
+                spacing: 8px;
+
+                Rectangle {
+                    width: rc-tab-label.preferred-width + 26px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: !root.address-book-open
+                        ? #0077cc
+                        : rc-tab-touch.has-hover ? #e3f0ff : #f1f5f9;
+                    border-width: 1px;
+                    border-color: !root.address-book-open ? #0066b3 : #cbd5e1;
+                    rc-tab-label := Text {
+                        text: "Control remoto";
+                        color: !root.address-book-open ? white : #1e293b;
                         font-size: 12px;
                         font-weight: 600;
+                        horizontal-alignment: center;
                         vertical-alignment: center;
                     }
+                    rc-tab-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.address-book-open = false; }
+                    }
                 }
-                ab-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-address-book(); }
+
+                Rectangle {
+                    width: ab-btn-layout.preferred-width + 24px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: root.address-book-open
+                        ? #0077cc
+                        : ab-touch.pressed ? #d3e7ff : ab-touch.has-hover ? #e3f0ff : #eff6ff;
+                    border-width: 1px;
+                    border-color: root.address-book-open
+                        ? #0066b3
+                        : (root.account-logged-in ? #86efac : #93c5fd);
+                    ab-btn-layout := HorizontalLayout {
+                        x: 12px;
+                        spacing: 7px;
+                        Rectangle {
+                            width: 8px; height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: root.account-logged-in
+                                ? (root.address-book-open ? #86efac : #16a34a)
+                                : (root.address-book-open ? white : #0077cc);
+                        }
+                        Text {
+                            text: root.account-logged-in
+                                ? root.account-user-label + " · Libreta"
+                                : "Iniciar sesión · Libreta";
+                            color: root.address-book-open ? white : #005b9e;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ab-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.address-book-open = true;
+                            root.open-address-book();
+                        }
+                    }
                 }
             }
         }
+        // Integrated Address Book embedded inside MainWindow (no separate window).
+        if !root.host-only-mode && root.address-book-open: AddressBookPanel {
+            x: 20px;
+            y: 114px;
+            width: parent.width - 40px;
+            height: parent.height - 122px;
+            z: 2;
+            logged-in: root.account-logged-in;
+            busy: root.ab-busy;
+            account-username: root.ab-account-username;
+            account-display-name: root.ab-account-display-name;
+            login-username <=> root.ab-login-username;
+            login-password <=> root.ab-login-password;
+            login-error: root.ab-login-error;
+            status-text: root.ab-status-text;
+            error-text: root.ab-error-text;
+            owned-folders: root.ab-owned-folders;
+            shared-folders: root.ab-shared-folders;
+            total-device-count: root.ab-total-device-count;
+            total-online-count: root.ab-total-online-count;
+            selected-folder-id <=> root.ab-selected-folder-id;
+            selected-folder-name: root.ab-selected-folder-name;
+            selected-folder-owned: root.ab-selected-folder-owned;
+            selected-folder-can-edit: root.ab-selected-folder-can-edit;
+            selected-folder-subtitle: root.ab-selected-folder-subtitle;
+            has-editable-folders: root.ab-has-editable-folders;
+            search-query <=> root.ab-search-query;
+            devices: root.ab-devices;
+            editable-folder-names: root.ab-editable-folder-names;
+            editable-folder-ids: root.ab-editable-folder-ids;
+            folder-modal-open <=> root.ab-folder-modal-open;
+            folder-modal-id <=> root.ab-folder-modal-id;
+            folder-modal-name <=> root.ab-folder-modal-name;
+            device-modal-open <=> root.ab-device-modal-open;
+            device-modal-id <=> root.ab-device-modal-id;
+            device-modal-folder-index <=> root.ab-device-modal-folder-index;
+            device-modal-name <=> root.ab-device-modal-name;
+            device-modal-device-id <=> root.ab-device-modal-device-id;
+            device-modal-password <=> root.ab-device-modal-password;
+            device-modal-has-existing-password <=> root.ab-device-modal-has-existing-password;
+            device-modal-notes <=> root.ab-device-modal-notes;
+            share-modal-open <=> root.ab-share-modal-open;
+            share-folder-id: root.ab-share-folder-id;
+            share-folder-name: root.ab-share-folder-name;
+            share-list: root.ab-share-list;
+            available-technicians: root.ab-available-technicians;
+            share-target-username <=> root.ab-share-target-username;
+            share-can-edit <=> root.ab-share-can-edit;
+            delete-modal-open <=> root.ab-delete-modal-open;
+            delete-kind <=> root.ab-delete-kind;
+            delete-target-id <=> root.ab-delete-target-id;
+            delete-target-name <=> root.ab-delete-target-name;
+            login-submitted(u, p) => { root.ab-login-submitted(u, p); }
+            logout-requested => { root.ab-logout-requested(); }
+            refresh-requested => { root.ab-refresh-requested(); }
+            select-folder(id) => { root.ab-select-folder(id); }
+            search-changed(q) => { root.ab-search-changed(q); }
+            connect-device(id) => { root.ab-connect-device(id); }
+            save-folder(id, name) => { root.ab-save-folder(id, name); }
+            confirm-delete(kind, id) => { root.ab-confirm-delete(kind, id); }
+            open-add-device => { root.ab-open-add-device(); }
+            open-edit-device(id) => { root.ab-open-edit-device(id); }
+            save-device(row, fidx, name, did, pw, notes) => { root.ab-save-device(row, fidx, name, did, pw, notes); }
+            open-share-folder(id) => { root.ab-open-share-folder(id); }
+            share-folder-submit(fid, uname, edit) => { root.ab-share-folder-submit(fid, uname, edit); }
+            unshare-folder-submit(fid, uid) => { root.ab-unshare-folder-submit(fid, uid); }
+        }
         // Two balanced cards keep identity and connection actions distinct.
         Rectangle {
+            visible: root.host-only-mode || !root.address-book-open;
             x: 20px; y: root.host-only-mode ? 124px : 114px; width: parent.width - 40px; height: 208px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
@@ -1898,7 +2066,7 @@ export component MainWindow inherits Window {
 
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
-            visible: !root.host-only-mode;
+            visible: !root.host-only-mode && !root.address-book-open;
             y: 334px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards

@@ -301,7 +301,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"正在取消", {"正在取消", "Cancelling", "Отмена…", "正在取消", "キャンセルする", "취소 중", "Abbrechen", "Annulation", "Cancelando", "Cancelando", "İptal ediliyor", "מבטל"}},
   {"正在安装服务...", {"正在安装服务...", "Installing service...", "Установка службы...", "正在安裝服務...", "サービスをインストール中…", "서비스 설치 중...", "Dienst wird installiert...", "Installation du service...", "Instalando servicio...", "Instalando serviço...", "Hizmet kuruluyor…", "מתקין את השירות..."}},
   {"正在应用…", {"正在应用…", "Applying…", "Применение…", "正在應用…", "申請中…", "신청 중…", "Bewerbung…", "Candidature…", "Aplicando...", "Aplicando…", "Uygulanıyor…", "מחיל…"}},
-  {"正在建立对等连接...", {"正在建立对等连接...", "P2P Connecting ...", "Подключение P2P...", "正在建立對等連線...", "P2P接続中...", "P2P 연결중...", "P2P-Verbindung ...", "Connexion P2P...", "Conexión P2P...", "Conexão P2P...", "P2P bağlantısı kuruluyor…", "יוצר חיבור P2P ..."}},
+  {"正在建立对等连接...", {"正在建立对等连接...", "P2P Connecting ...", "Подключение P2P...", "正在建立對等連線...", "P2P接続中...", "P2P 연결중...", "P2P-Verbindung ...", "Connexion P2P...", "Conectando...", "Conexão P2P...", "P2P bağlantısı kuruluyor…", "יוצר חיבור P2P ..."}},
   {"正在接收", {"正在接收", "Receiving", "Получение", "正在接收", "受信中", "수신", "Empfangen", "Réception", "Recepción", "Recebendo", "Alınıyor", "מקבל"}},
   {"正在操控", {"正在操控", "Controlling", "Управление", "正在操控", "制御する", "제어", "Kontrollieren", "Contrôler", "Controlar", "Controle", "Denetleniyor", "שולט"}},
   {"正在收集候选地址...", {"正在收集候选地址...", "Gathering candidates ...", "Сбор кандидатов...", "正在收集候選地址...", "候補者を集めて…", "후보자를 모으는 중...", "Kandidaten sammeln ...", "Rassembler les candidats...", "Reuniendo candidatos...", "Reunindo candidatos...", "Aday adresler toplanıyor…", "אוסף כתובות מועמדות ..."}},
