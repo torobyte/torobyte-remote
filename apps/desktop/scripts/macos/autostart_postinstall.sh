@@ -70,4 +70,17 @@ while read -r account uid; do
         fi' sh "$executable" ||
         echo "CrossDesk will retry startup migration on the next launch for $account." >&2
 done < <(/usr/bin/dscl . -list /Users UniqueID)
+
+# Launch the installed app immediately for the active GUI console user.
+app_bundle="${executable%/Contents/MacOS/CrossDesk}"
+console_user="$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)"
+if [[ -n "$console_user" && "$console_user" != "root" && "$console_user" != "loginwindow" && -d "$app_bundle" ]]; then
+    console_uid="$(/usr/bin/id -u "$console_user" 2>/dev/null || true)"
+    if [[ -n "$console_uid" ]]; then
+        /usr/bin/pkill -x "CrossDesk" 2>/dev/null || true
+        /bin/sleep 0.4
+        /bin/launchctl asuser "$console_uid" /usr/bin/open -a "$app_bundle" 2>/dev/null || \
+            /usr/bin/sudo -n -u "$console_user" /usr/bin/open -a "$app_bundle" 2>/dev/null || true
+    fi
+fi
 exit 0

@@ -230,7 +230,7 @@ component ControlBarButton inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 24px * root.logo-scale;
             height: 24px * root.logo-scale;
-            source: @image-url("../../../resources/branding/torobyte-icon.png");
+            source: @image-url("../../../resources/branding/torobyte-icon-white.png");
             image-fit: contain;
             image-rendering: smooth;
         }
@@ -891,6 +891,7 @@ export component StreamWindow inherits Window {
     in property <image> call-local-frame;
     in property <string> call-status-text: "";
     in property <string> action-feedback-text: "";
+    in property <int> guest-limit-seconds-left: -1;
     private property <bool> reboot-confirm-armed: false;
     private property <bool> shutdown-confirm-armed: false;
     callback toggle-remote-print(bool);
@@ -2666,6 +2667,28 @@ export component StreamWindow inherits Window {
                             color: UiSurface.info-text; font-size: 10px; wrap: word-wrap;
                         }
                     }
+                }
+            }
+
+            if root.guest-limit-seconds-left >= 0: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 14px;
+                width: guest-limit-lbl.preferred-width + 24px;
+                height: 28px;
+                border-radius: 14px;
+                background: root.guest-limit-seconds-left <= 15 ? #b91c1ce8 : #071734e0;
+                border-width: 1px;
+                border-color: root.guest-limit-seconds-left <= 15 ? #fca5a5 : #38bdf888;
+                z: 11;
+                guest-limit-lbl := Text {
+                    text: root.is-english
+                        ? "Guest session limit: " + root.guest-limit-seconds-left + "s (Sign in for unlimited)"
+                        : "Sesión sin cuenta de técnico: " + root.guest-limit-seconds-left + "s restantes";
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
 

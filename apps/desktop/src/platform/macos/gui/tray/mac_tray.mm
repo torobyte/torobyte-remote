@@ -263,15 +263,20 @@ struct MacTrayImpl {
 
     [button setToolTip:NSStringFromUtf8(tooltip)];
 
-    NSData *image_data = [NSData dataWithBytes:kStatusItemSvg
-                                        length:sizeof(kStatusItemSvg)];
-    NSImage *status_icon = [[NSImage alloc] initWithData:image_data];
+    NSImage *status_icon = dock_icon ? [dock_icon copy] : nil;
+    if (!status_icon) {
+      NSData *image_data = [NSData dataWithBytes:kStatusItemSvg
+                                          length:sizeof(kStatusItemSvg)];
+      status_icon = [[NSImage alloc] initWithData:image_data];
+    }
     if (status_icon) {
-      [status_icon setTemplate:YES];
+      [status_icon setSize:NSMakeSize(18, 18)];
+      [status_icon setTemplate:NO];
+      [button setImageScaling:NSImageScaleProportionallyDown];
       [button setImage:status_icon];
       [button setImagePosition:NSImageOnly];
     } else {
-      [button setTitle:@"CD"];
+      [button setTitle:@"TB"];
     }
 
     [button setTarget:target];

@@ -1201,6 +1201,8 @@ struct GuiApplication::StreamView {
   uint64_t local_cam_seq = 0;
   uint64_t remote_cam_seq = 0;
   bool printer_queried = false;
+  std::chrono::steady_clock::time_point guest_connected_since{};
+  bool guest_limit_triggered = false;
   WindowDragState drag;
   RelativeMouseMotion game_motion;
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
@@ -2531,6 +2533,23 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       config_center_->SetFavoriteDeviceId(std::string(remote_id), favorite);
     }
     if (ui_) ui_->recent_model_signature.clear();
+  });
+  main->on_add_recent_to_addressbook([this](slint::SharedString remote_id, slint::SharedString display_name) {
+    if (!ui_) return;
+    ui_->main->set_address_book_open(true);
+    OpenAddressBookWindow();
+    if (ui_->account_session && ui_->ab_edit_folder_ids->row_count() > 0) {
+      const std::string rid(remote_id);
+      const std::string name_str(display_name);
+      ui_->main->set_ab_device_modal_id(0);
+      ui_->main->set_ab_device_modal_folder_index(0);
+      ui_->main->set_ab_device_modal_name(UiText(name_str.empty() ? FormatPeerId(rid.c_str()) : name_str));
+      ui_->main->set_ab_device_modal_device_id(UiText(FormatPeerId(rid.c_str())));
+      ui_->main->set_ab_device_modal_password("");
+      ui_->main->set_ab_device_modal_has_existing_password(false);
+      ui_->main->set_ab_device_modal_notes("");
+      ui_->main->set_ab_device_modal_open(true);
+    }
   });
   main->on_install_local_remote_printer([this] {
     if (!ui_ || ui_->local_printer_installing.exchange(true)) return;
@@ -6816,6 +6835,33 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (attached_now) stream->set_native_display_tabs(false);
 #endif
   const MiniRtcConnectionStatus status = props->connection_status_.load();
+  // Enforce 1-minute remote session limit when user is not signed into a technician account.
+  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+      ui_ && !ui_->account_session.has_value()) {
+    const auto now_tp = std::chrono::steady_clock::now();
+    if (view.guest_connected_since == std::chrono::steady_clock::time_point{}) {
+      view.guest_connected_since = now_tp;
+    }
+    const int elapsed = static_cast<int>(
+        std::chrono::duration_cast<std::chrono::seconds>(now_tp - view.guest_connected_since).count());
+    const int remaining = std::max(0, 60 - elapsed);
+    stream->set_guest_limit_seconds_left(remaining);
+    if (remaining <= 0 && !view.guest_limit_triggered) {
+      view.guest_limit_triggered = true;
+      const std::string rid = props->remote_id_;
+      ui_->main->set_guest_limit_notice(UiText(
+          localization_language_index_ == 1
+              ? "Sessions without a technician account are limited to 1 minute. Sign in to Devices for unlimited remote sessions."
+              : "Las sesiones sin cuenta de técnico tienen una duración máxima de 1 minuto. Inicia sesión en Equipos para sesiones ilimitadas."));
+      slint::invoke_from_event_loop([this, rid] {
+        if (FindRemoteSession(rid)) DisconnectSession(rid);
+      });
+    }
+  } else {
+    view.guest_connected_since = {};
+    view.guest_limit_triggered = false;
+    stream->set_guest_limit_seconds_left(-1);
+  }
   SyncDisplayWindows(view);
   SyncStreamDisplayTabs(view, status == MiniRtcConnectionConnected);
   if (view.position_attempts > 0 && NativeWindowReady(stream->window())) {

@@ -491,9 +491,9 @@ export component MainWindow inherits Window {
     preferred-width: root.minimum-window-width;
     preferred-height: root.minimum-window-height;
     min-width: root.minimum-window-width;
-    max-width: root.gallery-mode ? 16384px : root.minimum-window-width;
+    max-width: root.host-only-mode ? root.minimum-window-width : 16384px;
     min-height: root.minimum-window-height;
-    max-height: root.gallery-mode ? 16384px : root.minimum-window-height;
+    max-height: root.host-only-mode ? root.minimum-window-height : 16384px;
     no-frame: root.custom-titlebar;
     background: root.custom-titlebar ? transparent : WorkbenchStyle.canvas;
     default-font-size: ImGuiFontStyle.base;
@@ -905,7 +905,9 @@ export component MainWindow inherits Window {
     in property <[RecentConnection]> recent-connections;
     in-out property <bool> recent-incoming: false;
     in-out property <bool> recent-favorites-only: false;
+    in-out property <string> guest-limit-notice: "";
     callback toggle-recent-favorite(string, bool);
+    callback add-recent-to-addressbook(string, string);
     callback recent-direction-selected();
     function select-history-direction(incoming: bool) {
         if root.recent-incoming != incoming {
@@ -1576,32 +1578,7 @@ export component MainWindow inherits Window {
             z: 8;
             clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
         }
-        if !root.gallery-mode && root.announcement-unread > 0: FlatSurface {
-            x: menu-button.x + menu-button.width - self.width + 4px;
-            y: menu-button.y - 1px;
-            width: max(16px, unread-badge-label.preferred-width + 8px);
-            height: 16px;
-            border-radius: 8px;
-            outline-color: UiSurface.edge;
-            background: #d92d20;
-            z: 9;
-            accessible-role: button;
-            accessible-label: MessageStrings.messages + " · " + MessageStrings.unread + " " + root.announcement-unread;
-            accessible-action-default => { root.menu-open = !root.menu-open; }
-            unread-badge-label := Text {
-                text: root.announcement-unread-label;
-                color: white;
-                font-size: 10px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                accessible-role: none;
-            }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.gallery-action("release", ""); root.menu-open = !root.menu-open; }
-            }
-        }
+        // (Admin announcement unread badge removed per user preference)
 
         // Deep-navy Torobyte brand sidebar (matching mockup 1) with HD logo, nav & mascot
         if !root.gallery-mode && !root.host-only-mode: Rectangle {
@@ -1624,7 +1601,7 @@ export component MainWindow inherits Window {
                     Image {
                         y: (parent.height - 40px) / 2;
                         width: 40px; height: 40px;
-                        source: @image-url("../../../resources/branding/torobyte-icon.png");
+                        source: @image-url("../../../resources/branding/torobyte-icon-white.png");
                         image-fit: contain;
                         image-rendering: smooth;
                         accessible-role: none;
@@ -1798,6 +1775,42 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // Nav: Buscar actualizaciones (prominent & always accessible)
+                Rectangle {
+                    height: 36px; border-radius: 10px;
+                    background: root.update-available
+                        ? (nav-upd-t.has-hover ? #0369a1 : #0284c755)
+                        : (nav-upd-t.has-hover ? #ffffff14 : #ffffff08);
+                    border-width: 1px;
+                    border-color: root.update-available ? #38bdf8 : #ffffff18;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 8px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.circle-arrow-up;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: root.update-available ? #38bdf8 : #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.update-available
+                                ? (root.is-english ? "Update available!" : "¡Nueva versión!")
+                                : (root.is-english ? "Check updates" : "Actualizar app");
+                            color: root.update-available ? white : #dbeafe;
+                            font-size: 12px; font-weight: root.update-available ? 700 : 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                    nav-upd-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.check-for-updates();
+                            root.about-open = true;
+                        }
+                    }
+                }
+
                 // Flexible spacer + crisp HD Torobyte Robot Mascot at bottom
                 Rectangle { vertical-stretch: 1; background: transparent; }
 
@@ -1836,7 +1849,9 @@ export component MainWindow inherits Window {
                 Image {
                     y: (parent.height - 42px) / 2;
                     width: 42px; height: 42px;
-                    source: @image-url("../../../resources/branding/torobyte-icon.png");
+                    source: UiSurface.dark-mode
+                        ? @image-url("../../../resources/branding/torobyte-icon-white.png")
+                        : @image-url("../../../resources/branding/torobyte-icon.png");
                     image-fit: contain;
                     image-rendering: smooth;
                     accessible-role: none;
@@ -2463,7 +2478,7 @@ export component MainWindow inherits Window {
                 x: 20px;
                 y: 36px;
                 width: parent.width - 40px;
-                height: 142px;
+                height: max(142px, parent.height - 44px);
                 // A flat surface groups the cards and their scrollbar.
                 background: root.recent-connections.length > 0 ? WorkbenchStyle.field-surface : transparent;
                 outline-enabled: root.recent-connections.length > 0;
@@ -2584,7 +2599,7 @@ export component MainWindow inherits Window {
                                     vertical-alignment: center; overflow: elide;
                                 }
                                 if !connection.incoming: Rectangle {
-                                    x: parent.width - 30px; y: 6px;
+                                    x: parent.width - 62px; y: 8px;
                                     width: 24px; height: 24px; border-radius: 12px;
                                     background: UiSurface.dark-mode ? #0f172ae0 : #ffffffe8;
                                     z: 4;
@@ -2704,6 +2719,7 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
                                 private property <[GalleryMenuItem]> outgoing-actions: [
+                                    {label: root.is-english ? "Save to Devices" : "Guardar en Equipos", enabled: !connection.lan},
                                     {label: GalleryStrings.texts[35], enabled: true},
                                     {label: GalleryStrings.texts[30], enabled: !connection.lan},
                                     {label: GalleryStrings.texts[251], enabled: true},
@@ -2713,14 +2729,17 @@ export component MainWindow inherits Window {
                                     {label: GalleryStrings.texts[95], enabled: true},
                                 ];
                                 items: connection.incoming ? self.incoming-actions : self.outgoing-actions;
-                                item-icons: [FontAwesomeIcons.pen,
-                                    connection.incoming ? FontAwesomeIcons.trash-can : FontAwesomeIcons.tags,
-                                    FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.trash-can];
-                                destructive-index: connection.incoming ? 1 : 4;
+                                item-icons: connection.incoming
+                                    ? [FontAwesomeIcons.pen, FontAwesomeIcons.trash-can]
+                                    : [FontAwesomeIcons.star, FontAwesomeIcons.pen, FontAwesomeIcons.tags,
+                                       FontAwesomeIcons.key, FontAwesomeIcons.lock, FontAwesomeIcons.trash-can];
+                                destructive-index: connection.incoming ? 1 : 5;
                                 opened => { root.recent-tooltip-visible = false; root.copy-feedback = CopyFeedback.idle; }
                                 selected(action) => {
                                     root.copy-feedback = CopyFeedback.idle;
-                                    if action == 0 {
+                                    if !connection.incoming && action == 0 {
+                                        root.add-recent-to-addressbook(connection.remote-id, connection.display-name);
+                                    } else if (connection.incoming && action == 0) || (!connection.incoming && action == 1) {
                                         root.alias-remote-id = connection.remote-id;
                                         root.alias-input = connection.display-name;
                                         root.alias-open = true;
@@ -2728,11 +2747,11 @@ export component MainWindow inherits Window {
                                         root.delete-remote-id = connection.remote-id;
                                         root.delete-from-gallery = false;
                                         root.delete-open = true;
-                                    } else if (action == 2 || action == 3) && !connection.incoming {
-                                        root.edit-lock-password = action == 3;
+                                    } else if (action == 3 || action == 4) && !connection.incoming {
+                                        root.edit-lock-password = action == 4;
                                         root.password-device-name = connection.display-name;
                                         root.password-device-id = connection.remote-id;
-                                    } else if action == 1 && !connection.incoming {
+                                    } else if action == 2 && !connection.incoming {
                                         root.open-device-groups(connection.remote-id, connection.display-name, connection.endpoint);
                                     }
                                 }
@@ -3086,13 +3105,12 @@ export component MainWindow inherits Window {
         init => { self.focus(); }
     }
 
-    // Expand downward from the application toolbar.
+    // Expand downward from the application toolbar (clean: Settings, Check Updates, About).
     if !root.gallery-mode && root.menu-open: FlatSurface {
         x: menu-button.x + menu-button.width - self.width;
         y: menu-button.y + menu-button.height + 6px;
-        width: max(128px, max(menu-feedback-label.preferred-width, menu-settings-label.preferred-width,
-                   menu-about-label.preferred-width, menu-messages-label.preferred-width
-                   + (root.announcement-unread > 0 ? menu-message-badge.width + 8px : 0px)) + 28px);
+        width: max(164px, max(menu-settings-label.preferred-width, menu-update-label.preferred-width,
+                   menu-about-label.preferred-width) + 28px);
         height: application-menu-content.preferred-height;
         background: WorkbenchStyle.surface;
         outline-color: UiSurface.edge;
@@ -3133,45 +3151,24 @@ export component MainWindow inherits Window {
                     outline-color: UiSurface.separator;
                 }
             }
-            menu-messages := Rectangle {
+            menu-update := Rectangle {
                 height: 30px;
-                background: messages-touch.pressed ? WorkbenchStyle.pressed-surface
-                          : messages-touch.has-hover ? WorkbenchStyle.hover-surface : transparent;
+                background: upd-touch.pressed ? WorkbenchStyle.pressed-surface
+                          : upd-touch.has-hover ? WorkbenchStyle.hover-surface : transparent;
                 border-radius: UiRadius.control;
                 animate background { duration: 120ms; }
-                accessible-role: button;
-                accessible-label: MessageStrings.messages + (root.announcement-unread > 0 ? " · " + MessageStrings.unread + " " + root.announcement-unread : "");
-                accessible-action-default => { messages-touch.clicked(); }
-                menu-messages-label := Text {
-                    x: 8px;
-                    height: parent.height;
-                    text: MessageStrings.messages;
+                menu-update-label := Text {
+                    x: 8px; height: parent.height;
+                    text: root.is-english ? "Check for updates" : "Buscar actualizaciones";
                     color: WorkbenchStyle.text; font-size: 12px;
                     vertical-alignment: center;
-                    accessible-role: none;
                 }
-                menu-message-badge := Rectangle {
-                    visible: root.announcement-unread > 0;
-                    x: parent.width - self.width - 7px;
-                    y: (parent.height - self.height) / 2;
-                    width: max(18px, menu-message-count.preferred-width + 10px);
-                    height: 18px;
-                    border-radius: 9px;
-                    background: UiSurface.error-bg;
-                    accessible-role: none;
-                    menu-message-count := Text {
-                        text: root.announcement-unread-label;
-                        font-size: 10px; font-weight: 600; color: UiSurface.error-text;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        accessible-role: none;
-                    }
-                }
-                messages-touch := TouchArea {
+                upd-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
                         root.menu-open = false;
-                        root.messages-open = true;
-                        root.refresh-announcements();
+                        root.check-for-updates();
+                        root.about-open = true;
                     }
                 }
             }
@@ -3206,32 +3203,45 @@ export component MainWindow inherits Window {
                     clicked => { root.menu-open = false; root.about-open = true; }
                 }
             }
-            Rectangle {
-                height: 7px;
-                SurfaceSeparator {
-                    x: 8px; y: 3px; width: parent.width - 16px; height: 1px;
-                    outline-color: UiSurface.separator;
+        }
+    }
+
+    if root.guest-limit-notice != "": Rectangle {
+        background: #00000055;
+        z: 45;
+        TouchArea { clicked => { root.guest-limit-notice = ""; } }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 390px;
+            height: gl-box.preferred-height;
+            gl-box := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Text {
+                    text: root.is-english ? "Free Session Limit Reached" : "Límite de sesión gratuita alcanzado";
+                    color: UiSurface.text-strong;
+                    font-size: 15px; font-weight: 700;
                 }
-            }
-            Rectangle {
-                height: 30px;
-                background: feedback-touch.pressed ? WorkbenchStyle.pressed-surface
-                          : feedback-touch.has-hover ? WorkbenchStyle.hover-surface : transparent;
-                border-radius: UiRadius.control;
-                animate background { duration: 120ms; }
-                accessible-role: button;
-                accessible-label: FeedbackStrings.title;
-                accessible-action-default => { feedback-touch.clicked(); }
-                menu-feedback-label := Text {
-                    x: 8px; height: parent.height;
-                    text: FeedbackStrings.title;
-                    color: WorkbenchStyle.text; font-size: 12px;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                Text {
+                    text: root.guest-limit-notice;
+                    color: UiSurface.text-secondary;
+                    font-size: 12px; wrap: word-wrap;
                 }
-                feedback-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.menu-open = false; root.feedback-open = true; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    SecondaryButton {
+                        text: root.is-english ? "Close" : "Cerrar";
+                        clicked => { root.guest-limit-notice = ""; }
+                    }
+                    PrimaryButton {
+                        text: root.is-english ? "Sign in (Devices)" : "Iniciar sesión en Equipos";
+                        clicked => {
+                            root.guest-limit-notice = "";
+                            root.address-book-open = true;
+                            root.open-address-book();
+                        }
+                    }
                 }
             }
         }
