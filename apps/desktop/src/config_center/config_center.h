@@ -114,6 +114,7 @@ class ConfigCenter {
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
   int SetFileTransferSavePath(const std::string& path);
+  int SetHasPersonalPassword(bool enabled);
 
   // read config
 
@@ -173,6 +174,7 @@ class ConfigCenter {
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
   std::string GetFileTransferSavePath() const;
+  bool HasPersonalPassword() const { return has_personal_password_.load(); }
 
   int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
@@ -243,6 +245,7 @@ class ConfigCenter {
   bool portable_service_prompt_suppressed_ = false;
   std::string last_presented_release_;
   std::string file_transfer_save_path_ = "";
+  std::atomic<bool> has_personal_password_{false};
 };
 }  // namespace crossdesk
 #endif

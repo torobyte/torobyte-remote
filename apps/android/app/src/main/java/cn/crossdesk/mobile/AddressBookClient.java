@@ -1,0 +1,521 @@
+package cn.crossdesk.mobile;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** HTTPS client for Torobyte Remote synced technician address book (/api/account/*). */
+final class AddressBookClient {
+    static final class User {
+        final long id;
+        final String username;
+        final String displayName;
+        User(long id, String username, String displayName) {
+            this.id = id;
+            this.username = username == null ? "" : username;
+            this.displayName = displayName == null ? "" : displayName;
+        }
+        String label() {
+            return displayName.isEmpty() ? username : displayName + " (@" + username + ")";
+        }
+    }
+
+    static final class Share {
+        final long userId;
+        final String username;
+        final String displayName;
+        final String permission;
+        Share(long userId, String username, String displayName, String permission) {
+            this.userId = userId;
+            this.username = username == null ? "" : username;
+            this.displayName = displayName == null ? "" : displayName;
+            this.permission = permission == null ? "view" : permission;
+        }
+    }
+
+    static final class Device {
+        final long id;
+        final long folderId;
+        final String folderName;
+        final String name;
+        final String deviceId;
+        final String password;
+        final boolean hasPassword;
+        final boolean online;
+        final String notes;
+        final boolean canEdit;
+        Device(long id, long folderId, String folderName, String name, String deviceId,
+               String password, boolean hasPassword, boolean online, String notes, boolean canEdit) {
+            this.id = id;
+            this.folderId = folderId;
+            this.folderName = folderName == null ? "" : folderName;
+            this.name = name == null ? "" : name;
+            this.deviceId = deviceId == null ? "" : deviceId;
+            this.password = password == null ? "" : password;
+            this.hasPassword = hasPassword;
+            this.online = online;
+            this.notes = notes == null ? "" : notes;
+            this.canEdit = canEdit;
+        }
+    }
+
+    static final class Folder {
+        final long id;
+        final String name;
+        final boolean owned;
+        final String permission;
+        final String ownerUsername;
+        final String ownerDisplayName;
+        final List<Device> devices;
+        final List<Share> shares;
+        Folder(long id, String name, boolean owned, String permission,
+               String ownerUsername, String ownerDisplayName,
+               List<Device> devices, List<Share> shares) {
+            this.id = id;
+            this.name = name == null ? "" : name;
+            this.owned = owned;
+            this.permission = permission == null ? "view" : permission;
+            this.ownerUsername = ownerUsername == null ? "" : ownerUsername;
+            this.ownerDisplayName = ownerDisplayName == null ? "" : ownerDisplayName;
+            this.devices = devices;
+            this.shares = shares;
+        }
+        boolean canEdit() { return owned || "edit".equals(permission); }
+        int onlineCount() {
+            int count = 0;
+            for (Device d : devices) if (d.online) count++;
+            return count;
+        }
+    }
+
+    static final class Snapshot {
+        final User user;
+        final List<Folder> folders;
+        final List<User> technicians;
+        Snapshot(User user, List<Folder> folders, List<User> technicians) {
+            this.user = user;
+            this.folders = folders;
+            this.technicians = technicians;
+        }
+    }
+
+    interface Callback<T> {
+        void onSuccess(T result);
+        void onError(String message, boolean unauthorized);
+    }
+
+    private final SecretStore secrets;
+    private final SharedPreferences prefs;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile String host;
+    private volatile int port;
+    private volatile String token = "";
+    private volatile User currentUser;
+
+    AddressBookClient(Context context, String host, int port) {
+        this.secrets = new SecretStore(context);
+        this.prefs = context.getSharedPreferences("addressbook", Context.MODE_PRIVATE);
+        setServer(host, port);
+    }
+
+    void setServer(String host, int port) {
+        this.host = (host == null || host.trim().isEmpty()) ? "remoto.torobyte.com" : host.trim();
+        this.port = port > 0 ? port : 9099;
+        loadSession();
+    }
+
+    private String serverScope() { return host + ":" + port; }
+    private String tokenKey() { return "account_token:" + serverScope(); }
+
+    private void loadSession() {
+        String savedToken = "";
+        try {
+            savedToken = secrets.get(tokenKey());
+        } catch (Exception ignored) {
+            secrets.remove(tokenKey());
+        }
+        this.token = savedToken == null ? "" : savedToken;
+        if (this.token.isEmpty()) {
+            this.currentUser = null;
+        } else {
+            String username = prefs.getString("user:" + serverScope(), "");
+            String display = prefs.getString("display:" + serverScope(), "");
+            long uid = prefs.getLong("uid:" + serverScope(), 0);
+            this.currentUser = username.isEmpty() ? null : new User(uid, username, display);
+        }
+    }
+
+    private void saveSession(String newToken, User user) {
+        this.token = newToken == null ? "" : newToken;
+        this.currentUser = user;
+        if (this.token.isEmpty()) {
+            secrets.remove(tokenKey());
+            prefs.edit()
+                    .remove("user:" + serverScope())
+                    .remove("display:" + serverScope())
+                    .remove("uid:" + serverScope())
+                    .apply();
+            return;
+        }
+        try {
+            secrets.put(tokenKey(), this.token);
+        } catch (Exception ignored) {}
+        if (user != null) {
+            prefs.edit()
+                    .putString("user:" + serverScope(), user.username)
+                    .putString("display:" + serverScope(), user.displayName)
+                    .putLong("uid:" + serverScope(), user.id)
+                    .apply();
+        }
+    }
+
+    boolean isLoggedIn() { return token != null && !token.isEmpty(); }
+    User getCurrentUser() { return currentUser; }
+
+    void login(String username, String password, Callback<User> cb) {
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("username", username.trim());
+                body.put("password", password);
+                ApiResult res = request("POST", "/api/account/login", body.toString(), false);
+                if (!res.ok) {
+                    postError(cb, translateError(res.errorCode), false);
+                    return;
+                }
+                String tok = res.json.optString("token", "");
+                JSONObject u = res.json.optJSONObject("user");
+                User user = u == null ? new User(0, username.trim(), "")
+                        : new User(u.optLong("id", 0), u.optString("username", username.trim()),
+                                u.optString("display_name", ""));
+                if (tok.isEmpty()) {
+                    postError(cb, translateError("invalid_credentials"), false);
+                    return;
+                }
+                saveSession(tok, user);
+                mainHandler.post(() -> cb.onSuccess(user));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    void logout(Runnable done) {
+        final String currentToken = this.token;
+        saveSession("", null);
+        executor.execute(() -> {
+            if (currentToken != null && !currentToken.isEmpty()) {
+                try {
+                    requestWithToken("POST", "/api/account/logout", "{}", currentToken);
+                } catch (Exception ignored) {}
+            }
+            if (done != null) mainHandler.post(done);
+        });
+    }
+
+    void fetchAll(Callback<Snapshot> cb) {
+        executor.execute(() -> {
+            try {
+                ApiResult ab = request("GET", "/api/account/addressbook", null, true);
+                if (!ab.ok) {
+                    if (ab.status == 401) saveSession("", null);
+                    postError(cb, translateError(ab.errorCode), ab.status == 401);
+                    return;
+                }
+                User user = currentUser;
+                JSONObject u = ab.json.optJSONObject("user");
+                if (u != null) {
+                    user = new User(u.optLong("id", 0), u.optString("username", ""),
+                            u.optString("display_name", ""));
+                    saveSession(this.token, user);
+                }
+                List<Folder> folders = parseFolders(ab.json.optJSONArray("folders"));
+
+                List<User> techs = new ArrayList<>();
+                try {
+                    ApiResult usersRes = request("GET", "/api/account/users", null, true);
+                    if (usersRes.ok) {
+                        JSONArray arr = usersRes.json.optJSONArray("users");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject item = arr.optJSONObject(i);
+                                if (item == null) continue;
+                                techs.add(new User(item.optLong("id", 0),
+                                        item.optString("username", ""),
+                                        item.optString("display_name", "")));
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+
+                final Snapshot snapshot = new Snapshot(user, folders, techs);
+                mainHandler.post(() -> cb.onSuccess(snapshot));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    void createFolder(String name, Callback<Long> cb) {
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("name", name.trim());
+                ApiResult res = request("POST", "/api/account/folders", body.toString(), true);
+                if (!res.ok) {
+                    if (res.status == 401) saveSession("", null);
+                    postError(cb, translateError(res.errorCode), res.status == 401);
+                    return;
+                }
+                long id = res.json.optLong("id", 0);
+                mainHandler.post(() -> cb.onSuccess(id));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    void renameFolder(long folderId, String name, Callback<Boolean> cb) {
+        postJson("/api/account/folders/" + folderId + "/rename", jsonOf("name", name.trim()), cb);
+    }
+
+    void deleteFolder(long folderId, Callback<Boolean> cb) {
+        postJson("/api/account/folders/" + folderId + "/delete", "{}", cb);
+    }
+
+    void addShare(long folderId, String username, String permission, Callback<Boolean> cb) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("username", username.trim());
+            body.put("permission", permission);
+            postJson("/api/account/folders/" + folderId + "/shares", body.toString(), cb);
+        } catch (Exception e) {
+            postError(cb, translateError("error"), false);
+        }
+    }
+
+    void removeShare(long folderId, long userId, Callback<Boolean> cb) {
+        postJson("/api/account/folders/" + folderId + "/shares/" + userId + "/delete", "{}", cb);
+    }
+
+    void saveDevice(long rowId, long folderId, String name, String deviceId,
+                    String password, boolean keepPassword, String notes, Callback<Boolean> cb) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("folder_id", folderId);
+            body.put("name", name.trim());
+            body.put("device_id", deviceId.replaceAll("[^0-9]", ""));
+            body.put("password", password == null ? "" : password);
+            body.put("keep_password", keepPassword);
+            body.put("notes", notes == null ? "" : notes.trim());
+            String path = rowId > 0 ? "/api/account/devices/" + rowId + "/update" : "/api/account/devices";
+            postJson(path, body.toString(), cb);
+        } catch (Exception e) {
+            postError(cb, translateError("error"), false);
+        }
+    }
+
+    void deleteDevice(long rowId, Callback<Boolean> cb) {
+        postJson("/api/account/devices/" + rowId + "/delete", "{}", cb);
+    }
+
+    private void postJson(String path, String jsonBody, Callback<Boolean> cb) {
+        executor.execute(() -> {
+            try {
+                ApiResult res = request("POST", path, jsonBody, true);
+                if (!res.ok) {
+                    if (res.status == 401) saveSession("", null);
+                    postError(cb, translateError(res.errorCode), res.status == 401);
+                    return;
+                }
+                mainHandler.post(() -> cb.onSuccess(true));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    private static String jsonOf(String key, String value) {
+        try {
+            return new JSONObject().put(key, value).toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private <T> void postError(Callback<T> cb, String message, boolean unauthorized) {
+        mainHandler.post(() -> cb.onError(message, unauthorized));
+    }
+
+    private List<Folder> parseFolders(JSONArray arr) {
+        List<Folder> folders = new ArrayList<>();
+        if (arr == null) return folders;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject f = arr.optJSONObject(i);
+            if (f == null) continue;
+            long fid = f.optLong("id", 0);
+            String fname = f.optString("name", "");
+            boolean owned = f.optBoolean("owned", false);
+            String perm = f.optString("permission", owned ? "edit" : "view");
+            boolean canEdit = owned || "edit".equals(perm);
+            List<Device> devices = new ArrayList<>();
+            JSONArray dArr = f.optJSONArray("devices");
+            if (dArr != null) {
+                for (int j = 0; j < dArr.length(); j++) {
+                    JSONObject d = dArr.optJSONObject(j);
+                    if (d == null) continue;
+                    devices.add(new Device(
+                            d.optLong("id", 0),
+                            d.optLong("folder_id", fid),
+                            fname,
+                            d.optString("name", ""),
+                            d.optString("device_id", ""),
+                            d.optString("password", ""),
+                            d.optBoolean("has_password", false),
+                            d.optBoolean("online", false),
+                            d.optString("notes", ""),
+                            canEdit));
+                }
+            }
+            List<Share> shares = new ArrayList<>();
+            JSONArray sArr = f.optJSONArray("shares");
+            if (sArr != null) {
+                for (int j = 0; j < sArr.length(); j++) {
+                    JSONObject s = sArr.optJSONObject(j);
+                    if (s == null) continue;
+                    shares.add(new Share(
+                            s.optLong("user_id", 0),
+                            s.optString("username", ""),
+                            s.optString("display_name", ""),
+                            s.optString("permission", "view")));
+                }
+            }
+            folders.add(new Folder(fid, fname, owned, perm,
+                    f.optString("owner_username", ""),
+                    f.optString("owner_display_name", ""),
+                    devices, shares));
+        }
+        return folders;
+    }
+
+    private static final class ApiResult {
+        final boolean ok;
+        final int status;
+        final JSONObject json;
+        final String errorCode;
+        ApiResult(boolean ok, int status, JSONObject json, String errorCode) {
+            this.ok = ok;
+            this.status = status;
+            this.json = json;
+            this.errorCode = errorCode;
+        }
+    }
+
+    private ApiResult request(String method, String path, String body, boolean auth) throws Exception {
+        return requestWithToken(method, path, body, auth ? this.token : "");
+    }
+
+    private ApiResult requestWithToken(String method, String path, String body, String authToken) throws Exception {
+        String primaryUrl = "https://" + host + path;
+        try {
+            return executeHttp(primaryUrl, method, body, authToken);
+        } catch (Exception primaryError) {
+            if (port > 0 && port != 443) {
+                String fallbackUrl = "https://" + host + ":" + port + path;
+                return executeHttp(fallbackUrl, method, body, authToken);
+            }
+            throw primaryError;
+        }
+    }
+
+    private ApiResult executeHttp(String urlStr, String method, String body, String authToken) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        conn.setUseCaches(false);
+        conn.setRequestProperty("Accept", "application/json");
+        if (authToken != null && !authToken.isEmpty()) {
+            conn.setRequestProperty("Authorization", "Bearer " + authToken);
+        }
+        if (body != null) {
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(bytes);
+            }
+        }
+        int status = conn.getResponseCode();
+        InputStream stream = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (stream != null) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line);
+            }
+        }
+        conn.disconnect();
+        JSONObject json = new JSONObject();
+        try {
+            if (sb.length() > 0) json = new JSONObject(sb.toString());
+        } catch (Exception ignored) {}
+        boolean ok = status >= 200 && status < 300;
+        String err = json.optString("error", status == 401 ? "unauthorized" : "http_" + status);
+        return new ApiResult(ok, status, json, err);
+    }
+
+    private static String networkErrorMessage() {
+        return L10n.isEnglish()
+                ? "Could not connect to the server. Check your internet connection."
+                : "No se pudo conectar con el servidor. Verifica tu conexión a internet.";
+    }
+
+    private static String translateError(String code) {
+        if (L10n.isEnglish()) {
+            switch (code == null ? "" : code) {
+                case "invalid_credentials": return "Invalid username or password.";
+                case "account_disabled": return "This account is disabled.";
+                case "too_many_attempts": return "Too many failed attempts. Please wait a few minutes.";
+                case "unauthorized": return "Your session expired. Please sign in again.";
+                case "forbidden": return "You do not have permission to edit this company.";
+                case "user_not_found": return "No active technician was found with that username.";
+                case "cannot_share_with_self": return "You cannot share a company with yourself.";
+                case "invalid_folder_name": return "Enter a valid company name.";
+                case "invalid_device_name": return "Enter a valid device name.";
+                case "invalid_device_id": return "The device ID must have 9 digits.";
+                case "invalid_device_password": return "Password can be up to 32 characters.";
+                default: return "Operation failed (" + code + ").";
+            }
+        }
+        switch (code == null ? "" : code) {
+            case "invalid_credentials": return "Usuario o contraseña incorrectos.";
+            case "account_disabled": return "Esta cuenta está deshabilitada.";
+            case "too_many_attempts": return "Demasiados intentos fallidos. Espera unos minutos.";
+            case "unauthorized": return "Tu sesión expiró. Vuelve a iniciar sesión.";
+            case "forbidden": return "No tienes permisos para modificar esta empresa.";
+            case "user_not_found": return "No se encontró un técnico activo con ese usuario.";
+            case "cannot_share_with_self": return "No puedes compartir una empresa contigo mismo.";
+            case "invalid_folder_name": return "Ingresa un nombre válido para la empresa.";
+            case "invalid_device_name": return "Ingresa un nombre válido para el equipo.";
+            case "invalid_device_id": return "El ID del equipo debe tener 9 dígitos.";
+            case "invalid_device_password": return "La contraseña del equipo puede tener hasta 32 caracteres.";
+            default: return "No se pudo completar la operación (" + code + ").";
+        }
+    }
+}

@@ -868,6 +868,9 @@ export component MainWindow inherits Window {
     in-out property <string> remote-id-input: "";
     in property <bool> password-visible: false;
     in property <bool> password-change-pending: false;
+    in property <bool> has-personal-password: false;
+    in property <bool> personal-password-pending: false;
+    in property <bool> is-english: false;
     in property <HostPresence> host-presence: unused;
     in property <bool> signal-connected: false;
     in property <bool> identity-rejected;
@@ -1083,6 +1086,7 @@ export component MainWindow inherits Window {
     callback toggle-password-visibility;
     callback refresh-password;
     callback reset-password(string) -> bool;
+    callback set-personal-password(string) -> bool;
     callback format-remote-id(string) -> string;
     callback connect-requested(string);
     callback recent-connect(string);
@@ -1944,10 +1948,30 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     x: local-address-field.x; width: local-address-field.width;
                     y: local-address-field.y + local-address-field.height + 2px; height: 24px;
-                    spacing: 2px; z: 1;
+                    spacing: 4px; z: 1;
                     Text {
-                        text: UiStrings.password; font-size: 12px; color: WorkbenchStyle.muted-text;
+                        text: root.lan-mode ? UiStrings.password
+                            : (root.is-english ? "Random password" : "Contraseña aleatoria");
+                        font-size: 12px; color: WorkbenchStyle.muted-text;
                         vertical-alignment: center; horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if !root.lan-mode && root.has-personal-password: Rectangle {
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+                        width: personal-badge-txt.preferred-width + 12px;
+                        border-radius: 9px;
+                        background: #dcfce7;
+                        border-width: 1px;
+                        border-color: #86efac;
+                        personal-badge-txt := Text {
+                            text: root.is-english ? "Personal" : "Personal";
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: #166534;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
                     WorkbenchButton {
                         width: 28px; height: parent.height; quiet: true;
@@ -1964,8 +1988,9 @@ export component MainWindow inherits Window {
                     WorkbenchButton {
                         width: 28px; height: parent.height; quiet: true;
                         icon: FontAwesomeIcons.pen;
-                        tooltip: GalleryStrings.texts[82];
-                        enabled: root.lan-mode ? !root.lan-password-pending : !root.password-change-pending;
+                        tooltip: root.lan-mode ? GalleryStrings.texts[82]
+                            : (root.is-english ? "Set personal password" : "Configurar contraseña personal");
+                        enabled: root.lan-mode ? !root.lan-password-pending : !root.personal-password-pending;
                         clicked => { root.reset-password-open = true; }
                     }
                 }
@@ -2928,7 +2953,7 @@ export component MainWindow inherits Window {
         z: 30;
     }
 
-    // Reset password modal.
+    // Personal password / LAN password modal.
     if root.reset-password-open: Rectangle {
         background: #00000042;
         z: 40;
@@ -2936,15 +2961,27 @@ export component MainWindow inherits Window {
         DialogSurface {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: root.compact-language ? 260px : 320px;
+            width: root.lan-mode ? (root.compact-language ? 260px : 320px) : 360px;
             height: reset-content.preferred-height;
             reset-content := VerticalLayout {
                 padding: 24px;
-                spacing: 16px;
+                spacing: 12px;
                 Text {
-                    text: UiStrings.new-password; color: WorkbenchStyle.text;
-                    font-size: 13px; font-weight: 500; wrap: word-wrap;
+                    text: root.lan-mode
+                        ? UiStrings.new-password
+                        : (root.is-english
+                            ? "Personal password (unattended access)"
+                            : "Contraseña personal (acceso permanente)");
+                    color: WorkbenchStyle.text;
+                    font-size: 14px; font-weight: 600; wrap: word-wrap;
                     min-height: 22px; vertical-alignment: center;
+                }
+                if !root.lan-mode: Text {
+                    text: root.is-english
+                        ? "This password is saved separately. The random password will stay visible on the main screen, and both passwords will work to connect."
+                        : "Se guarda por separado. La contraseña aleatoria seguirá visible en la pantalla principal y ambas permitirán conectar a este equipo.";
+                    color: WorkbenchStyle.muted-text;
+                    font-size: 12px; wrap: word-wrap;
                 }
                 PasswordInput {
                     width: parent.width - 48px; height: 38px; text-size: 16px;
@@ -2953,19 +2990,40 @@ export component MainWindow inherits Window {
                     error: root.reset-password-invalid;
                 }
                 if root.reset-password-invalid: Text {
-                    text: UiStrings.invalid-password; color: #b42318; font-size: 12px; wrap: word-wrap;
+                    text: root.lan-mode
+                        ? UiStrings.invalid-password
+                        : (root.is-english
+                            ? "Use 6 to 32 characters without spaces."
+                            : "Usa entre 6 y 32 caracteres sin espacios.");
+                    color: #b42318; font-size: 12px; wrap: word-wrap;
                 }
                 HorizontalLayout {
-                    spacing: 12px; height: 34px;
+                    spacing: 10px; height: 34px;
                     PrimaryButton {
-                        text: UiStrings.ok; height: 34px; horizontal-stretch: 1;
-                        enabled: root.lan-mode ? !root.lan-password-pending : !root.password-change-pending;
+                        text: root.lan-mode ? UiStrings.ok : (root.is-english ? "Save" : "Guardar");
+                        height: 34px; horizontal-stretch: 1;
+                        enabled: root.lan-mode ? !root.lan-password-pending : !root.personal-password-pending;
                         clicked => {
-                            if (root.reset-password(root.new-password-input)) {
+                            let ok = root.lan-mode
+                                ? root.reset-password(root.new-password-input)
+                                : (root.new-password-input != "" && root.set-personal-password(root.new-password-input));
+                            if (ok) {
                                 root.new-password-input = "";
                                 root.reset-password-invalid = false;
                                 root.reset-password-open = false;
                             } else { root.reset-password-invalid = true; }
+                        }
+                    }
+                    if !root.lan-mode && root.has-personal-password: SecondaryButton {
+                        text: root.is-english ? "Remove" : "Quitar";
+                        height: 34px;
+                        enabled: !root.personal-password-pending;
+                        clicked => {
+                            if (root.set-personal-password("")) {
+                                root.new-password-input = "";
+                                root.reset-password-invalid = false;
+                                root.reset-password-open = false;
+                            }
                         }
                     }
                     SecondaryButton { text: UiStrings.cancel; height: 34px; horizontal-stretch: 1; clicked => { root.new-password-input = ""; root.reset-password-invalid = false; root.reset-password-open = false; } }

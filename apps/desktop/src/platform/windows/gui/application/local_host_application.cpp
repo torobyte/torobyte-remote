@@ -99,9 +99,13 @@ void GuiRuntime::PublishLocalHostStatus() {
     controllers[id] = std::move(info);
   }
   bool password_pending = false;
+  bool personal_password_pending = false;
+  bool has_personal_password = config_center_ && config_center_->HasPersonalPassword();
   {
     std::lock_guard lock(password_change_mutex_);
     password_pending = password_change_pending_ || credential_recovery_in_progress_;
+    personal_password_pending = personal_password_pending_;
+    has_personal_password = has_personal_password || has_personal_password_;
   }
   Json status{{"op", "status"}, {"online", signal_connected_.load()},
       {"identity", settings_.ActiveIdentity()}, {"self_hosted", config_center_->IsSelfHosted()},
@@ -110,7 +114,10 @@ void GuiRuntime::PublishLocalHostStatus() {
                   SDL_GetTicks() - host_capture_tick_.load() < 2000},
       {"privacy_virtual_frame", privacy_.DisplayOffFrameTime()},
       {"cursor_owned", devices_.OwnsNativeCursor()},
-      {"password_pending", password_pending}, {"identity_rejected", CanRegisterDevice()}};
+      {"password_pending", password_pending},
+      {"personal_password_pending", personal_password_pending},
+      {"has_personal_password", has_personal_password},
+      {"identity_rejected", CanRegisterDevice()}};
   // Settings/trust mutations invalidate this profile; reattachment sends a
   // full snapshot. Frequent heartbeats carry only changed large fields.
   // Do not advertise IP-only until MiniRTC has finished destroying its peers.
@@ -319,6 +326,10 @@ void GuiApplication::TickLocalHost() {
           if (!IdConnectionsAllowed()) continue;
           if (!RequestPasswordChange(message.at("password").get<std::string>()))
             error("Invalid host password");
+        } else if (op == "personal_password") {
+          if (!IdConnectionsAllowed()) continue;
+          if (!RequestPersonalPasswordChange(message.at("password").get<std::string>()))
+            error("Invalid personal password");
         } else if (op == "ip_policy") {
           const bool only = message.at("only").get<bool>();
           const auto request = message.at("request").get<uint64_t>();
@@ -511,6 +522,8 @@ void GuiApplication::TickLocalHost() {
         {
           std::lock_guard lock(password_change_mutex_);
           password_change_pending_ = status.at("password_pending");
+          personal_password_pending_ = status.value("personal_password_pending", false);
+          has_personal_password_ = status.value("has_personal_password", false);
           credential_recovery_in_progress_ = false;
           credential_recovery_attempt_pending_ = false;
         }

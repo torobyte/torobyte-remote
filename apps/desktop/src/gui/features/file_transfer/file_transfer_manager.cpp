@@ -1,4 +1,5 @@
 #include "features/file_transfer/file_transfer_manager.h"
+#include "features/remote_print/remote_print_manager.h"
 
 #include <algorithm>
 #include <limits>
@@ -110,9 +111,26 @@ bool FileTransferManager::ProcessSelectedFile(const std::string& path,
   {
     std::lock_guard lock(state.file_queue_mutex_);
     state.file_send_queue_.push({file_path, file_label, props ? props->remote_id_ : remote_id, id,
-                                requested_by_peer ? transfer_id : std::string{}});
+                                requested_by_peer ? transfer_id : std::string{}, false, false});
   }
   ProcessQueue(props);
+  return true;
+}
+
+bool FileTransferManager::SendRemotePrintFile(const std::string& path,
+    const std::string& file_label, const std::string& remote_id,
+    bool delete_after_send) {
+  if (path.empty() || stopping_ || remote_id.empty()) return false;
+  const auto file_path = PathFromUtf8(path);
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(file_path, ec)) return false;
+  const auto id = file_transfer::Session::NextFileId();
+  {
+    std::lock_guard lock(global_state_.file_queue_mutex_);
+    global_state_.file_send_queue_.push(
+        {file_path, file_label, remote_id, id, std::string{}, true, delete_after_send});
+  }
+  ProcessQueue(nullptr);
   return true;
 }
 
@@ -261,7 +279,11 @@ void FileTransferManager::ProcessQueue(std::shared_ptr<RemoteSession> props) {
       state.file_transfer_window_visible_ = false;
       state.file_sent_bytes_ = 0; state.file_total_bytes_ = 0;
       state.file_send_rate_bps_ = 0; state.current_file_id_ = 0;
-    } else state.file_transfer_window_visible_ = true;
+    } else if (!file.silent) state.file_transfer_window_visible_ = true;
+    if (file.delete_after_send) {
+      std::error_code rm_ec;
+      std::filesystem::remove(file.file_path, rm_ec);
+    }
     state.file_sending_ = false;
     // Only the worker advances the queue, after all sends for this file drained.
     ProcessQueue(props);
@@ -340,6 +362,9 @@ void FileTransferManager::UpdateReceiveProgress(
     const file_transfer::ReceiveState& progress,
     std::unordered_map<uint32_t, size_t>& notifications,
     const std::string& remote_id) {
+  if (RemotePrintManager::IsRemotePrintFile(progress.name)) {
+    return;
+  }
   using Status = FileTransferState::FileTransferStatus;
   std::lock_guard lock(received_state_.file_transfer_list_mutex_);
   auto& files = received_state_.file_transfer_list_;
@@ -413,6 +438,12 @@ std::shared_ptr<FileReceiver> FileTransferManager::ReceiverFor(
           [this, remote, notifications = std::unordered_map<uint32_t, size_t>{}]
           (const file_transfer::ReceiveState& progress) mutable {
             UpdateReceiveProgress(progress, notifications, remote);
+          });
+      entry.session->SetOnReceiveCompleted(
+          [this, remote](const std::string& name, const std::string& path) {
+            if (RemotePrintManager::IsRemotePrintFile(name)) {
+              owner_.HandleIncomingRemotePrint(remote, name, path);
+            }
           });
       entry.session->SetOnSendAck([this, peer, events, remote, props](const FileTransferAck& ack) {
         if (!props && !owner_.IsAuthorizedController(remote)) return -1;

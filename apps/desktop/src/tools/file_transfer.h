@@ -19,6 +19,8 @@ class FileReceiver {
  public:
   using OnSendAck = std::function<int(const FileTransferAck&)>;
   using OnReceiveProgress = file_transfer::Session::ReceiveProgress;
+  using OnReceiveCompleted =
+      std::function<void(const std::string& name, const std::string& path)>;
   FileReceiver();
   explicit FileReceiver(const std::filesystem::path& output_dir);
   bool OnData(const char* data, size_t size) { return session_.Receive(data, size); }
@@ -31,6 +33,7 @@ class FileReceiver {
   // Set once, before the receiver is published to transport callbacks.
   void SetOnSendAck(OnSendAck cb) { on_send_ack_ = std::move(cb); }
   void SetOnReceiveProgress(OnReceiveProgress cb) { on_receive_progress_ = std::move(cb); }
+  void SetOnReceiveCompleted(OnReceiveCompleted cb) { on_receive_completed_ = std::move(cb); }
   std::filesystem::path OutputDir() const {
     std::lock_guard lock(directory_mutex_);
     return output_dir_;
@@ -47,6 +50,7 @@ class FileReceiver {
   std::filesystem::path output_dir_;
   OnSendAck on_send_ack_;
   OnReceiveProgress on_receive_progress_;
+  OnReceiveCompleted on_receive_completed_;
   file_transfer::Session session_;
 };
 

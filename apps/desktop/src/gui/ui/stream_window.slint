@@ -865,6 +865,14 @@ export component StreamWindow inherits Window {
     in property <bool> clipboard-enabled: true;
     in property <string> clipboard-save-error;
     callback toggle-clipboard;
+    in property <bool> is-english: false;
+    in-out property <bool> remote-print-enabled: true;
+    in property <[string]> remote-print-targets: ["Impresora predeterminada", "Abrir vista previa / diálogo"];
+    in-out property <int> remote-print-target-index: 0;
+    in property <string> remote-print-status: "";
+    callback toggle-remote-print(bool);
+    callback select-remote-print-target(int);
+    callback refresh-remote-printers;
     callback toggle-microphone;
     callback select-file;
     callback close-file-transfer;
@@ -948,8 +956,14 @@ export component StreamWindow inherits Window {
         control.x + close-button.x + close-button.width - root.disconnect-menu-width),
         video.width - root.disconnect-menu-width - 4px);
     private property <length> disconnect-menu-y: root.control-panel-y(root.disconnect-menu-height);
+    in-out property <bool> print-menu-open: false;
+    private property <length> print-menu-width: min(300px, video.width - 8px);
+    private property <length> print-menu-height:
+        (root.remote-print-status == "" ? 142px : 172px);
+    private property <length> print-menu-x: min(max(4px, control.x + print-button.x), video.width - root.print-menu-width - 4px);
+    private property <length> print-menu-y: root.control-panel-y(root.print-menu-height);
     private property <bool> control-menu-open:
-        root.video-menu-open || root.disconnect-menu-open;
+        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -1062,6 +1076,7 @@ export component StreamWindow inherits Window {
                 if audio-button.has-hover { return audio-button.tooltip-info; }
                 if root.microphone-visible && microphone-button.has-hover { return microphone-button.tooltip-info; }
                 if clipboard-button.has-hover { return clipboard-button.tooltip-info; }
+                if print-button.has-hover { return print-button.tooltip-info; }
                 if file-button.has-hover { return file-button.tooltip-info; }
                 if stats-button.has-hover { return stats-button.tooltip-info; }
                 if root.fullscreen-enabled && minimize-button.has-hover { return minimize-button.tooltip-info; }
@@ -1112,6 +1127,7 @@ export component StreamWindow inherits Window {
     function close-control-menus() {
         root.video-menu-open = false;
         root.disconnect-menu-open = false;
+        root.print-menu-open = false;
     }
 
     // Clear UI input ownership when C++ releases the remote input.
@@ -1316,11 +1332,14 @@ export component StreamWindow inherits Window {
         let over-disconnect-menu = root.disconnect-menu-open
             && pointer-x >= root.disconnect-menu-x && pointer-x <= root.disconnect-menu-x + root.disconnect-menu-width
             && pointer-y >= root.disconnect-menu-y && pointer-y <= root.disconnect-menu-y + root.disconnect-menu-height;
+        let over-print-menu = root.print-menu-open
+            && pointer-x >= root.print-menu-x && pointer-x <= root.print-menu-x + root.print-menu-width
+            && pointer-y >= root.print-menu-y && pointer-y <= root.print-menu-y + root.print-menu-height;
         let over-file-panel = root.file-transfer-visible
             && pointer-x >= root.file-panel-x && pointer-x <= root.file-panel-x + root.file-panel-width
             && pointer-y >= root.file-panel-y && pointer-y <= root.file-panel-y + root.file-panel-height;
         return over-control || over-stats
-            || over-video-menu || over-disconnect-menu || over-file-panel;
+            || over-video-menu || over-disconnect-menu || over-print-menu || over-file-panel;
     }
 
     begin-control-drag(press-x, press-y) => {
@@ -1594,7 +1613,7 @@ export component StreamWindow inherits Window {
                         : max(self.height, root.immersive-control-pos-y), parent.height - self.height)
                     : min(max(0px, root.control-pos-y), parent.height - self.height);
                 width: root.control-visual-expanded
-                    ? min(80px + 7 * root.control-button-step
+                    ? min(80px + 8 * root.control-button-step
                         + root.control-privacy-width + root.control-game-width + root.control-microphone-width + root.control-minimize-width
                         + root.control-disconnect-gap, parent.width)
                     : root.control-toolbar-height;
@@ -1714,17 +1733,35 @@ export component StreamWindow inherits Window {
                     accessible-action-default => { if self.action-enabled { self.clicked(); } }
                     clicked => { root.close-control-menus(); root.toggle-clipboard(); }
                 }
-                video-button := ControlBarButton {
+                print-button := ControlBarButton {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
                     x: clipboard-button.x + root.control-button-step;
+                    y: (parent.height - self.height) / 2;
+                    icon: FontAwesomeIcons.print;
+                    slashed: !root.remote-print-enabled;
+                    selected: root.print-menu-open;
+                    tooltip: root.is-english ? "Remote Printing" : "Impresión remota";
+                    clicked => {
+                        let opening = !root.print-menu-open;
+                        root.close-control-menus();
+                        root.print-menu-open = opening;
+                        if opening { root.refresh-remote-printers(); }
+                    }
+                }
+                video-button := ControlBarButton {
+                    reveal-progress: root.control-content-progress;
+                    visible: root.control-content-visible;
+                    action-enabled: root.control-expanded;
+                    x: print-button.x + root.control-button-step;
                     y: (parent.height - self.height) / 2;
                     icon: "\u{f1de}"; selected: root.video-menu-open;
                     tooltip: StreamStrings.settings;
                     clicked => {
                         root.video-menu-open = !root.video-menu-open;
                         root.disconnect-menu-open = false;
+                        root.print-menu-open = false;
                     }
                 }
                 stats-button := ControlBarButton {
@@ -2293,6 +2330,59 @@ export component StreamWindow inherits Window {
                         if root.sensitivity-error != "": Text {
                             text: root.sensitivity-error; color: #59636d; font-size: 11px; wrap: word-wrap;
                         }
+                    }
+                }
+            }
+
+            if root.print-menu-open: StreamControlSurface {
+                x: root.print-menu-x; y: root.print-menu-y;
+                width: root.print-menu-width; height: root.print-menu-height;
+                z: 11;
+                TouchArea {
+                    mouse-cursor: default;
+                    scroll-event(event) => { accept }
+                }
+                VerticalLayout {
+                    width: parent.width; height: parent.height;
+                    padding: 12px; spacing: 8px;
+                    HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Remote Printing" : "Impresión remota";
+                            color: #202733; font-size: 12px; font-weight: 600;
+                            vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            width: 36px; height: 24px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.remote-print-enabled;
+                                toggled(enabled) => { root.toggle-remote-print(enabled); }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.is-english ? "Local printer:" : "Impresora local:";
+                        color: #5c626c; font-size: 11px; height: 15px;
+                    }
+                    SettingsSelect {
+                        height: 27px;
+                        width: parent.width - 24px;
+                        maximum-popup-height: 200px;
+                        model: root.remote-print-targets;
+                        current-index <=> root.remote-print-target-index;
+                        enabled: root.remote-print-enabled;
+                        selected(index) => { root.select-remote-print-target(index); }
+                    }
+                    Text {
+                        text: root.is-english
+                            ? "Print to «Torobyte Remote Printer» on the remote computer."
+                            : "En el equipo remoto, imprime en «Torobyte Remote Printer».";
+                        color: #6b7280; font-size: 10px; wrap: word-wrap;
+                    }
+                    if root.remote-print-status != "": Text {
+                        text: root.remote-print-status;
+                        color: #166534; font-size: 10px; font-weight: 500; wrap: word-wrap;
                     }
                 }
             }

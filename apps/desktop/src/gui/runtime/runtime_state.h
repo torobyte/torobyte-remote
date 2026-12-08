@@ -189,6 +189,14 @@ struct PasswordChangeState {
   std::string pending_password_change_request_id_;
   std::string pending_local_password_;
   std::string password_change_error_;
+  bool has_personal_password_ = false;
+  bool personal_password_pending_ = false;
+  bool personal_password_result_ready_ = false;
+  bool personal_password_succeeded_ = false;
+  bool personal_password_result_has_password_ = false;
+  std::chrono::steady_clock::time_point personal_password_requested_at_;
+  std::string pending_personal_password_request_id_;
+  std::string personal_password_error_;
   bool credential_recovery_in_progress_ = false;
   bool credential_recovery_attempt_pending_ = false;
   CredentialRecoveryAction credential_recovery_action_ = CredentialRecoveryAction::Idle;

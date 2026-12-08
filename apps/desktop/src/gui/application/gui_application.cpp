@@ -174,7 +174,7 @@ bool SupportsControlHandCursor([[maybe_unused]] const slint::Window& window) {
 
 std::optional<std::string> GenerateRandomPassword(std::string_view current) {
   constexpr std::string_view alphabet =
-      "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+      "0123456789abcdefghijklmnopqrstuvwxyz";
   constexpr auto unbiased_limit = 256 - 256 % alphabet.size();
   std::string password;
   do {
@@ -2470,6 +2470,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     return true;
   });
+  main->on_set_personal_password([this](slint::SharedString value) {
+    return RequestPersonalPasswordChange(std::string(value));
+  });
   main->on_refresh_password([this] {
     const auto password = GenerateRandomPassword(password_saved_);
     if (!password) {
@@ -3059,6 +3062,39 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->set_clipboard_globally_enabled(config_center_->IsClipboardSyncEnabled());
   stream->set_clipboard_enabled(view.session->clipboard_sync_enabled_.load());
+  const auto populate_printers = [this, &view]() {
+    const bool english = localization_language_index_ == 1;
+    const auto printers = RemotePrintManager::ListLocalPrinters();
+    std::vector<slint::SharedString> labels;
+    labels.push_back(UiText(english ? "Default printer" : "Impresora predeterminada"));
+    labels.push_back(UiText(english ? "Open preview / print dialog" : "Abrir vista previa / diálogo"));
+    for (const auto& name : printers) labels.push_back(UiText(name));
+    int current_index = 0;
+    {
+      std::lock_guard lock(view.session->remote_print_mutex_);
+      view.session->remote_print_printers_ = printers;
+      if (view.session->remote_print_target_index_ >= static_cast<int>(labels.size())) {
+        view.session->remote_print_target_index_ = 0;
+      }
+      current_index = view.session->remote_print_target_index_;
+    }
+    view.window->set_remote_print_targets(
+        std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(labels)));
+    view.window->set_remote_print_target_index(current_index);
+  };
+  stream->set_is_english(localization_language_index_ == 1);
+  stream->set_remote_print_enabled(view.session->remote_print_enabled_.load());
+  populate_printers();
+  stream->on_toggle_remote_print([&view](bool enabled) {
+    view.session->remote_print_enabled_.store(enabled);
+  });
+  stream->on_select_remote_print_target([&view](int index) {
+    std::lock_guard lock(view.session->remote_print_mutex_);
+    view.session->remote_print_target_index_ = index >= 0 ? index : 0;
+  });
+  stream->on_refresh_remote_printers([populate_printers] {
+    populate_printers();
+  });
   stream->on_toggle_clipboard([this, &view] {
     if (view.session->view_only_ || !config_center_->IsClipboardSyncEnabled()) return;
     const auto& device = view.session->device_preference_key_;
@@ -3627,7 +3663,11 @@ void GuiApplication::Tick() {
   PollUpdateCheck();
   HandleSessionCleanup();
   HandlePasswordChangeResult();
+  HandlePersonalPasswordChangeResult();
   HandleCredentialRecovery();
+  if (!managed_host_frontend_) {
+    PollRemotePrintSpool();
+  }
   if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
     CreateConnectionPeer();
@@ -4287,6 +4327,172 @@ void GuiApplication::HandlePasswordChangeResult() {
   }
 }
 
+bool GuiApplication::RequestPersonalPasswordChange(
+    const std::string& personal_password) {
+  if (!IdConnectionsAllowed()) return false;
+  const bool valid_personal =
+      personal_password.empty() ||
+      (personal_password.size() >= 6 && personal_password.size() <= 32 &&
+       std::all_of(personal_password.begin(), personal_password.end(),
+                   [](unsigned char ch) { return ch >= 0x21 && ch <= 0x7E; }));
+  if (!valid_personal) {
+    return false;
+  }
+#ifdef _WIN32
+  if (managed_host_frontend_) {
+    if (!SendLocalHostCommand(
+            {{"op", "personal_password"}, {"password", personal_password}})) {
+      offline_warning_text_ = service_host_in_other_session_
+          ? localization::host_other_session[localization_language_index_]
+          : localization::signal_disconnected[localization_language_index_];
+      show_offline_warning_window_ = true;
+    }
+    return true;
+  }
+#endif
+  if (!peer_ || !signal_connected_) {
+    offline_warning_text_ =
+        localization::signal_disconnected[localization_language_index_];
+    show_offline_warning_window_ = true;
+    return true;
+  }
+
+  std::string request_id;
+  {
+    std::lock_guard<std::mutex> lock(password_change_mutex_);
+    if (personal_password_pending_) {
+      return true;
+    }
+    request_id =
+        CreatePasswordChangeRequestId(++next_password_change_request_id_);
+    personal_password_pending_ = true;
+    personal_password_result_ready_ = false;
+    personal_password_succeeded_ = false;
+    personal_password_result_has_password_ = !personal_password.empty();
+    personal_password_requested_at_ = std::chrono::steady_clock::now();
+    pending_personal_password_request_id_ = request_id;
+    personal_password_error_.clear();
+  }
+
+  const nlohmann::json request = {
+      {"type", "set_personal_password"},
+      {"request_id", request_id},
+      {"personal_password", personal_password}};
+  const std::string message = request.dump();
+  if (PeerSendSignalMessage(peer_, message.data(), message.size()) != 0) {
+    std::lock_guard<std::mutex> lock(password_change_mutex_);
+    personal_password_pending_ = false;
+    pending_personal_password_request_id_.clear();
+    offline_warning_text_ =
+        localization::signal_disconnected[localization_language_index_];
+    show_offline_warning_window_ = true;
+  }
+  return true;
+}
+
+void GuiApplication::HandlePersonalPasswordChangeResult() {
+  if (managed_host_frontend_ || !IdConnectionsAllowed()) return;
+  bool succeeded = false;
+  bool has_pw = false;
+  std::string error;
+  {
+    std::lock_guard<std::mutex> lock(password_change_mutex_);
+    if (personal_password_pending_ && !personal_password_result_ready_ &&
+        std::chrono::steady_clock::now() - personal_password_requested_at_ >=
+            std::chrono::seconds(10)) {
+      personal_password_result_ready_ = true;
+      personal_password_succeeded_ = false;
+      personal_password_error_ =
+          localization_language_index_ == 1
+              ? "Server did not respond"
+              : "El servidor no respondió";
+    }
+    if (!personal_password_result_ready_) {
+      return;
+    }
+    succeeded = personal_password_succeeded_;
+    has_pw = personal_password_result_has_password_;
+    error = personal_password_error_;
+    personal_password_pending_ = false;
+    personal_password_result_ready_ = false;
+    personal_password_succeeded_ = false;
+    pending_personal_password_request_id_.clear();
+    personal_password_error_.clear();
+    if (succeeded) {
+      has_personal_password_ = has_pw;
+    }
+  }
+
+  if (!succeeded) {
+    LOG_WARN("Personal password update failed: {}", error);
+    offline_warning_text_ = localization::failed[localization_language_index_];
+    if (!error.empty()) {
+      offline_warning_text_ += ": " + error;
+    }
+    show_offline_warning_window_ = true;
+    return;
+  }
+
+  if (config_center_) {
+    config_center_->SetHasPersonalPassword(has_pw);
+  }
+  LOG_INFO("Personal password updated successfully (active={})", has_pw);
+}
+
+void GuiRuntime::PollRemotePrintSpool() {
+  const auto controllers = ConnectedControllers();
+  if (controllers.empty()) return;
+  const auto jobs = remote_print_.PollReadyHostJobs();
+  for (const auto& staged_path : jobs) {
+    const auto u8 = staged_path.u8string();
+    const std::string path_str(u8.begin(), u8.end());
+    for (size_t i = 0; i < controllers.size(); ++i) {
+      const bool is_last = (i + 1 == controllers.size());
+      transfers_.SendRemotePrintFile(path_str, file_label_, controllers[i], is_last);
+    }
+  }
+}
+
+void GuiRuntime::HandleIncomingRemotePrint(const std::string& remote_id,
+                                           const std::string& wire_name,
+                                           const std::string& received_path) {
+  const auto props = FindRemoteSession(remote_id);
+  const bool english = localization_language_index_ == 1;
+  const auto path = PathFromUtf8(received_path);
+  if (!props || !props->remote_print_enabled_.load()) {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    if (props) {
+      std::lock_guard lock(props->remote_print_mutex_);
+      props->remote_print_status_ =
+          english ? "Remote printing is disabled" : "Impresión remota desactivada";
+    }
+    return;
+  }
+
+  RemotePrintManager::PrintMode mode = RemotePrintManager::PrintMode::DefaultPrinter;
+  std::string printer_name;
+  {
+    std::lock_guard lock(props->remote_print_mutex_);
+    const int idx = props->remote_print_target_index_;
+    if (idx == 1) {
+      mode = RemotePrintManager::PrintMode::PreviewDialog;
+    } else if (idx >= 2 &&
+               static_cast<size_t>(idx - 2) < props->remote_print_printers_.size()) {
+      mode = RemotePrintManager::PrintMode::SpecificPrinter;
+      printer_name = props->remote_print_printers_[static_cast<size_t>(idx - 2)];
+    }
+  }
+
+  const std::string status = RemotePrintManager::DispatchIncomingPrintJob(
+      path, wire_name, mode, printer_name, english);
+  {
+    std::lock_guard lock(props->remote_print_mutex_);
+    props->remote_print_status_ = status;
+  }
+  LOG_INFO("RemotePrint: {}", status);
+}
+
 void GuiApplication::HandleCredentialRecovery() {
   if (managed_host_frontend_ || !IdConnectionsAllowed()) return;
   CredentialRecoveryAction action;
@@ -4491,9 +4697,16 @@ void GuiApplication::SyncMainWindow() {
   ui_->main->set_local_id(UiText(FormatPeerId(client_id_)));
   ui_->main->set_local_password(password_saved_);
   ui_->main->set_password_visible(show_password_);
+  ui_->main->set_is_english(localization_language_index_ == 1);
   {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
     ui_->main->set_password_change_pending(password_change_pending_);
+    ui_->main->set_personal_password_pending(personal_password_pending_);
+    const bool has_personal = managed_host_frontend_
+        ? has_personal_password_
+        : (has_personal_password_ ||
+           (config_center_ && config_center_->HasPersonalPassword()));
+    ui_->main->set_has_personal_password(has_personal);
   }
   SyncIpOnlyPolicyUi();
   const bool signal_online = IdConnectionsAllowed() && signal_connected_.load();
@@ -5553,9 +5766,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   auto& stream = view.window;
   const auto& props = view.session;
   const auto name = SessionDisplayName(props->remote_id_);
-  auto title = "CrossDesk — " + (name.empty() ? view.endpoint : name + " (" + view.endpoint + ")");
+  auto title = "Torobyte Remote — " + (name.empty() ? view.endpoint : name + " (" + view.endpoint + ")");
   if (view.endpoint_window_number > 1) title += " #" + std::to_string(view.endpoint_window_number);
   stream->set_session_title(UiText(title));
+  stream->set_is_english(localization_language_index_ == 1);
+  {
+    std::lock_guard lock(props->remote_print_mutex_);
+    stream->set_remote_print_status(UiText(props->remote_print_status_));
+  }
 #if _WIN32
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());

@@ -155,6 +155,13 @@ final class MobileUi {
                 case "audio":path(c,3,9,7,9,12,4,12,20,7,15,3,15,3,9);c.drawArc(10,5,21,19,-65,130,false,paint);break;
                 case "mouse":c.drawRoundRect(5,2,19,22,7,7,paint);path(c,12,3,12,10);break;
                 case "folder":path(c,2,19,2,5,9,5,12,8,22,8,22,19,2,19);break;
+                case "book":
+                    c.drawRoundRect(5,3,20,21,2,2,paint);
+                    c.drawLine(9,3,9,21,paint);
+                    c.drawLine(3,8,6,8,paint);
+                    c.drawLine(3,12,6,12,paint);
+                    c.drawLine(3,16,6,16,paint);
+                    break;
                 case "chart":path(c,3,3,3,21,22,21);path(c,7,17,7,13);path(c,12,17,12,8);path(c,18,17,18,4);break;
                 case "lock":c.drawRoundRect(5,10,19,22,2,2,paint);c.drawArc(8,2,16,15,180,180,false,paint);c.drawPoint(12,16,paint);break;
                 case "key":

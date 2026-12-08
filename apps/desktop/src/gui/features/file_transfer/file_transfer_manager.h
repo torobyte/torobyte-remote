@@ -35,6 +35,8 @@ class FileTransferManager {
                            const std::string& file_label, const std::string& remote_id = "",
                            uint32_t file_id = 0, const std::string& transfer_id = {},
                            bool requested_by_peer = false);
+  bool SendRemotePrintFile(const std::string& path, const std::string& file_label,
+                           const std::string& remote_id, bool delete_after_send = true);
   void HandleAck(const char* data, size_t size, PeerEventHandler* handler, const std::string& remote);
   void Receive(const char* data, size_t size, PeerEventHandler* handler, const std::string& remote);
   void Connected(PeerEventHandler* handler, const std::string& remote);

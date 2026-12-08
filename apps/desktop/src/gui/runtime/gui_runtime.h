@@ -25,6 +25,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/devices/microphone_capture.h"
 #include "features/devices/virtual_microphone.h"
 #include "features/file_transfer/file_transfer_manager.h"
+#include "features/remote_print/remote_print_manager.h"
 #include "features/input/keyboard_controller.h"
 #include "features/input/remote_input_dispatcher.h"
 #include "features/settings/settings_manager.h"
@@ -256,6 +257,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   void SendRemoteInput(RemoteAction action, float wheel_delta = 0, bool precise_scroll = false);
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
+  void HandleIncomingRemotePrint(const std::string& remote_id,
+                                 const std::string& wire_name,
+                                 const std::string& received_path);
+  void PollRemotePrintSpool();
+  RemotePrintManager remote_print_;
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;

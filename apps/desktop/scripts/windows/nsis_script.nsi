@@ -173,6 +173,7 @@ installApp:
     !endif
 
     Call RegisterInstalledService
+    Call InstallRemotePrinter
 
     ; Import the previous user's startup preference after installing service
     ; binaries. The migration CLI also runs during a silent updater install.
@@ -258,6 +259,7 @@ uninstallApp:
     !endif
 
     Call un.UnregisterInstalledService
+    Call un.RemoveRemotePrinter
     ${If} $PurgeLocalData == ${BST_CHECKED}
         ClearErrors
         ExecWait '"$INSTDIR\CrossDesk.exe" --purge-local-data' $0
@@ -324,6 +326,22 @@ FunctionEnd
 
 Function .onInstFailed
     SetErrorLevel 1
+FunctionEnd
+
+Function InstallRemotePrinter
+    DetailPrint "Instalando impresora virtual Torobyte Remote Printer..."
+    CreateDirectory "C:\ProgramData\TorobyteRemote\PrintSpool"
+    nsExec::ExecToLog 'icacls "C:\ProgramData\TorobyteRemote\PrintSpool" /grant *S-1-1-0:(OI)(CI)F /T /Q'
+    Pop $0
+    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Try { $$p = 'C:\ProgramData\TorobyteRemote\PrintSpool\torobyte_job.pdf'; if (-not (Get-PrinterPort -Name $$p -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $$p }; if (-not (Get-Printer -Name 'Torobyte Remote Printer' -ErrorAction SilentlyContinue)) { if (Get-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue) { Add-Printer -Name 'Torobyte Remote Printer' -DriverName 'Microsoft Print To PDF' -PortName $$p } } } Catch { }"`
+    Pop $0
+FunctionEnd
+
+Function un.RemoveRemotePrinter
+    DetailPrint "Eliminando impresora virtual Torobyte Remote Printer..."
+    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Try { $$p = 'C:\ProgramData\TorobyteRemote\PrintSpool\torobyte_job.pdf'; if (Get-Printer -Name 'Torobyte Remote Printer' -ErrorAction SilentlyContinue) { Remove-Printer -Name 'Torobyte Remote Printer' }; if (Get-PrinterPort -Name $$p -ErrorAction SilentlyContinue) { Remove-PrinterPort -Name $$p } } Catch { }"`
+    Pop $0
+    RMDir /r "C:\ProgramData\TorobyteRemote\PrintSpool"
 FunctionEnd
 
 Function StopInstalledService

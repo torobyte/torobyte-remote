@@ -306,6 +306,8 @@ int ConfigCenter::Load(LoadMode mode) {
   mute_local_audio_.store(ini_->GetBoolValue(section_, "mute_local_audio", false));
   lock_on_disconnect_.store(
       ini_->GetBoolValue(section_, "lock_on_disconnect", false));
+  has_personal_password_.store(
+      ini_->GetBoolValue(section_, "has_personal_password", false));
   trusted_devices_only_.store(
       ini_->GetValue(section_, "trusted_devices_only", nullptr) != nullptr &&
       ini_->GetBoolValue(section_, "trusted_devices_only", true));
@@ -468,6 +470,7 @@ int ConfigCenter::Save() {
 #endif
   ini_->SetBoolValue(section_, "mute_local_audio", mute_local_audio_.load());
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
+  ini_->SetBoolValue(section_, "has_personal_password", has_personal_password_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
                     save_remote_previews_.load());
@@ -930,6 +933,13 @@ int ConfigCenter::SetLockOnDisconnect(bool enabled) {
   if (StoreValues({{"lock_on_disconnect", enabled ? "true" : "false"}}) != 0)
     return -1;
   lock_on_disconnect_.store(enabled);
+  return 0;
+}
+
+int ConfigCenter::SetHasPersonalPassword(bool enabled) {
+  if (StoreValues({{"has_personal_password", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  has_personal_password_.store(enabled);
   return 0;
 }
 

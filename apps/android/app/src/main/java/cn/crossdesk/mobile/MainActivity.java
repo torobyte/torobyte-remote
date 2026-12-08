@@ -46,6 +46,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView status, signalBadge, identitySummary;
     private AnnouncementInbox announcementInbox;
     private AnnouncementView announcementView;
+    private AddressBookClient addressBookClient;
     private TextView announcementBadge;
     private View announcementRefresh;
     private String announcementServer="";
@@ -151,6 +152,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
         }
         preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","remoto.torobyte.com");port=preferences.getInt("port",9099);
+        addressBookClient=new AddressBookClient(this,host,port);
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
@@ -294,6 +296,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else if(signalState==1)toast(L10n.tr("已连接 ")+serverKey());
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,34));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        View bookButton=ui.iconButton("book",L10n.isEnglish()?"Address Book":"Libreta de conexiones",this::addressBook);
+        toolbar.addView(bookButton,ui.size(40,40));toolbar.addView(new View(this),ui.size(12,1));
         FrameLayout announcementButton=(FrameLayout)ui.iconButton("envelope",L10n.tr("通知公告"),this::announcements);announcementButton.setClipChildren(false);toolbar.setClipChildren(false);toolbar.setClipToPadding(false);
         announcementBadge=text("",10,true);announcementBadge.setTextColor(Color.WHITE);announcementBadge.setGravity(Gravity.CENTER);announcementBadge.setMinWidth(dp(16));announcementBadge.setPadding(dp(4),0,dp(4),0);announcementBadge.setBackground(ui.background(RED,12));announcementBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         FrameLayout.LayoutParams badgePosition=new FrameLayout.LayoutParams(-2,dp(16),Gravity.TOP|Gravity.END);badgePosition.topMargin=-dp(3);badgePosition.setMarginEnd(-dp(5));announcementButton.addView(announcementBadge,badgePosition);renderAnnouncements();
@@ -316,6 +320,19 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
         Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
         remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
+        ui.gap(connection,14);ui.divider(connection);ui.gap(connection,12);
+        LinearLayout bookRow=row();bookRow.setPadding(dp(12),dp(10),dp(12),dp(10));bookRow.setBackground(ui.background(BACKGROUND,12));
+        bookRow.addView(ui.icon("book",BLUE),ui.size(22,22));bookRow.addView(new View(this),ui.size(10,1));
+        LinearLayout bookText=column();
+        bookText.addView(text(L10n.isEnglish()?"Address Book":"Libreta de conexiones",15,true));
+        TextView bookSub=text(addressBookClient!=null&&addressBookClient.isLoggedIn()&&addressBookClient.getCurrentUser()!=null
+                ?addressBookClient.getCurrentUser().label()
+                :(L10n.isEnglish()?"Saved companies and devices":"Empresas y equipos guardados"),12,false);
+        bookSub.setTextColor(SECONDARY);bookText.addView(bookSub);
+        bookRow.addView(bookText,new LinearLayout.LayoutParams(0,-2,1));
+        TextView bookChevron=text(" ›",22,false);bookChevron.setTextColor(BLUE);bookRow.addView(bookChevron);
+        bookRow.setClickable(true);bookRow.setFocusable(true);bookRow.setOnClickListener(v->addressBook());
+        connection.addView(bookRow);
         LinearLayout recent=column();recent.setPadding(dp(16),dp(16),dp(16),dp(16));ui.card(recent,18);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(20);content.addView(recent,p);
         JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.addView(text(L10n.tr("最近连接"),20,true),new LinearLayout.LayoutParams(0,-2,1));
         if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
@@ -1021,8 +1038,35 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         port = value;
         preferences.edit().putString("host", host).putInt("port", port)
                 .putString(NativeSession.PROXY_PREFERENCE, normalized).apply();
+        if (addressBookClient != null) addressBookClient.setServer(host, port);
         ensureSignaling();
         return true;
+    }
+    private void addressBook(){
+        LinearLayout content=formPage("addressbook",L10n.isEnglish()?"Address Book":"Libreta de conexiones",()->home(""));
+        new AddressBookPage(this,ui,addressBookClient,this::connectFromAddressBook).renderInto(content);
+    }
+    private void connectFromAddressBook(String deviceId,String savedPassword){
+        if(session!=null)return;
+        String cleanId=deviceId==null?"":deviceId.replaceAll("[^0-9]","");
+        if(!cleanId.matches("[0-9]{9}")){
+            toast(L10n.isEnglish()?"Invalid 9-digit device ID":"El ID del equipo debe tener 9 dígitos");
+            return;
+        }
+        Runnable launch=()->{
+            expectedHostKey=history.fingerprint(serverKey(),cleanId);
+            if(savedPassword!=null&&!savedPassword.isEmpty()){
+                rememberPassword=false;
+                begin(cleanId,savedPassword,false);
+            }else{
+                connectOrPrompt(cleanId);
+            }
+        };
+        if(!preferences.getBoolean("networkConsent",false)){
+            consent(launch);
+            return;
+        }
+        launch.run();
     }
     private void announcements(){
         installRoot("announcements",false);LinearLayout bar=navigation(L10n.tr("通知公告"),()->home(""));

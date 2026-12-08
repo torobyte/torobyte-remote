@@ -16,7 +16,13 @@ FileReceiver::FileReceiver(const std::filesystem::path& output_dir)
             FileTransferAck ack{};
             return on_send_ack_ && DecodeFileTransferAck(data, size, &ack)
                 ? on_send_ack_(ack) : 0;
-          }, {}, {}, [this](const file_transfer::ReceiveState& progress) {
+          },
+          [this](const std::string& name, double, bool outbound, const std::string& path) {
+            if (!outbound && !path.empty() && on_receive_completed_) {
+              on_receive_completed_(name, path);
+            }
+          },
+          {}, [this](const file_transfer::ReceiveState& progress) {
             if (on_receive_progress_) on_receive_progress_(progress);
           }) {
   session_.SetDirectory(output_dir);

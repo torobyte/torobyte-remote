@@ -585,11 +585,11 @@ void Identity::Save(const nlohmann::json& state) {
 }
 std::pair<std::string, nlohmann::json> Identity::GeneratePassword() {
   constexpr std::string_view alphabet =
-      "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+      "0123456789abcdefghijklmnopqrstuvwxyz";
   constexpr auto unbiased_limit = 256 - 256 % alphabet.size();
   std::string password;
-  // Match cloud password generation: unbiased ASCII alphanumeric characters,
-  // regenerating all-numeric results. Existing numeric passwords remain valid.
+  // Match cloud password generation: unbiased lowercase letters and digits,
+  // regenerating all-numeric results. Existing passwords remain valid.
   do {
     password.clear();
     while (password.size() < 6) {

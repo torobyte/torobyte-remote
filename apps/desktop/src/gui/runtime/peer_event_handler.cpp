@@ -249,6 +249,32 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
     runtime->password_change_result_uncertain_ = runtime->password_change_recovery_ &&
                                                 !runtime->password_change_succeeded_;
     runtime->password_change_result_ready_ = true;
+  } else if (type == "set_personal_password") {
+    std::lock_guard<std::mutex> lock(runtime->password_change_mutex_);
+    if (!runtime->personal_password_pending_) {
+      LOG_WARN("Ignore unexpected personal password response");
+      return;
+    }
+
+    if (!j.contains("request_id") || !j["request_id"].is_string() ||
+        j["request_id"].get<std::string>() !=
+            runtime->pending_personal_password_request_id_) {
+      LOG_WARN("Ignore personal password response with unexpected request id");
+      return;
+    }
+
+    runtime->personal_password_succeeded_ =
+        j.contains("status") && j["status"].is_string() &&
+        j["status"].get<std::string>() == "success";
+    runtime->personal_password_result_has_password_ =
+        j.contains("has_personal_password") &&
+        j["has_personal_password"].is_boolean() &&
+        j["has_personal_password"].get<bool>();
+    runtime->personal_password_error_ =
+        j.contains("reason") && j["reason"].is_string()
+            ? j["reason"].get<std::string>()
+            : "Personal password update failed";
+    runtime->personal_password_result_ready_ = true;
   }
 }
 

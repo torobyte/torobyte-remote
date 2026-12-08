@@ -70,6 +70,8 @@ struct FileTransferState {
     std::string remote_id;
     uint32_t file_id = 0;
     std::string requested_transfer;
+    bool silent = false;
+    bool delete_after_send = false;
   };
   std::queue<QueuedFile> file_send_queue_;
   std::mutex file_queue_mutex_;
@@ -121,6 +123,11 @@ struct RemoteSession {
   std::chrono::steady_clock::time_point preview_request_at_{};
   std::atomic<bool> clipboard_sync_enabled_{true};
   std::atomic<bool> clipboard_focused_{false};
+  std::atomic<bool> remote_print_enabled_{true};
+  std::mutex remote_print_mutex_;
+  int remote_print_target_index_ = 0;
+  std::vector<std::string> remote_print_printers_;
+  std::string remote_print_status_;
   bool CanSyncClipboard() const { return clipboard_sync_enabled_ && clipboard_focused_; }
   std::atomic<uint64_t> input_generation_{0};
   std::atomic<bool> audio_allowed_{false};
