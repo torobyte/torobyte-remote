@@ -517,7 +517,7 @@ jobs:
       - name: Ensure Xmake
         uses: ./.github/actions/ensure-xmake
         with:
-          min-version: ${{ env.XMAKE_MIN_VERSION }}
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
 
       - name: Install Android SDK 36.1, Build Tools 36.0.0 and NDK 28.2.13676358
         run: |
