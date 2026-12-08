@@ -1055,4 +1055,36 @@ void CancelNativeFileDialog() {
   finished({});
 }
 
+void SetMacAppDarkAppearance(bool dark) {
+  @autoreleasepool {
+    if (!NSApp) return;
+    NSAppearance* appearance = [NSAppearance appearanceNamed:
+        dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    if (appearance) {
+      NSApp.appearance = appearance;
+    }
+  }
+}
+
+bool PositionMacBottomRightWindow(void* slint_view) {
+  if (!slint_view) return false;
+  @autoreleasepool {
+    NSView* view = (__bridge NSView*)slint_view;
+    NSWindow* window = view.window;
+    if (!window) return false;
+    NSScreen* screen = window.screen ?: NSScreen.mainScreen;
+    if (!screen) return false;
+    const NSRect visible = screen.visibleFrame;
+    const NSRect frame = window.frame;
+    const CGFloat margin = 16.0;
+    const NSPoint origin = NSMakePoint(
+        NSMaxX(visible) - NSWidth(frame) - margin,
+        NSMinY(visible) + margin);
+    window.level = NSFloatingWindowLevel;
+    [window setFrameOrigin:origin];
+    [window orderFrontRegardless];
+    return true;
+  }
+}
+
 } // namespace crossdesk

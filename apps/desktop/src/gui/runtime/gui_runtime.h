@@ -27,6 +27,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/file_transfer/file_transfer_manager.h"
 #include "features/remote_print/remote_print_manager.h"
 #include "features/wallpaper/wallpaper_controller.h"
+#include "features/support_call/support_call_manager.h"
 #include "features/input/keyboard_controller.h"
 #include "features/input/remote_input_dispatcher.h"
 #include "features/settings/settings_manager.h"
@@ -276,8 +277,35 @@ class GuiRuntime : protected gui_detail::GuiState {
                                   const std::string& op);
   void HandleRemotePrinterStatus(const std::string& remote_id, bool installed,
                                  const std::string& message);
+  void SendRemoteSystemAction(const std::shared_ptr<RemoteSession>& props,
+                              const std::string& action);
+  void HandleIncomingSystemAction(const std::string& remote_id,
+                                  const std::string& action);
+  void HandleIncomingCallControl(const std::string& remote_id,
+                                 bool is_controller_side,
+                                 const nlohmann::json& msg);
+  void HandleIncomingCallAudio(const std::string& remote_id,
+                               bool is_controller_side,
+                               const std::string& b64_ulaw);
+  void HandleIncomingCallVideo(const std::string& remote_id,
+                               bool is_controller_side,
+                               int width, int height,
+                               const std::string& b64_qoi);
+  void SendHostCallJson(const nlohmann::json& payload);
+  void StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool with_video);
+  void AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool with_video);
+  void EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool notify_peer);
+  void StartHostSupportCall(bool with_video);
+  void AcceptHostSupportCall(bool with_video);
+  void EndHostSupportCall(bool notify_peer);
   RemotePrintManager remote_print_;
   WallpaperController wallpaper_;
+  SupportCallManager host_support_call_;
+  std::mutex host_call_mutex_;
+  int host_call_state_ = 0;  // 0 = idle, 1 = incoming_ringing, 2 = active
+  bool host_call_incoming_video_ = false;
+  std::string host_call_status_text_;
+  std::string host_call_peer_id_;
   std::mutex host_wallpaper_mutex_;
   std::unordered_set<std::string> wallpaper_override_controllers_;
   struct HostChatMessage {

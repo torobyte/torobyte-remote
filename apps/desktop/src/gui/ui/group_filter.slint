@@ -14,7 +14,7 @@ export component GroupFilter inherits FlatSurface {
     in property <length> popup-min-width: 0px;
     in property <length> text-size: 12px;
     in property <int> text-weight: 400;
-    in property <color> text-color: #30343b;
+    in property <color> text-color: UiSurface.text;
     in property <color> normal-background: ControlStyle.surface;
     in property <color> normal-outline-color: UiSurface.edge;
     in property <color> hover-outline-color: UiSurface.hover;
@@ -126,7 +126,7 @@ export component GroupFilter inherits FlatSurface {
             ? (root.embedded ? 26px : 36px) : (root.embedded ? 16px : 20px));
         height: parent.height;
         text: root.model[root.current-index];
-        color: root.enabled ? root.text-color : #92979f;
+        color: root.enabled ? root.text-color : UiSurface.text-disabled;
         font-size: root.text-size; font-weight: root.text-weight;
         overflow: elide; vertical-alignment: center;
         accessible-role: none;
@@ -135,7 +135,7 @@ export component GroupFilter inherits FlatSurface {
         x: parent.width - (root.embedded ? 16px : 25px);
         width: root.embedded ? 10px : 16px; height: parent.height;
         text: FontAwesomeIcons.angle-down; font-family: "Font Awesome 6 Free";
-        font-weight: 900; font-size: 10px; color: #858c96;
+        font-weight: 900; font-size: 10px; color: ControlStyle.icon;
         horizontal-alignment: center; vertical-alignment: center;
         transform-rotation: popup.is-open ? 180deg : 0deg;
         animate transform-rotation { duration: 140ms; easing: ease-out; }
@@ -161,7 +161,7 @@ export component GroupFilter inherits FlatSurface {
                 y: (1 - root.popup-progress) * -4px;
                 width: parent.width; height: parent.height;
                 opacity: root.popup-progress;
-                background: white;
+                background: UiSurface.surface;
                 clip: true;
                 outline-color: root.normal-outline-color; border-radius: UiRadius.menu;
                 list := ScrollView {
@@ -194,7 +194,7 @@ export component GroupFilter inherits FlatSurface {
                                 x: 8px;
                                 width: max(0px, parent.width - (index == root.current-index ? 30px : 12px) - parent.actions-width);
                                 height: parent.height;
-                                text: choice; color: index == root.current-index ? ControlStyle.selected-text : #30343b; font-size: 12px;
+                                text: choice; color: index == root.current-index ? ControlStyle.selected-text : UiSurface.text; font-size: 12px;
                                 font-weight: index == root.current-index ? 600 : 400;
                                 overflow: elide; vertical-alignment: center;
                                 accessible-role: none;

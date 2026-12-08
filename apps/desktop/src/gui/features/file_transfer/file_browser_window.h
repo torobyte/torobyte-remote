@@ -21,6 +21,7 @@ class FileBrowserWindow {
   void Show(bool expand_tasks = false);
   void SetPeerName(const std::string& name);
   void UpdateActionLabels(int language);
+  void SetDarkMode(bool dark) { window_->global<ui::UiSurface>().invoke_apply_dark_mode(dark); }
   // False means this connection ended; the UI owner should discard the window.
   bool Tick();
   bool Visible() const { return window_->window().is_visible(); }

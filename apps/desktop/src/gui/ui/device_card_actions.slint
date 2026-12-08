@@ -1,14 +1,15 @@
 import { UiRadius } from "ui_radius.slint";
+import { UiSurface } from "ui_surface.slint";
 import { IconButton, FontAwesomeIcons } from "common.slint";
 import { GalleryStrings } from "device_strings.slint";
 
 export global DeviceCardStyle {
     out property <length> toolbar-width: 104px;
-    out property <color> offline-preview: #626870;
-    out property <color> offline-background: #e4e6e9;
-    out property <color> offline-border: #c9cdd2;
-    out property <color> offline-text: #68707a;
-    out property <color> offline-placeholder: #eceef1;
+    out property <color> offline-preview: UiSurface.dark-mode ? #334155 : #626870;
+    out property <color> offline-background: UiSurface.dark-mode ? #1a2436 : #e4e6e9;
+    out property <color> offline-border: UiSurface.dark-mode ? #334155 : #c9cdd2;
+    out property <color> offline-text: UiSurface.dark-mode ? #94a3b8 : #68707a;
+    out property <color> offline-placeholder: UiSurface.dark-mode ? #64748b : #eceef1;
 }
 
 component CardAction inherits IconButton {

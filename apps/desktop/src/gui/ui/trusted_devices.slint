@@ -36,12 +36,12 @@ export global TrustStrings {
 
 component FingerprintBlock inherits Rectangle {
     in property <string> fingerprint;
-    background: #f0f4fa; border-radius: UiRadius.control;
+    background: UiSurface.surface-subtle; border-radius: UiRadius.control;
     height: content.preferred-height;
     content := VerticalLayout {
         width: parent.width; height: self.preferred-height;
         padding: 10px;
-        Text { text: root.fingerprint; color: #465a76; font-size: 11px; wrap: word-wrap; }
+        Text { text: root.fingerprint; color: UiSurface.text-secondary; font-size: 11px; wrap: word-wrap; }
     }
 }
 
@@ -52,7 +52,7 @@ component DeviceRow inherits FlatSurface {
     private property <bool> fingerprint-open: false;
     callback action;
     height: content.preferred-height;
-    background: white; outline-color: UiSurface.edge;
+    background: UiSurface.surface; outline-color: UiSurface.edge;
     border-radius: UiRadius.control;
     content := VerticalLayout {
         width: parent.width; height: self.preferred-height;
@@ -151,7 +151,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                 width: max(0px, parent.visible-width - dialog.scrollbar-gutter); height: self.preferred-height;
                 spacing: 16px; padding: 0px; alignment: start;
                 FlatSurface {
-                    background: #f1f6ff; outline-color: #d7e3f7; border-radius: UiRadius.surface;
+                    background: UiSurface.info-bg; outline-color: UiSurface.info-border; border-radius: UiRadius.surface;
                     height: add-content.preferred-height;
                     add-content := VerticalLayout {
                         width: parent.width; height: self.preferred-height; padding: 14px; spacing: 10px;
@@ -163,7 +163,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                             spacing: 8px;
                             RoundedLineEdit {
                                 horizontal-stretch: 1; height: 32px; text <=> root.pairing-input;
-                                placeholder-text: TrustStrings.placeholder; surrounding-background: #f1f6ff;
+                                placeholder-text: TrustStrings.placeholder; surrounding-background: UiSurface.info-bg;
                                 edited => { root.action("edit", "", ""); }
                                 accepted => { root.action("import", "", ""); }
                             }
@@ -174,10 +174,10 @@ export component TrustedDevicesDialog inherits Rectangle {
                             }
                         }
                         if root.error != "": Text {
-                            text: root.error; color: #b33c39; font-size: 11px; wrap: word-wrap;
+                            text: root.error; color: UiSurface.error-text; font-size: 11px; wrap: word-wrap;
                         }
                         if root.notice != "": Text {
-                            text: root.notice; color: #28734a; font-size: 11px; wrap: word-wrap;
+                            text: root.notice; color: UiSurface.success-text; font-size: 11px; wrap: word-wrap;
                         }
                     }
                 }
@@ -200,7 +200,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                         }
                     }
                     if root.devices.length == 0: FlatSurface {
-                        height: 48px; background: white;
+                        height: 48px; background: UiSurface.surface;
                         outline-color: UiSurface.edge; border-radius: UiRadius.control;
                         Text {
                             x: 14px; width: parent.width - 28px; height: parent.height;
@@ -222,7 +222,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                     }
                 }
                 FlatSurface {
-                    height: sharing-content.preferred-height; background: white;
+                    height: sharing-content.preferred-height; background: UiSurface.surface;
                     outline-color: UiSurface.edge; border-radius: UiRadius.control;
                     sharing-content := VerticalLayout {
                         width: parent.width; height: self.preferred-height; padding: 14px; spacing: 8px;
@@ -248,7 +248,7 @@ export component TrustedDevicesDialog inherits Rectangle {
                             }
                             Text {
                                 text: root.copy-error != "" ? root.copy-error : root.copy-notice;
-                                color: root.copy-error != "" ? #b33c39 : #28734a; font-size: 11px;
+                                color: root.copy-error != "" ? UiSurface.error-text : UiSurface.success-text; font-size: 11px;
                                 horizontal-stretch: 1; min-width: 0px; wrap: word-wrap;
                                 horizontal-alignment: right; vertical-alignment: center;
                             }

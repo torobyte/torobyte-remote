@@ -371,8 +371,7 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
 }
 
 bool GuiRuntime::CanRegisterDevice() {
-  if (!IdConnectionsAllowed() || signal_connected_ || !peer_ ||
-      !config_center_->IsSelfHosted()) return false;
+  if (!IdConnectionsAllowed() || signal_connected_ || !peer_) return false;
   {
     std::lock_guard lock(password_change_mutex_);
     if (password_change_pending_ || credential_recovery_in_progress_) return false;
@@ -390,7 +389,15 @@ void GuiRuntime::TickSignalReconnect() {
   // failures). A stalled setup or login can remain offline with no retry queued.
   if (managed_host_frontend_ || !peer_ || !IdConnectionsAllowed() ||
       status == MiniRtcSignalConnected || status == MiniRtcSignalReconnecting ||
-      status == MiniRtcSignalTlsCertError || peer_events_->Login().IdentityRejected()) {
+      status == MiniRtcSignalTlsCertError) {
+    signal_retry_at_ = {};
+    return;
+  }
+  if (peer_events_ && peer_events_->Login().IdentityRejected()) {
+    if (!config_center_->IsSelfHosted() && CanRegisterDevice() && !HasActiveSession()) {
+      LOG_INFO("Built-in Torobyte server rejected stale cached identity; auto-registering fresh ID");
+      ForceSignalReconnect(true);
+    }
     signal_retry_at_ = {};
     return;
   }
@@ -415,10 +422,13 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
     if (local_reconnect_deadline_) return 0;
     nlohmann::json message{{"op", "reconnect"}, {"request", ++local_reconnect_request_}};
     if (register_device) {
+      const bool self_hosted = config_center_->IsSelfHosted();
       message["op"] = "register_device";
       message["device"] = std::string(client_id_);
-      message["server"] = config_center_->GetSignalServerHost();
-      message["port"] = config_center_->GetSignalServerPort();
+      message["server"] = self_hosted ? config_center_->GetSignalServerHost()
+                                      : config_center_->GetDefaultServerHost();
+      message["port"] = self_hosted ? config_center_->GetSignalServerPort()
+                                    : config_center_->GetDefaultSignalServerPort();
     }
     if (!SendLocalHostCommand(std::move(message))) {
       if (register_device || !local_host_) return -1;

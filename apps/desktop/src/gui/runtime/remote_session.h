@@ -28,6 +28,7 @@
 #include "features/gallery/preview_resolution.h"
 #include "features/input/macos_modifier_swap.h"
 #include "features/input/scroll_accumulator.h"
+#include "features/support_call/support_call_manager.h"
 #include "runtime/display_resolution_state.h"
 #include "runtime/display_window_frames.h"
 #include "runtime/legacy_display_input.h"
@@ -307,6 +308,14 @@ struct RemoteSession {
   using FileTransferStatus = FileTransferState::FileTransferStatus;
   using FileTransferInfo = FileTransferState::FileTransferInfo;
   FileTransferState file_transfer_;
+
+  // Support voice/webcam call + action feedback for this controller session.
+  SupportCallManager support_call_;
+  std::mutex call_ui_mutex_;
+  int call_state_ = 0;  // 0 = idle, 1 = incoming_ringing, 2 = active
+  bool call_incoming_video_ = false;
+  std::string call_status_text_;
+  std::string action_feedback_text_;
 
   void UpdatePresentationFps(bool connected,
                              std::chrono::steady_clock::time_point now) {

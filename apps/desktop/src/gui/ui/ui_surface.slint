@@ -1,12 +1,47 @@
+import { Palette } from "std-widgets.slint";
+
 // Flat surfaces share solid outlines in software and GPU renderers.
 // Interaction states use their actual colors, including focus and validation.
 export global UiSurface {
     in-out property <bool> dark-mode: false;
+    public function apply-dark-mode(dark: bool) {
+        root.dark-mode = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
     out property <color> edge: root.dark-mode ? #334155 : #d7dfe9;
     out property <color> hover: root.dark-mode ? #475569 : #8eabd2;
     out property <color> focus: #3b82f6;
     out property <color> error: #ef4444;
     out property <color> separator: root.dark-mode ? #293548 : #e1e7ef;
+
+    out property <color> canvas: root.dark-mode ? #0f172a : #edf2f8;
+    out property <color> surface: root.dark-mode ? #1e293b : #ffffff;
+    out property <color> surface-alt: root.dark-mode ? #141d2c : #f8fafc;
+    out property <color> surface-subtle: root.dark-mode ? #192538 : #f1f5f9;
+    out property <color> surface-raised: root.dark-mode ? #243247 : #f0f4fb;
+
+    out property <color> text: root.dark-mode ? #f1f5f9 : #1c2940;
+    out property <color> text-strong: root.dark-mode ? #f8fafc : #0f172a;
+    out property <color> text-secondary: root.dark-mode ? #cbd5e1 : #344054;
+    out property <color> text-muted: root.dark-mode ? #94a3b8 : #667085;
+    out property <color> text-disabled: root.dark-mode ? #64748b : #8b8f95;
+
+    out property <color> error-bg: root.dark-mode ? #3b1820 : #fef2f2;
+    out property <color> error-border: root.dark-mode ? #7f1d1d : #fecaca;
+    out property <color> error-text: root.dark-mode ? #fca5a5 : #b42318;
+
+    out property <color> success-bg: root.dark-mode ? #113227 : #e9f6ef;
+    out property <color> success-border: root.dark-mode ? #065f46 : #86efac;
+    out property <color> success-text: root.dark-mode ? #34d399 : #166534;
+
+    out property <color> warn-bg: root.dark-mode ? #3a2a10 : #fff5df;
+    out property <color> warn-border: root.dark-mode ? #a16207 : #eab95f;
+    out property <color> warn-text: root.dark-mode ? #fcd34d : #784308;
+
+    out property <color> info-bg: root.dark-mode ? #172a46 : #e8f3ff;
+    out property <color> info-border: root.dark-mode ? #2563eb : #93c5fd;
+    out property <color> info-text: root.dark-mode ? #93c5fd : #0066b3;
 }
 
 export component FlatSurface inherits Rectangle {

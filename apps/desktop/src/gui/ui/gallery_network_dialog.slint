@@ -216,7 +216,7 @@ export component GalleryNetworkDialog inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: min(760px, parent.width - 32px);
         height: min(120px + root.list-height, parent.height - 32px);
-        background: white; border-radius: UiRadius.surface;
+        background: UiSurface.surface; border-radius: UiRadius.surface;
         outline-color: UiSurface.edge;
         TouchArea {}
         FocusScope {

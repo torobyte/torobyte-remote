@@ -759,6 +759,7 @@ function setup_targets()
             "apps/desktop/src/gui/features/clipboard/*.cpp", "apps/desktop/src/gui/features/file_transfer/*.cpp",
             "apps/desktop/src/gui/features/remote_print/*.cpp",
             "apps/desktop/src/gui/features/wallpaper/*.cpp",
+            "apps/desktop/src/gui/features/support_call/*.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.
@@ -872,7 +873,7 @@ function setup_targets()
             add_packages("nlohmann_json")
             add_includedirs("libs/wire/include")
             add_deps("rd_log", "path_manager", "windows_unattended_config")
-            add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
+            add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv", "Dwmapi", "Shell32", "Winspool")
             add_files("apps/desktop/src/platform/windows/service/main.cpp",
                 "apps/desktop/src/platform/windows/service/service_host.cpp",
                 "apps/desktop/src/platform/windows/service/rdp_session_handoff.cpp")
@@ -917,7 +918,7 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/service/rdp_session_handoff.cpp")
             add_includedirs("apps/desktop/src/platform/windows/service",
                 "apps/desktop/src/platform/windows/screen_capturer")
-            add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv")
+            add_links("Advapi32", "Wtsapi32", "Ole32", "Userenv", "Dwmapi", "Shell32", "Winspool")
             add_deps("wgc_plugin", "crossdesk_service", "crossdesk_session_helper")
             if not is_config("CROSSDESK_PORTABLE", true) then
                 add_deps("crossdesk_unlock", {inherit = false})

@@ -396,10 +396,17 @@ void GuiApplication::TickLocalHost() {
           }
         } else if (op == "reconnect" || op == "register_device") {
           const bool register_device = op == "register_device";
+          const bool self_hosted = config_center_->IsSelfHosted();
+          const std::string active_host = self_hosted
+              ? config_center_->GetSignalServerHost()
+              : config_center_->GetDefaultServerHost();
+          const int active_port = self_hosted
+              ? config_center_->GetSignalServerPort()
+              : config_center_->GetDefaultSignalServerPort();
           const bool target_matches = !register_device ||
               (message.at("device") == std::string(client_id_) &&
-               message.at("server") == config_center_->GetSignalServerHost() &&
-               message.at("port") == config_center_->GetSignalServerPort());
+               message.at("server") == active_host &&
+               message.at("port") == active_port);
           const bool accepted = target_matches && !HasActiveSession() &&
                                 ForceSignalReconnect(register_device) == 0;
           if (message.contains("request")) {

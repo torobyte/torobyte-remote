@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <winspool.h>
+#include "service_host.h"
 #else
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -44,6 +45,24 @@ bool IsTorobyteVirtualPrinter(std::string_view name) {
 constexpr const wchar_t* kWindowsSpoolPort =
     L"C:\\ProgramData\\TorobyteRemote\\PrintSpool\\torobyte_job.pdf";
 constexpr const wchar_t* kWindowsPrinterName = L"Torobyte Remote Printer";
+constexpr const wchar_t* kWindowsInstallErrorFile =
+    L"C:\\ProgramData\\TorobyteRemote\\printer_install_error.txt";
+
+void WriteInstallDiagnostic(const std::string& msg) {
+  std::error_code ec;
+  std::filesystem::create_directories(L"C:\\ProgramData\\TorobyteRemote", ec);
+  std::ofstream out(std::filesystem::path(kWindowsInstallErrorFile),
+                    std::ios::binary | std::ios::trunc);
+  if (out) out << msg;
+}
+
+std::string ReadInstallDiagnostic() {
+  std::ifstream in(std::filesystem::path(kWindowsInstallErrorFile), std::ios::binary);
+  if (!in) return {};
+  std::string out((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+  return out;
+}
 
 std::string WideToUtf8(const wchar_t* wide) {
   if (!wide || !*wide) return {};
@@ -93,19 +112,137 @@ bool RunHiddenWindowsCommand(const std::wstring& cmdline, DWORD timeout_ms = 300
   return wait == WAIT_OBJECT_0 && code == 0;
 }
 
-bool HasWindowsPrinterDriver(const wchar_t* driver_name) {
+std::wstring FindInstalledPdfDriverName() {
   DWORD needed = 0, returned = 0;
   EnumPrinterDriversW(nullptr, nullptr, 1, nullptr, 0, &needed, &returned);
-  if (needed == 0) return false;
+  if (needed == 0) return {};
   std::vector<unsigned char> buf(needed);
   if (!EnumPrinterDriversW(nullptr, nullptr, 1, buf.data(), needed, &needed, &returned)) {
-    return false;
+    return {};
   }
   const auto* infos = reinterpret_cast<const DRIVER_INFO_1W*>(buf.data());
   for (DWORD i = 0; i < returned; ++i) {
-    if (infos[i].pName && _wcsicmp(infos[i].pName, driver_name) == 0) return true;
+    if (!infos[i].pName) continue;
+    if (_wcsicmp(infos[i].pName, L"Microsoft Print To PDF") == 0) {
+      return infos[i].pName;
+    }
   }
-  return false;
+  return {};
+}
+
+std::wstring FindPrnms009InfPath() {
+  wchar_t windir[MAX_PATH]{};
+  if (GetWindowsDirectoryW(windir, MAX_PATH) == 0) {
+    wcscpy_s(windir, L"C:\\Windows");
+  }
+  const std::filesystem::path win_root(windir);
+  const std::vector<std::filesystem::path> repos = {
+      win_root / L"Sysnative" / L"DriverStore" / L"FileRepository",
+      win_root / L"System32" / L"DriverStore" / L"FileRepository",
+  };
+  std::error_code ec;
+  for (const auto& repo : repos) {
+    if (!std::filesystem::exists(repo, ec)) continue;
+    for (const auto& entry : std::filesystem::directory_iterator(repo, ec)) {
+      if (ec) break;
+      std::error_code item_ec;
+      if (!entry.is_directory(item_ec)) continue;
+      const auto fname = entry.path().filename().wstring();
+      if (fname.size() >= 12 && _wcsnicmp(fname.c_str(), L"prnms009.inf", 12) == 0) {
+        const auto inf = entry.path() / L"prnms009.inf";
+        if (std::filesystem::is_regular_file(inf, item_ec)) return inf.wstring();
+      }
+    }
+  }
+  const auto fallback = win_root / L"inf" / L"prnms009.inf";
+  if (std::filesystem::is_regular_file(fallback, ec)) return fallback.wstring();
+  return {};
+}
+
+std::wstring NativeSystemTool(const wchar_t* tool_name) {
+  wchar_t windir[MAX_PATH]{};
+  if (GetWindowsDirectoryW(windir, MAX_PATH) == 0) wcscpy_s(windir, L"C:\\Windows");
+  std::error_code ec;
+  const auto sysnative = std::filesystem::path(windir) / L"Sysnative" / tool_name;
+  if (std::filesystem::is_regular_file(sysnative, ec)) return sysnative.wstring();
+  return (std::filesystem::path(windir) / L"System32" / tool_name).wstring();
+}
+
+bool EnsureSpoolerRunning(bool restart = false) {
+  SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!scm) {
+    RunHiddenWindowsCommand(L"sc.exe config Spooler start= auto", 15000);
+    if (restart) RunHiddenWindowsCommand(L"net.exe stop Spooler /y", 20000);
+    RunHiddenWindowsCommand(L"net.exe start Spooler", 20000);
+    return true;
+  }
+  SC_HANDLE svc = OpenServiceW(scm, L"Spooler",
+                               SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP |
+                                   SERVICE_CHANGE_CONFIG);
+  if (!svc) {
+    svc = OpenServiceW(scm, L"Spooler", SERVICE_QUERY_STATUS | SERVICE_START);
+  }
+  if (!svc) {
+    CloseServiceHandle(scm);
+    return false;
+  }
+  ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE,
+                       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+  SERVICE_STATUS_PROCESS ssp{};
+  DWORD bytes_needed = 0;
+  if (restart && QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                                      reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                                      &bytes_needed) &&
+      ssp.dwCurrentState != SERVICE_STOPPED) {
+    SERVICE_STATUS dummy{};
+    ControlService(svc, SERVICE_CONTROL_STOP, &dummy);
+    for (int i = 0; i < 40; ++i) {
+      Sleep(250);
+      if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                               reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                               &bytes_needed) &&
+          ssp.dwCurrentState == SERVICE_STOPPED) {
+        break;
+      }
+    }
+  }
+  if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                           reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                           &bytes_needed) &&
+      ssp.dwCurrentState != SERVICE_RUNNING) {
+    StartServiceW(svc, 0, nullptr);
+    for (int i = 0; i < 40; ++i) {
+      Sleep(250);
+      if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                               reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                               &bytes_needed) &&
+          ssp.dwCurrentState == SERVICE_RUNNING) {
+        break;
+      }
+    }
+  }
+  const bool running =
+      QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                           reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                           &bytes_needed) &&
+      ssp.dwCurrentState == SERVICE_RUNNING;
+  CloseServiceHandle(svc);
+  CloseServiceHandle(scm);
+  return running;
+}
+
+bool RegisterLocalPortInRegistry(const wchar_t* port_name) {
+  HKEY hkey = nullptr;
+  const LONG rc = RegOpenKeyExW(
+      HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Ports",
+      0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hkey);
+  if (rc != ERROR_SUCCESS) return false;
+  const wchar_t empty[] = L"";
+  const LONG set_rc = RegSetValueExW(hkey, port_name, 0, REG_SZ,
+                                     reinterpret_cast<const BYTE*>(empty),
+                                     sizeof(empty));
+  RegCloseKey(hkey);
+  return set_rc == ERROR_SUCCESS;
 }
 
 bool AddOrDeleteLocalPort(bool add, const wchar_t* port_name, DWORD* out_status) {
@@ -254,30 +391,69 @@ bool RemotePrintManager::IsVirtualPrinterInstalled() {
 bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
 #ifdef _WIN32
   std::error_code ec;
+  std::filesystem::remove(std::filesystem::path(kWindowsInstallErrorFile), ec);
   const auto spool = SpoolDirectory();
   std::filesystem::create_directories(spool, ec);
   RunHiddenWindowsCommand(
       L"icacls \"C:\\ProgramData\\TorobyteRemote\\PrintSpool\" /grant *S-1-1-0:(OI)(CI)F /T /Q");
 
-  // Ensure Print Spooler service is running.
-  RunHiddenWindowsCommand(L"sc.exe start Spooler");
+  // 1. Ensure Print Spooler is enabled and actually RUNNING (Windows Server often disables it).
+  if (!EnsureSpoolerRunning(false)) {
+    const std::string msg = "El servicio Cola de impresión (Spooler) de Windows no pudo iniciarse.";
+    WriteInstallDiagnostic(msg);
+    if (error_out) *error_out = msg;
+    return false;
+  }
 
+  // 2. Register the local file port via XcvMonitor; fall back to Registry + Spooler restart.
   DWORD port_status = 0;
   if (!AddOrDeleteLocalPort(true, kWindowsSpoolPort, &port_status)) {
-    LOG_WARN("RemotePrint: XcvData AddPort returned status={}", port_status);
+    LOG_WARN("RemotePrint: XcvData AddPort returned status={}, trying Registry Ports fallback",
+             port_status);
+    if (RegisterLocalPortInRegistry(kWindowsSpoolPort)) {
+      EnsureSpoolerRunning(true);
+    }
   }
 
-  const wchar_t* driver = L"Microsoft Print To PDF";
-  if (!HasWindowsPrinterDriver(driver)) {
-    LOG_INFO("RemotePrint: Microsoft Print To PDF missing; attempting DISM feature enable");
+  // 3. Locate or install the "Microsoft Print To PDF" driver.
+  std::wstring driver_name = FindInstalledPdfDriverName();
+  std::wstring inf_path = FindPrnms009InfPath();
+  if (driver_name.empty() && !inf_path.empty()) {
+    LOG_INFO("RemotePrint: staging prnms009.inf via pnputil and PrintUIEntry");
     RunHiddenWindowsCommand(
-        L"dism.exe /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /NoRestart",
+        L"\"" + NativeSystemTool(L"pnputil.exe") + L"\" /add-driver \"" + inf_path + L"\" /install",
         60000);
+    RunHiddenWindowsCommand(
+        L"\"" + NativeSystemTool(L"rundll32.exe") +
+            L"\" printui.dll,PrintUIEntry /ia /m \"Microsoft Print To PDF\" /f \"" +
+            inf_path + L"\" /q",
+        60000);
+    driver_name = FindInstalledPdfDriverName();
   }
-  if (!HasWindowsPrinterDriver(driver)) {
-    if (error_out) {
-      *error_out = "Microsoft Print To PDF no está habilitado en este equipo Windows.";
+  if (driver_name.empty()) {
+    LOG_INFO("RemotePrint: enabling Printing-PrintToPDFServices-Features via DISM /All");
+    RunHiddenWindowsCommand(
+        L"\"" + NativeSystemTool(L"dism.exe") +
+            L"\" /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /All /NoRestart",
+        120000);
+    driver_name = FindInstalledPdfDriverName();
+    if (driver_name.empty()) {
+      inf_path = FindPrnms009InfPath();
+      if (!inf_path.empty()) {
+        RunHiddenWindowsCommand(
+            L"\"" + NativeSystemTool(L"rundll32.exe") +
+                L"\" printui.dll,PrintUIEntry /ia /m \"Microsoft Print To PDF\" /f \"" +
+                inf_path + L"\" /q",
+            60000);
+        driver_name = FindInstalledPdfDriverName();
+      }
     }
+  }
+  if (driver_name.empty()) {
+    const std::string msg =
+        "No se encontró el controlador Microsoft Print To PDF en Windows (verifique la característica Imprimir en PDF).";
+    WriteInstallDiagnostic(msg);
+    if (error_out) *error_out = msg;
     return false;
   }
 
@@ -285,30 +461,47 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
     return true;
   }
 
+  // 4. Register "Torobyte Remote Printer" via AddPrinterW, with PrintUIEntry / PowerShell fallbacks.
   PRINTER_INFO_2W pi2{};
   pi2.pPrinterName = const_cast<wchar_t*>(kWindowsPrinterName);
   pi2.pPortName = const_cast<wchar_t*>(kWindowsSpoolPort);
-  pi2.pDriverName = const_cast<wchar_t*>(driver);
+  pi2.pDriverName = const_cast<wchar_t*>(driver_name.c_str());
   pi2.pPrintProcessor = const_cast<wchar_t*>(L"WinPrint");
   pi2.pDatatype = const_cast<wchar_t*>(L"RAW");
   pi2.pComment = const_cast<wchar_t*>(L"Impresora virtual de Torobyte Remote");
   pi2.Attributes = PRINTER_ATTRIBUTE_LOCAL;
   HANDLE added = AddPrinterW(nullptr, 2, reinterpret_cast<LPBYTE>(&pi2));
-  if (!added) {
-    const DWORD err = GetLastError();
-    if (err == ERROR_PRINTER_ALREADY_EXISTS || IsVirtualPrinterInstalled()) {
-      return true;
-    }
-    LOG_ERROR("RemotePrint: AddPrinterW failed with error={}", err);
-    if (error_out) {
-      *error_out = "No se pudo registrar la impresora virtual (código " +
-                   std::to_string(err) + ").";
-    }
-    return false;
+  if (added) {
+    ClosePrinter(added);
+    LOG_INFO("RemotePrint: installed Torobyte Remote Printer on Windows via AddPrinterW");
+    return true;
   }
-  ClosePrinter(added);
-  LOG_INFO("RemotePrint: installed Torobyte Remote Printer on Windows");
-  return true;
+  const DWORD err = GetLastError();
+  if (err == ERROR_PRINTER_ALREADY_EXISTS || IsVirtualPrinterInstalled()) {
+    return true;
+  }
+  LOG_WARN("RemotePrint: AddPrinterW failed (err={}), trying PrintUIEntry /if fallback", err);
+  if (!inf_path.empty()) {
+    RunHiddenWindowsCommand(
+        L"\"" + NativeSystemTool(L"rundll32.exe") +
+            L"\" printui.dll,PrintUIEntry /if /b \"Torobyte Remote Printer\" /f \"" +
+            inf_path + L"\" /r \"" + kWindowsSpoolPort + L"\" /m \"" + driver_name + L"\" /q",
+        60000);
+    if (IsVirtualPrinterInstalled()) return true;
+  }
+  RunHiddenWindowsCommand(
+      L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+      L"\"Add-Printer -Name 'Torobyte Remote Printer' -DriverName '" +
+          driver_name + L"' -PortName '" + kWindowsSpoolPort + L"'\"",
+      45000);
+  if (IsVirtualPrinterInstalled()) return true;
+
+  LOG_ERROR("RemotePrint: all Windows virtual printer install methods failed (last Win32 err={})", err);
+  const std::string msg =
+      "No se pudo registrar Torobyte Remote Printer (código Win32 " + std::to_string(err) + ").";
+  WriteInstallDiagnostic(msg);
+  if (error_out) *error_out = msg;
+  return false;
 #elif defined(__APPLE__)
   const std::string script =
       "SPOOL_DIR='/Users/Shared/TorobyteRemotePrintSpool'; "
@@ -407,7 +600,16 @@ bool RemotePrintManager::UninstallVirtualPrinter(std::string* error_out) {
 
 bool RemotePrintManager::RequestInstallVirtualPrinterElevated(std::string* error_out) {
 #ifdef _WIN32
-  if (InstallVirtualPrinter(nullptr)) return true;
+  // 1. Try via CrossDeskService (LocalSystem — installs silently with zero UAC prompt!).
+  {
+    const std::string reply = QueryCrossDeskService("install_printer", 125000);
+    if (IsVirtualPrinterInstalled()) return true;
+    (void)reply;
+  }
+  // 2. Try directly (succeeds if the current process is already Administrator).
+  std::string direct_err;
+  if (InstallVirtualPrinter(&direct_err)) return true;
+  // 3. Fall back to UAC-elevated self-invocation.
   wchar_t exe[32768]{};
   if (GetModuleFileNameW(nullptr, exe, 32768) == 0) {
     if (error_out) *error_out = "No se pudo localizar el ejecutable.";
@@ -421,16 +623,22 @@ bool RemotePrintManager::RequestInstallVirtualPrinterElevated(std::string* error
   sei.lpParameters = L"--install-remote-printer";
   sei.nShow = SW_HIDE;
   if (!ShellExecuteExW(&sei)) {
-    if (error_out) *error_out = "Se canceló la autorización de administrador.";
+    if (error_out) {
+      const auto diag = ReadInstallDiagnostic();
+      *error_out = !diag.empty() ? diag : "Se canceló la autorización de administrador.";
+    }
     return false;
   }
   if (sei.hProcess) {
-    WaitForSingleObject(sei.hProcess, 60000);
+    WaitForSingleObject(sei.hProcess, 125000);
     CloseHandle(sei.hProcess);
   }
   const bool installed = IsVirtualPrinterInstalled();
   if (!installed && error_out) {
-    *error_out = "No se pudo completar la instalación de la impresora virtual.";
+    const auto diag = ReadInstallDiagnostic();
+    *error_out = !diag.empty() ? diag
+                               : (!direct_err.empty() ? direct_err
+                                                      : "No se pudo completar la instalación de la impresora virtual.");
   }
   return installed;
 #else

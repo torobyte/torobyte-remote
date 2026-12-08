@@ -133,6 +133,16 @@ export global FontAwesomeIcons {
     out property <string> keyboard: "\u{f11c}";
     out property <string> layer-group: "\u{f5fd}";
     out property <string> microphone: "\u{f130}";
+    out property <string> microphone-slash: "\u{f131}";
+    out property <string> phone: "\u{f095}";
+    out property <string> phone-slash: "\u{f3dd}";
+    out property <string> video: "\u{f03d}";
+    out property <string> video-slash: "\u{f4e2}";
+    out property <string> bolt: "\u{f0e7}";
+    out property <string> terminal: "\u{f120}";
+    out property <string> camera: "\u{f030}";
+    out property <string> trash: "\u{f1f8}";
+    out property <string> power-off: "\u{f011}";
     out property <string> minus: "\u{f068}";
     out property <string> pen: "\u{f304}";
     out property <string> rotate: "\u{f2f1}";
@@ -317,7 +327,7 @@ export component CompactComboBox inherits FlatSurface {
         width: parent.width - self.x - (root.show-arrow ? 28px : self.x);
         height: parent.height;
         text: root.model[root.current-index];
-        color: root.enabled && root.option-enabled(root.current-index) ? #202124 : #8b8f95;
+        color: root.enabled && root.option-enabled(root.current-index) ? UiSurface.text : UiSurface.text-disabled;
         font-size: root.subtle ? 12px : ImGuiFontStyle.body;
         overflow: elide;
         vertical-alignment: center;
@@ -328,7 +338,7 @@ export component CompactComboBox inherits FlatSurface {
         width: 18px; height: parent.height;
         // Switch glyphs so the software renderer also shows the open state.
         text: combo-popup.is-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
-        color: !root.enabled ? #98a2b3 : combo-popup.is-open ? UiSurface.focus : ControlStyle.icon;
+        color: !root.enabled ? UiSurface.text-disabled : combo-popup.is-open ? UiSurface.focus : ControlStyle.icon;
         font-family: "Font Awesome 6 Free";
         font-weight: 900;
         font-size: 10px;
@@ -374,7 +384,7 @@ export component CompactComboBox inherits FlatSurface {
             width: parent.width;
             height: parent.height * root.popup-progress;
             opacity: root.popup-progress;
-            background: white;
+            background: UiSurface.surface;
             outline-color: root.normal-outline-color;
             border-radius: UiRadius.menu;
             clip: true;
@@ -394,12 +404,12 @@ export component CompactComboBox inherits FlatSurface {
                     width: parent.width;
                     height: 23px;
                     border-radius: UiRadius.control;
-                    background: !self.selectable ? white : index == root.current-index
+                    background: !self.selectable ? UiSurface.surface : index == root.current-index
                         ? (option-touch.pressed ? ButtonStyle.pressed : ButtonStyle.hover)
-                        : option-touch.pressed ? ButtonStyle.pressed : option-touch.has-hover ? ButtonStyle.hover : white;
+                        : option-touch.pressed ? ButtonStyle.pressed : option-touch.has-hover ? ButtonStyle.hover : UiSurface.surface;
                     Text {
                         x: 6px; width: parent.width - 28px; height: parent.height; text: choice;
-                        color: !parent.selectable ? #8b8f95 : index == root.current-index ? ControlStyle.selected-text : #202124;
+                        color: !parent.selectable ? UiSurface.text-disabled : index == root.current-index ? ControlStyle.selected-text : UiSurface.text;
                         accessible-role: none;
                         font-weight: index == root.current-index ? 600 : 400;
                         font-size: root.subtle ? 12px : ImGuiFontStyle.body; overflow: elide; vertical-alignment: center;
@@ -529,7 +539,7 @@ export component PrimaryButton inherits FlatSurface {
 
     min-width: 72px;
     height: 32px;
-    background: !root.enabled ? #b8c1d1
+    background: !root.enabled ? (UiSurface.dark-mode ? #334155 : #b8c1d1)
               : touch.pressed ? #254cc0
               : touch.has-hover ? #4574f0
               : #3564e3;
@@ -594,7 +604,7 @@ export component ToggleSwitch inherits Rectangle {
 
     width: 36px;
     height: 20px;
-    background: !root.enabled ? #d0d5dd : root.checked ? #2463c7 : #98a2b3;
+    background: !root.enabled ? (UiSurface.dark-mode ? #334155 : #d0d5dd) : root.checked ? #2463c7 : (UiSurface.dark-mode ? #475569 : #98a2b3);
     border-radius: self.height / 2;
 
     Rectangle {

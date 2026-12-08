@@ -119,7 +119,7 @@ export component GalleryMenuButton inherits Rectangle {
         popup-focus := FocusScope {
             key-pressed(event) => { return root.handle-key(event); }
             FlatSurface {
-                background: white; outline-color: UiSurface.edge; border-radius: UiRadius.menu;
+                background: UiSurface.surface; outline-color: UiSurface.edge; border-radius: UiRadius.menu;
                 clip: true;
                 if root.destructive-index > 0: SurfaceSeparator {
                     x: 10px; y: root.menu-padding + root.destructive-index * root.row-height + (root.divider-spacing - 1px) / 2;

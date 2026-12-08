@@ -89,7 +89,7 @@ export component WorkbenchButton inherits FlatSurface {
         ? (touch.pressed ? #912018 : touch.has-hover ? #b42318 : #d92d20)
         : root.soft
         ? (root.primary
-            ? (touch.pressed ? #254cc0 : touch.has-hover || root.show-focus ? WorkbenchStyle.accent : #dce7ff)
+            ? (touch.pressed ? #254cc0 : touch.has-hover || root.show-focus ? WorkbenchStyle.accent : UiSurface.info-bg)
             : (touch.pressed ? ButtonStyle.pressed : touch.has-hover ? ButtonStyle.hover : ButtonStyle.surface))
         : root.primary
         ? (touch.pressed ? #254cc0 : touch.has-hover ? #4574f0 : WorkbenchStyle.accent)
@@ -170,10 +170,10 @@ export component WorkbenchNotice inherits FlatSurface {
     in property <string> icon;
     in property <bool> error: false;
     in property <length> width-limit: 360px;
-    private property <color> foreground: root.error ? #b42318 : #146c49;
+    private property <color> foreground: root.error ? UiSurface.error-text : UiSurface.success-text;
     width: min(root.width-limit, max(280px, message.preferred-width + 64px));
     height: 64px;
-    background: root.error ? #fff1f0 : #e9f6ef;
+    background: root.error ? UiSurface.error-bg : UiSurface.success-bg;
     outline-color: root.error ? UiSurface.error : UiSurface.edge;
     border-radius: UiRadius.surface;
     accessible-role: AccessibleRole.text;

@@ -85,11 +85,11 @@ export component MessagePanel inherits SettingsDialog {
         x: 24px; y: root.content-top; width: parent.width - 48px;
         height: root.notice-text == "" ? 0px : notice-label.preferred-height + 20px;
         visible: root.notice-text != "";
-        border-radius: UiRadius.control; background: #fef2f2;
+        border-radius: UiRadius.control; background: UiSurface.error-bg;
         notice-label := Text {
             x: 10px; y: 10px; width: parent.width - 20px;
             height: self.preferred-height;
-            text: root.notice-text; font-size: 12px; wrap: word-wrap; color: #b3261e;
+            text: root.notice-text; font-size: 12px; wrap: word-wrap; color: UiSurface.error-text;
         }
     }
     message-content := FlatSurface {

@@ -81,7 +81,8 @@ class MacMetalVideoRenderer final : public VideoRenderer {
   // Slint's tab strip above the native video surface. A rendered outcome
   // carries metadata from the exact slot submitted to the command buffer.
   RenderOutcome RenderLatest(std::string_view remote_id,
-                             double top_inset_points);
+                             double top_inset_points,
+                             double right_inset_points = 0.0);
 
   // Used only when a session closes, so thumbnail generation does not require
   // a second per-frame CPU copy during normal playback.

@@ -762,6 +762,7 @@ struct MacMetalVideoRenderer::Impl {
   NSView* slint_view = nil;
   CrossDeskMetalVideoView* video_view = nil;
   NSLayoutConstraint* video_top = nil;
+  NSLayoutConstraint* video_trailing = nil;
   NSTitlebarAccessoryViewController* title_accessory_controller = nil;
   CAMetalLayer* metal_layer = nil;
   struct DrawableRequest {
@@ -915,6 +916,7 @@ struct MacMetalVideoRenderer::Impl {
         [frame_view layoutSubtreeIfNeeded];
       }
       video_top = nil;
+      video_trailing = nil;
       video_view = nil;
       slint_view = nil;
       metal_layer = nil;
@@ -959,7 +961,7 @@ struct MacMetalVideoRenderer::Impl {
     native_surface_needs_redraw->store(true, std::memory_order_release);
   }
 
-  CGSize UpdateVideoGeometry(double top_inset_points) {
+  CGSize UpdateVideoGeometry(double top_inset_points, double right_inset_points = 0.0) {
     if (slint_view == nil || video_view == nil || metal_layer == nil) {
       return CGSizeZero;
     }
@@ -971,8 +973,18 @@ struct MacMetalVideoRenderer::Impl {
 
     const CGFloat inset = std::clamp<CGFloat>(
         top_inset_points, 0.0, NSHeight(slint_view.bounds));
+    const CGFloat trailing = -std::clamp<CGFloat>(
+        right_inset_points, 0.0, std::max<CGFloat>(0.0, NSWidth(slint_view.bounds) - 1.0));
+    bool layout_changed = false;
     if (video_top.constant != inset) {
       video_top.constant = inset;
+      layout_changed = true;
+    }
+    if (video_trailing != nil && video_trailing.constant != trailing) {
+      video_trailing.constant = trailing;
+      layout_changed = true;
+    }
+    if (layout_changed) {
       [parent layoutSubtreeIfNeeded];
       native_surface_needs_redraw->store(true, std::memory_order_release);
     }
@@ -1299,11 +1311,13 @@ bool MacMetalVideoRenderer::Attach(void* opaque_slint_view,
     NSView* video = impl_->video_view;
     impl_->video_top =
         [video.topAnchor constraintEqualToAnchor:requested_view.topAnchor];
+    impl_->video_trailing =
+        [video.trailingAnchor constraintEqualToAnchor:requested_view.trailingAnchor];
     [NSLayoutConstraint activateConstraints:@[
         impl_->video_top,
         [video.bottomAnchor constraintEqualToAnchor:requested_view.bottomAnchor],
         [video.leadingAnchor constraintEqualToAnchor:requested_view.leadingAnchor],
-        [video.trailingAnchor constraintEqualToAnchor:requested_view.trailingAnchor],
+        impl_->video_trailing,
     ]];
 
     impl_->title_accessory_controller =
@@ -1400,13 +1414,13 @@ bool MacMetalVideoRenderer::NeedsSurfaceRedraw() const {
 }
 
 MacMetalVideoRenderer::RenderOutcome MacMetalVideoRenderer::RenderLatest(
-    std::string_view remote_id, double top_inset_points) {
+    std::string_view remote_id, double top_inset_points, double right_inset_points) {
   if (!IsReady() || !IsAttached()) {
     return {RenderResult::failed};
   }
 
   @autoreleasepool {
-    const CGSize raster_limit = impl_->UpdateVideoGeometry(top_inset_points);
+    const CGSize raster_limit = impl_->UpdateVideoGeometry(top_inset_points, right_inset_points);
     return DrawFrame(remote_id, raster_limit.width, raster_limit.height, true);
   }
 }

@@ -3,6 +3,7 @@
 
 #include <SDL3/SDL.h>
 #include <display_stream_id.h>
+#include <libyuv.h>
 #include <openssl/rand.h>
 #include <remote_action.h>
 #include <slint.h>
@@ -70,6 +71,8 @@
 #include "runtime/privacy_control_state.h"
 #if _WIN32
 #include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 
 #include "platform/windows/gui/folder_dialog.h"
 #include "platform/windows/gui/slint_backend.h"
@@ -1195,6 +1198,8 @@ struct GuiApplication::StreamView {
   std::shared_ptr<slint::VectorModel<ui::ChatEntry>> chat_model =
       std::make_shared<slint::VectorModel<ui::ChatEntry>>();
   uint64_t chat_revision = 0;
+  uint64_t local_cam_seq = 0;
+  uint64_t remote_cam_seq = 0;
   bool printer_queried = false;
   WindowDragState drag;
   RelativeMouseMotion game_motion;
@@ -1387,6 +1392,13 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<ui::GalleryNetworkDevice>>();
   std::shared_ptr<slint::VectorModel<ui::HostChatEntry>> host_chat_model =
       std::make_shared<slint::VectorModel<ui::HostChatEntry>>();
+  std::shared_ptr<slint::VectorModel<ui::SupportChatEntry>> support_chat_model =
+      std::make_shared<slint::VectorModel<ui::SupportChatEntry>>();
+  std::optional<slint::ComponentHandle<ui::RemoteSupportChatWindow>> remote_chat;
+  bool remote_chat_visible = false;
+  int remote_chat_position_attempts = 0;
+  uint64_t host_local_cam_seq = 0;
+  uint64_t host_remote_cam_seq = 0;
   uint64_t host_chat_revision = 0;
   std::chrono::steady_clock::time_point last_theme_poll{};
   std::chrono::steady_clock::time_point last_printer_poll{};
@@ -2522,6 +2534,28 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       ui_->local_printer_installing.store(false);
     }).detach();
   });
+#ifdef __APPLE__
+  main->set_macos_uninstall_available(true);
+  main->on_uninstall_macos_app([this] {
+    std::thread([]() {
+      if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remote.app")) {
+        std::system("open \"/Applications/Desinstalar Torobyte Remote.app\" &");
+      } else {
+        std::system(
+            "osascript -e 'display dialog \"¿Deseas desinstalar Torobyte Remote y eliminar todas sus configuraciones, caché, registros e impresora virtual?\" "
+            "with title \"Desinstalar Torobyte Remote\" buttons {\"Cancelar\", \"Desinstalar todo\"} default button \"Cancelar\" with icon caution' "
+            "&& osascript -e 'do shell script \"pkill -x CrossDesk || true; pkill -x Torobyte\\\\ Remote || true; "
+            "rm -rf /Applications/Torobyte\\\\ Remote.app /Applications/Torobyte\\\\ Remote\\\\ Host.app /Applications/Desinstalar\\\\ Torobyte\\\\ Remote.app "
+            "/Library/Audio/Plug-Ins/HAL/CrossDeskMicrophone.driver /usr/libexec/cups/backend/torobyte-print /Users/Shared/TorobyteRemotePrintSpool; "
+            "lpadmin -x Torobyte_Remote_Printer 2>/dev/null || true; "
+            "rm -rf $HOME/.config/CrossDesk $HOME/.cache/CrossDesk $HOME/Library/Logs/CrossDesk $HOME/Library/LaunchAgents/CrossDesk.plist; "
+            "security delete-generic-password -s \\\"CrossDesk Saved Passwords\\\" 2>/dev/null || true; "
+            "security delete-generic-password -s \\\"CrossDesk Connection\\\" 2>/dev/null || true; "
+            "security delete-generic-password -s \\\"CrossDesk Windows Unlock\\\" 2>/dev/null || true\" with administrator privileges' &");
+      }
+    }).detach();
+  });
+#endif
   main->on_refresh_password([this] {
     const auto password = GenerateRandomPassword(password_saved_);
     if (!password) {
@@ -3162,6 +3196,108 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_mark_chat_read([&view] {
     std::lock_guard lock(view.session->chat_mutex_);
     view.session->chat_unread_count_ = 0;
+  });
+  stream->on_start_voice_call([this, &view] {
+    StartControllerSupportCall(view.session, false);
+  });
+  stream->on_start_video_call([this, &view] {
+    StartControllerSupportCall(view.session, true);
+  });
+  stream->on_accept_call([this, &view](bool with_video) {
+    AcceptControllerSupportCall(view.session, with_video);
+  });
+  stream->on_end_call([this, &view] {
+    EndControllerSupportCall(view.session, true);
+  });
+  stream->on_toggle_call_mic([&view] {
+    view.session->support_call_.SetMicEnabled(!view.session->support_call_.IsMicEnabled());
+  });
+  stream->on_toggle_call_cam([&view] {
+    const bool want = !view.session->support_call_.IsCamEnabled();
+    if (!view.session->support_call_.SetCamEnabled(want)) {
+      std::lock_guard lock(view.session->call_ui_mutex_);
+      view.session->call_status_text_ = view.session->support_call_.LastError();
+    }
+  });
+  stream->on_remote_system_action([this, &view](slint::SharedString action) {
+    SendRemoteSystemAction(view.session, std::string(action));
+  });
+  stream->on_capture_screenshot([this, &view] {
+    std::vector<unsigned char> nv12;
+    int width = 0, height = 0;
+    if (auto renderer = view.session->GetVideoRenderer();
+        renderer && renderer->CopyLatestNv12(view.session->remote_id_, &nv12, &width, &height) &&
+        width > 0 && height > 0) {
+      // captured from native renderer
+    } else {
+      std::lock_guard lock(view.session->video_frame_mutex_);
+      if (view.session->front_frame_ && !view.session->front_frame_->empty() &&
+          view.session->video_width_ > 0 && view.session->video_height_ > 0) {
+        nv12 = *view.session->front_frame_;
+        width = view.session->video_width_;
+        height = view.session->video_height_;
+      }
+    }
+    const bool english = localization_language_index_ == 1;
+    if (nv12.empty() || width <= 0 || height <= 0) {
+      std::lock_guard lock(view.session->call_ui_mutex_);
+      view.session->action_feedback_text_ = english ? "No video frame available yet" : "Aún no hay imagen disponible";
+      return;
+    }
+    std::vector<uint8_t> bgr(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
+    const uint8_t* y_plane = nv12.data();
+    const uint8_t* uv_plane = nv12.data() + static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (libyuv::NV12ToRGB24(y_plane, width, uv_plane, width, bgr.data(), width * 3, width, height) != 0) {
+      return;
+    }
+    std::filesystem::path save_dir;
+#ifdef _WIN32
+    if (const char* up = std::getenv("USERPROFILE"); up && *up) {
+      save_dir = std::filesystem::path(up) / "Downloads";
+    }
+#else
+    if (const char* home = std::getenv("HOME"); home && *home) {
+      save_dir = std::filesystem::path(home) / "Downloads";
+    }
+#endif
+    if (save_dir.empty()) save_dir = std::filesystem::temp_directory_path();
+    std::error_code ec;
+    std::filesystem::create_directories(save_dir, ec);
+    const auto ts = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto out_path = save_dir / ("Torobyte_Captura_" + view.session->remote_id_ + "_" + std::to_string(ts) + ".bmp");
+    const uint32_t row_stride = static_cast<uint32_t>((width * 3 + 3) & ~3);
+    const uint32_t img_bytes = row_stride * static_cast<uint32_t>(height);
+    const uint32_t file_size = 54 + img_bytes;
+    unsigned char hdr[54]{};
+    hdr[0] = 'B'; hdr[1] = 'M';
+    std::memcpy(hdr + 2, &file_size, 4);
+    const uint32_t offset = 54;
+    std::memcpy(hdr + 10, &offset, 4);
+    const uint32_t info_size = 40;
+    std::memcpy(hdr + 14, &info_size, 4);
+    const int32_t w32 = width;
+    const int32_t h32 = -height;  // top-down DIB
+    std::memcpy(hdr + 18, &w32, 4);
+    std::memcpy(hdr + 22, &h32, 4);
+    const uint16_t planes = 1, bpp = 24;
+    std::memcpy(hdr + 26, &planes, 2);
+    std::memcpy(hdr + 28, &bpp, 2);
+    std::memcpy(hdr + 34, &img_bytes, 4);
+    std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+    if (out) {
+      out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+      std::vector<uint8_t> pad(row_stride - static_cast<uint32_t>(width * 3), 0);
+      for (int y = 0; y < height; ++y) {
+        out.write(reinterpret_cast<const char*>(bgr.data() + static_cast<size_t>(y) * width * 3), width * 3);
+        if (!pad.empty()) out.write(reinterpret_cast<const char*>(pad.data()), static_cast<std::streamsize>(pad.size()));
+      }
+      out.close();
+      std::lock_guard lock(view.session->call_ui_mutex_);
+      view.session->action_feedback_text_ =
+          (english ? "Saved to Downloads: " : "Guardada en Descargas: ") + out_path.filename().string();
+      view.window->invoke_show_drop_error(UiText(view.session->action_feedback_text_));
+    }
   });
   stream->on_toggle_clipboard([this, &view] {
     if (view.session->view_only_ || !config_center_->IsClipboardSyncEnabled()) return;
@@ -4740,6 +4876,262 @@ void GuiRuntime::HandleRemotePrinterStatus(const std::string& remote_id,
   if (!message.empty()) props->remote_print_status_ = message;
 }
 
+void GuiRuntime::SendRemoteSystemAction(const std::shared_ptr<RemoteSession>& props,
+                                        const std::string& action) {
+  if (!props || !props->peer_ || action.empty()) return;
+  if (action == "send_sas" || action == "lock_screen") {
+    RemoteAction ra{};
+    ra.type = ControlType::service_command;
+    ra.c.flag = (action == "send_sas") ? ServiceCommandFlag::send_sas
+                                       : ServiceCommandFlag::lock_workstation;
+    const std::string wire = ra.to_json();
+    if (auto parsed = nlohmann::json::parse(wire, nullptr, false); !parsed.is_discarded()) {
+      SendSessionControlJson(props, parsed);
+    }
+  }
+  SendSessionControlJson(props, {{"type", "torobyte_sys_action"}, {"action", action}});
+}
+
+void GuiRuntime::HandleIncomingSystemAction(const std::string& remote_id,
+                                            const std::string& action) {
+  (void)remote_id;
+  LOG_INFO("Torobyte remote system action requested: {}", action);
+#ifdef _WIN32
+  if (action == "send_sas") {
+    pending_windows_service_sas_.store(true, std::memory_order_relaxed);
+    return;
+  }
+  if (action == "lock_screen") {
+    LockWorkStation();
+    return;
+  }
+  if (action == "task_manager") {
+    ShellExecuteW(nullptr, L"open", L"taskmgr.exe", nullptr, nullptr, SW_SHOWNORMAL);
+    return;
+  }
+  if (action == "open_terminal") {
+    ShellExecuteW(nullptr, L"open", L"cmd.exe", nullptr, nullptr, SW_SHOWNORMAL);
+    return;
+  }
+  if (action == "show_desktop") {
+    INPUT inputs[4]{};
+    inputs[0].type = INPUT_KEYBOARD; inputs[0].ki.wVk = VK_LWIN;
+    inputs[1].type = INPUT_KEYBOARD; inputs[1].ki.wVk = 'D';
+    inputs[2].type = INPUT_KEYBOARD; inputs[2].ki.wVk = 'D'; inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    inputs[3].type = INPUT_KEYBOARD; inputs[3].ki.wVk = VK_LWIN; inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, inputs, sizeof(INPUT));
+    return;
+  }
+  if (action == "open_run") {
+    INPUT inputs[4]{};
+    inputs[0].type = INPUT_KEYBOARD; inputs[0].ki.wVk = VK_LWIN;
+    inputs[1].type = INPUT_KEYBOARD; inputs[1].ki.wVk = 'R';
+    inputs[2].type = INPUT_KEYBOARD; inputs[2].ki.wVk = 'R'; inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    inputs[3].type = INPUT_KEYBOARD; inputs[3].ki.wVk = VK_LWIN; inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, inputs, sizeof(INPUT));
+    return;
+  }
+  if (action == "reboot") {
+    ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/r /t 3 /f", nullptr, SW_HIDE);
+    return;
+  }
+#elif defined(__APPLE__)
+  auto run_bg = [](const char* cmd) {
+    std::thread([c = std::string(cmd)]() {
+      const int rc = std::system(c.c_str());
+      (void)rc;
+    }).detach();
+  };
+  if (action == "lock_screen") {
+    run_bg("/usr/bin/pmset displaysleepnow");
+  } else if (action == "task_manager") {
+    run_bg("/usr/bin/open -a 'Activity Monitor'");
+  } else if (action == "open_terminal") {
+    run_bg("/usr/bin/open -a Terminal");
+  } else if (action == "show_desktop") {
+    run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to key code 103'");
+  } else if (action == "open_run") {
+    run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to keystroke space using command down'");
+  } else if (action == "reboot") {
+    run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to restart'");
+  }
+#else
+  (void)action;
+#endif
+}
+
+void GuiRuntime::SendHostCallJson(const nlohmann::json& payload) {
+  std::string target;
+  {
+    std::lock_guard lock(host_call_mutex_);
+    target = host_call_peer_id_;
+  }
+  if (target.empty()) {
+    std::lock_guard lock(host_chat_mutex_);
+    target = host_chat_peer_id_;
+  }
+  if (target.empty()) {
+    const auto controllers = ConnectedControllers();
+    if (!controllers.empty()) target = controllers.front();
+  }
+  if (target.empty()) return;
+  const std::string dumped = payload.dump();
+  SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
+}
+
+void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
+                                            bool with_video) {
+  if (!props) return;
+  props->support_call_.Start(true, with_video);
+  {
+    std::lock_guard lock(props->call_ui_mutex_);
+    props->call_state_ = 2;
+    props->call_incoming_video_ = with_video;
+    props->call_status_text_ = props->support_call_.LastError();
+  }
+  SendSessionControlJson(props, {
+      {"type", "torobyte_call_ctrl"},
+      {"action", with_video ? "start_video" : "start_voice"},
+      {"cam", props->support_call_.IsCamEnabled()},
+  });
+}
+
+void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
+                                             bool with_video) {
+  if (!props) return;
+  props->support_call_.Start(true, with_video);
+  {
+    std::lock_guard lock(props->call_ui_mutex_);
+    props->call_state_ = 2;
+    props->call_status_text_ = props->support_call_.LastError();
+  }
+  SendSessionControlJson(props, {
+      {"type", "torobyte_call_ctrl"},
+      {"action", "accept"},
+      {"cam", props->support_call_.IsCamEnabled()},
+  });
+}
+
+void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
+                                          bool notify_peer) {
+  if (!props) return;
+  props->support_call_.Stop();
+  {
+    std::lock_guard lock(props->call_ui_mutex_);
+    props->call_state_ = 0;
+    props->call_incoming_video_ = false;
+    props->call_status_text_.clear();
+  }
+  if (notify_peer) {
+    SendSessionControlJson(props, {{"type", "torobyte_call_ctrl"}, {"action", "end"}});
+  }
+}
+
+void GuiRuntime::StartHostSupportCall(bool with_video) {
+  host_support_call_.Start(true, with_video);
+  {
+    std::lock_guard lock(host_call_mutex_);
+    host_call_state_ = 2;
+    host_call_incoming_video_ = with_video;
+    host_call_status_text_ = host_support_call_.LastError();
+  }
+  SendHostCallJson({
+      {"type", "torobyte_call_ctrl"},
+      {"action", with_video ? "start_video" : "start_voice"},
+      {"cam", host_support_call_.IsCamEnabled()},
+  });
+}
+
+void GuiRuntime::AcceptHostSupportCall(bool with_video) {
+  host_support_call_.Start(true, with_video);
+  {
+    std::lock_guard lock(host_call_mutex_);
+    host_call_state_ = 2;
+    host_call_status_text_ = host_support_call_.LastError();
+  }
+  SendHostCallJson({
+      {"type", "torobyte_call_ctrl"},
+      {"action", "accept"},
+      {"cam", host_support_call_.IsCamEnabled()},
+  });
+}
+
+void GuiRuntime::EndHostSupportCall(bool notify_peer) {
+  host_support_call_.Stop();
+  {
+    std::lock_guard lock(host_call_mutex_);
+    host_call_state_ = 0;
+    host_call_incoming_video_ = false;
+    host_call_status_text_.clear();
+  }
+  if (notify_peer) {
+    SendHostCallJson({{"type", "torobyte_call_ctrl"}, {"action", "end"}});
+  }
+}
+
+void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
+                                           bool is_controller_side,
+                                           const nlohmann::json& msg) {
+  const std::string action = msg.value("action", std::string{});
+  if (is_controller_side) {
+    const auto props = FindRemoteSession(remote_id);
+    if (!props) return;
+    if (action == "start_voice" || action == "start_video") {
+      std::lock_guard lock(props->call_ui_mutex_);
+      if (props->call_state_ == 0) {
+        props->call_state_ = 1;
+        props->call_incoming_video_ = (action == "start_video");
+      }
+    } else if (action == "end") {
+      EndControllerSupportCall(props, false);
+    }
+    return;
+  }
+  // Host side: auto-deploy bottom-right support chat window on incoming call!
+  if (action == "start_voice" || action == "start_video") {
+    {
+      std::lock_guard lock(host_call_mutex_);
+      host_call_peer_id_ = remote_id;
+      if (host_call_state_ == 0) {
+        host_call_state_ = 1;
+        host_call_incoming_video_ = (action == "start_video");
+      }
+    }
+    {
+      std::lock_guard lock(host_chat_mutex_);
+      host_chat_peer_id_ = remote_id;
+      host_chat_open_requested_ = true;
+    }
+  } else if (action == "end") {
+    EndHostSupportCall(false);
+  }
+}
+
+void GuiRuntime::HandleIncomingCallAudio(const std::string& remote_id,
+                                         bool is_controller_side,
+                                         const std::string& b64_ulaw) {
+  if (is_controller_side) {
+    if (auto props = FindRemoteSession(remote_id)) {
+      props->support_call_.OnRemoteAudioPacket(b64_ulaw);
+    }
+  } else {
+    host_support_call_.OnRemoteAudioPacket(b64_ulaw);
+  }
+}
+
+void GuiRuntime::HandleIncomingCallVideo(const std::string& remote_id,
+                                         bool is_controller_side,
+                                         int width, int height,
+                                         const std::string& b64_qoi) {
+  if (is_controller_side) {
+    if (auto props = FindRemoteSession(remote_id)) {
+      props->support_call_.OnRemoteVideoPacket(width, height, b64_qoi);
+    }
+  } else {
+    host_support_call_.OnRemoteVideoPacket(width, height, b64_qoi);
+  }
+}
+
 void GuiApplication::HandleCredentialRecovery() {
   if (managed_host_frontend_ || !IdConnectionsAllowed()) return;
   CredentialRecoveryAction action;
@@ -4980,11 +5372,42 @@ void GuiApplication::SyncMainWindow() {
       if (!ui_->theme_initialized || want_dark != ui_->current_dark_mode) {
         ui_->theme_initialized = true;
         ui_->current_dark_mode = want_dark;
-        ui_->main->global<ui::UiSurface>().set_dark_mode(want_dark);
-        ui_->wall->global<ui::UiSurface>().set_dark_mode(want_dark);
+        ui_->main->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
+        ui_->wall->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
         for (auto& [_, sv] : ui_->streams) {
-          sv.window->global<ui::UiSurface>().set_dark_mode(want_dark);
+          sv.window->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
         }
+        for (auto& [_, fb] : ui_->file_browsers) {
+          if (fb) fb->SetDarkMode(want_dark);
+        }
+        if (ui_->transfer_window) {
+          (*ui_->transfer_window)->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
+        }
+        if (ui_->clipboard_notification) {
+          (*ui_->clipboard_notification)->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
+        }
+        if (ui_->remote_chat) {
+          (*ui_->remote_chat)->global<ui::UiSurface>().invoke_apply_dark_mode(want_dark);
+        }
+#ifdef __APPLE__
+        SetMacAppDarkAppearance(want_dark);
+#elif defined(_WIN32)
+        auto apply_win_dark = [want_dark](HWND hwnd) {
+          if (!hwnd) return;
+          BOOL val = want_dark ? TRUE : FALSE;
+          if (FAILED(DwmSetWindowAttribute(hwnd, 20, &val, sizeof(val)))) {
+            DwmSetWindowAttribute(hwnd, 19, &val, sizeof(val));
+          }
+        };
+        apply_win_dark(ui_->main->window().win32_hwnd());
+        apply_win_dark(ui_->wall->window().win32_hwnd());
+        for (auto& [_, sv] : ui_->streams) {
+          apply_win_dark(sv.window->window().win32_hwnd());
+        }
+        if (ui_->remote_chat) {
+          apply_win_dark((*ui_->remote_chat)->window().win32_hwnd());
+        }
+#endif
       }
     }
     if (ui_->main->get_settings_open() &&
@@ -4995,21 +5418,174 @@ void GuiApplication::SyncMainWindow() {
     }
   }
   {
-    std::lock_guard lock(host_chat_mutex_);
-    if (host_chat_open_requested_) {
-      host_chat_open_requested_ = false;
-      ui_->main->set_host_chat_open(true);
-    }
-    if (ui_->host_chat_revision != host_chat_revision_) {
-      ui_->host_chat_revision = host_chat_revision_;
-      std::vector<ui::HostChatEntry> entries;
-      entries.reserve(host_chat_messages_.size());
-      for (const auto& m : host_chat_messages_) {
-        entries.push_back(ui::HostChatEntry{
-            UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+    bool open_remote_chat = false;
+    {
+      std::lock_guard lock(host_chat_mutex_);
+      if (host_chat_open_requested_) {
+        host_chat_open_requested_ = false;
+        open_remote_chat = true;
       }
-      ui_->host_chat_model->set_vector(std::move(entries));
-      ui_->main->set_host_chat_messages(ui_->host_chat_model);
+      if (ui_->host_chat_revision != host_chat_revision_) {
+        ui_->host_chat_revision = host_chat_revision_;
+        std::vector<ui::HostChatEntry> entries;
+        std::vector<ui::SupportChatEntry> support_entries;
+        entries.reserve(host_chat_messages_.size());
+        support_entries.reserve(host_chat_messages_.size());
+        for (const auto& m : host_chat_messages_) {
+          entries.push_back(ui::HostChatEntry{
+              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+          support_entries.push_back(ui::SupportChatEntry{
+              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+        }
+        ui_->host_chat_model->set_vector(std::move(entries));
+        ui_->main->set_host_chat_messages(ui_->host_chat_model);
+        ui_->support_chat_model->set_vector(std::move(support_entries));
+        if (ui_->remote_chat) {
+          (*ui_->remote_chat)->set_messages(ui_->support_chat_model);
+        }
+      }
+    }
+    int host_call_state = 0;
+    bool host_call_incoming_video = false;
+    std::string host_call_status;
+    {
+      std::lock_guard lock(host_call_mutex_);
+      host_call_state = host_call_state_;
+      host_call_incoming_video = host_call_incoming_video_;
+      host_call_status = host_call_status_text_;
+    }
+    if (host_call_state != 0 && ConnectedControllers().empty()) {
+      EndHostSupportCall(false);
+      host_call_state = 0;
+      host_call_incoming_video = false;
+      host_call_status.clear();
+    }
+    if (open_remote_chat || host_call_state != 0) {
+      if (!ui_->remote_chat) {
+        auto chat_win = ui::RemoteSupportChatWindow::create();
+        chat_win->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
+        chat_win->set_messages(ui_->support_chat_model);
+        chat_win->on_send_message([this](slint::SharedString value) {
+          SendHostChatMessage(std::string(value));
+        });
+        chat_win->on_start_voice_call([this] { StartHostSupportCall(false); });
+        chat_win->on_start_video_call([this] { StartHostSupportCall(true); });
+        chat_win->on_accept_call([this](bool with_video) { AcceptHostSupportCall(with_video); });
+        chat_win->on_end_call([this] { EndHostSupportCall(true); });
+        chat_win->on_toggle_mic([this] {
+          host_support_call_.SetMicEnabled(!host_support_call_.IsMicEnabled());
+        });
+        chat_win->on_toggle_cam([this] {
+          const bool next = !host_support_call_.IsCamEnabled();
+          host_support_call_.SetCamEnabled(next);
+          std::lock_guard lock(host_call_mutex_);
+          host_call_status_text_ = host_support_call_.LastError();
+        });
+        chat_win->on_close_chat([this] {
+          if (ui_ && ui_->remote_chat) {
+            (*ui_->remote_chat)->hide();
+            ui_->remote_chat_visible = false;
+          }
+        });
+        chat_win->window().on_close_requested([this] {
+          if (ui_) ui_->remote_chat_visible = false;
+          return slint::CloseRequestResponse::HideWindow;
+        });
+        ui_->remote_chat = std::move(chat_win);
+      }
+      if (!ui_->remote_chat_visible || open_remote_chat) {
+        (*ui_->remote_chat)->show();
+        ui_->remote_chat_visible = true;
+        ui_->remote_chat_position_attempts = 6;
+      }
+    }
+    if (ui_->remote_chat) {
+      auto& chat_win = *ui_->remote_chat;
+      chat_win->set_is_english(localization_language_index_ == 1);
+      chat_win->set_call_state(host_call_state);
+      chat_win->set_call_incoming_video(host_call_incoming_video);
+      chat_win->set_call_mic_enabled(host_support_call_.IsMicEnabled());
+      chat_win->set_call_cam_enabled(host_support_call_.IsCamEnabled());
+      chat_win->set_call_status_text(UiText(host_call_status));
+      if (host_support_call_.IsActive()) {
+        host_support_call_.Poll([this](const std::string& payload) {
+          std::string target;
+          {
+            std::lock_guard lock(host_call_mutex_);
+            target = host_call_peer_id_;
+          }
+          if (target.empty()) {
+            std::lock_guard lock(host_chat_mutex_);
+            target = host_chat_peer_id_;
+          }
+          if (target.empty()) {
+            const auto controllers = ConnectedControllers();
+            if (!controllers.empty()) target = controllers.front();
+          }
+          if (!target.empty()) {
+            SendControllerData(target, payload.data(), payload.size(), control_data_label_.c_str());
+          }
+        });
+        auto rgb_to_img = [](const WebcamFrameRgb& f) -> slint::Image {
+          if (f.width <= 0 || f.height <= 0 ||
+              f.rgb.size() < static_cast<size_t>(f.width) * static_cast<size_t>(f.height) * 3) {
+            return slint::Image();
+          }
+          slint::SharedPixelBuffer<slint::Rgb8Pixel> buf(
+              static_cast<uint32_t>(f.width), static_cast<uint32_t>(f.height));
+          std::memcpy(buf.begin(), f.rgb.data(),
+                      static_cast<size_t>(f.width) * static_cast<size_t>(f.height) * 3);
+          return slint::Image(buf);
+        };
+        WebcamFrameRgb local_f;
+        if (host_support_call_.CopyLatestLocalFrame(local_f, ui_->host_local_cam_seq)) {
+          chat_win->set_call_local_frame(rgb_to_img(local_f));
+          chat_win->set_call_has_local_video(!local_f.rgb.empty());
+        } else if (!host_support_call_.IsCamEnabled()) {
+          chat_win->set_call_has_local_video(false);
+        }
+        WebcamFrameRgb remote_f;
+        if (host_support_call_.CopyLatestRemoteFrame(remote_f, ui_->host_remote_cam_seq)) {
+          chat_win->set_call_remote_frame(rgb_to_img(remote_f));
+          chat_win->set_call_has_remote_video(!remote_f.rgb.empty());
+        }
+      } else {
+        chat_win->set_call_has_local_video(false);
+        chat_win->set_call_has_remote_video(false);
+        ui_->host_local_cam_seq = 0;
+        ui_->host_remote_cam_seq = 0;
+      }
+      if (ui_->remote_chat_position_attempts > 0 && NativeWindowReady(chat_win->window())) {
+#ifdef __APPLE__
+        if (PositionMacBottomRightWindow(chat_win->window().appkit_view())) {
+          ui_->remote_chat_position_attempts = 0;
+        } else {
+          --ui_->remote_chat_position_attempts;
+        }
+#elif defined(_WIN32)
+        HWND hwnd = chat_win->window().win32_hwnd();
+        if (hwnd) {
+          BOOL dark_val = ui_->current_dark_mode ? TRUE : FALSE;
+          if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark_val, sizeof(dark_val)))) {
+            DwmSetWindowAttribute(hwnd, 19, &dark_val, sizeof(dark_val));
+          }
+          RECT wa{};
+          if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+            RECT wr{};
+            GetWindowRect(hwnd, &wr);
+            int w = (wr.right - wr.left) > 100 ? (wr.right - wr.left) : 348;
+            int h = (wr.bottom - wr.top) > 100 ? (wr.bottom - wr.top) : 460;
+            SetWindowPos(hwnd, HWND_TOPMOST, wa.right - w - 16, wa.bottom - h - 16, 0, 0,
+                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            ui_->remote_chat_position_attempts = 0;
+          } else {
+            --ui_->remote_chat_position_attempts;
+          }
+        }
+#else
+        ui_->remote_chat_position_attempts = 0;
+#endif
+      }
     }
   }
   {
@@ -6085,7 +6661,84 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_session_title(UiText(title));
   stream->set_is_english(localization_language_index_ == 1);
   if (ui_) {
-    stream->global<ui::UiSurface>().set_dark_mode(ui_->current_dark_mode);
+    stream->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
+#ifdef _WIN32
+    if (HWND hwnd = stream->window().win32_hwnd()) {
+      BOOL dark_val = ui_->current_dark_mode ? TRUE : FALSE;
+      if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark_val, sizeof(dark_val)))) {
+        DwmSetWindowAttribute(hwnd, 19, &dark_val, sizeof(dark_val));
+      }
+    }
+#endif
+  }
+  {
+    int call_state = 0;
+    bool call_incoming_video = false;
+    std::string call_status;
+    std::string action_feedback;
+    {
+      std::lock_guard lock(props->call_ui_mutex_);
+      call_state = props->call_state_;
+      call_incoming_video = props->call_incoming_video_;
+      call_status = props->call_status_text_;
+      action_feedback = props->action_feedback_text_;
+    }
+    stream->set_call_state(call_state);
+    stream->set_call_incoming_video(call_incoming_video);
+    stream->set_call_mic_enabled(props->support_call_.IsMicEnabled());
+    stream->set_call_cam_enabled(props->support_call_.IsCamEnabled());
+    stream->set_call_status_text(UiText(call_status));
+    stream->set_action_feedback_text(UiText(action_feedback));
+    if (call_state == 1 && !stream->get_chat_sidebar_open()) {
+      stream->set_chat_sidebar_open(true);
+    }
+    if (props->support_call_.IsActive()) {
+      props->support_call_.Poll([this, props](const std::string& payload) {
+        if (!props || props->closing_) return;
+        MiniRtcPeerPtr* peer = nullptr;
+        std::shared_ptr<PeerEventHandler> events;
+        {
+          std::shared_lock lock(remote_sessions_mutex_);
+          peer = props->peer_;
+          events = props->peer_events_;
+        }
+        if (!peer || !events) return;
+        auto cb = events->EnterCallback();
+        if (!cb || !events->DataAllowed()) return;
+        const std::string wire = events->WireId(props->remote_id_);
+        PeerSendReliableDataFrameToPeer(peer, payload.data(), payload.size(),
+                                        props->control_data_label_.c_str(),
+                                        wire.data(), wire.size());
+      });
+      auto rgb_to_img = [](const WebcamFrameRgb& f) -> slint::Image {
+        if (f.width <= 0 || f.height <= 0 ||
+            f.rgb.size() < static_cast<size_t>(f.width) * static_cast<size_t>(f.height) * 3) {
+          return slint::Image();
+        }
+        slint::SharedPixelBuffer<slint::Rgb8Pixel> buf(
+            static_cast<uint32_t>(f.width), static_cast<uint32_t>(f.height));
+        std::memcpy(buf.begin(), f.rgb.data(),
+                    static_cast<size_t>(f.width) * static_cast<size_t>(f.height) * 3);
+        return slint::Image(buf);
+      };
+      WebcamFrameRgb local_f;
+      if (props->support_call_.CopyLatestLocalFrame(local_f, view.local_cam_seq)) {
+        stream->set_call_local_frame(rgb_to_img(local_f));
+        stream->set_call_has_local_video(!local_f.rgb.empty());
+      } else if (!props->support_call_.IsCamEnabled()) {
+        stream->set_call_has_local_video(false);
+      }
+      WebcamFrameRgb remote_f;
+      if (props->support_call_.CopyLatestRemoteFrame(remote_f, view.remote_cam_seq)) {
+        stream->set_call_remote_frame(rgb_to_img(remote_f));
+        stream->set_call_has_remote_video(!remote_f.rgb.empty());
+      }
+    } else {
+      stream->set_call_has_local_video(false);
+      stream->set_call_has_remote_video(false);
+      view.local_cam_seq = 0;
+      view.remote_cam_seq = 0;
+    }
   }
   if (!view.printer_queried &&
       props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
@@ -8519,6 +9172,7 @@ void GuiApplication::DisconnectSession(const std::string& id) {
   else if (!gallery_group_control_id_.empty())
     ReleasePressedInput();
   keyboard_.ReleaseRemotePressedKeys(remote_id, "stream_window_closed");
+  props->support_call_.Stop();
   CloseRemoteSession(props);
   ResetRemoteSessionResources(props);
   {

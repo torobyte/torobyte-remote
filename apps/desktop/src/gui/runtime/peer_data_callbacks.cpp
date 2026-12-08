@@ -243,6 +243,47 @@ void PeerEventHandler::OnReceiveDataBuffer(
         }
         return;
       }
+      if (msg_type == "torobyte_sys_action") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id)) {
+          runtime->HandleIncomingSystemAction(remote_id, msg.value("action", std::string{}));
+        }
+        return;
+      }
+      if (msg_type == "torobyte_call_ctrl") {
+        if (auto props = runtime->FindRemoteSession(remote_id);
+            props && source_id == props->control_data_label_) {
+          runtime->HandleIncomingCallControl(remote_id, true, msg);
+        } else if (source_id == runtime->control_data_label_ &&
+                   runtime->IsAuthorizedController(remote_id)) {
+          runtime->HandleIncomingCallControl(remote_id, false, msg);
+        }
+        return;
+      }
+      if (msg_type == "torobyte_call_audio") {
+        const std::string data = msg.value("d", std::string{});
+        if (auto props = runtime->FindRemoteSession(remote_id);
+            props && source_id == props->control_data_label_) {
+          runtime->HandleIncomingCallAudio(remote_id, true, data);
+        } else if (source_id == runtime->control_data_label_ &&
+                   runtime->IsAuthorizedController(remote_id)) {
+          runtime->HandleIncomingCallAudio(remote_id, false, data);
+        }
+        return;
+      }
+      if (msg_type == "torobyte_call_video") {
+        const int w = msg.value("w", 0);
+        const int h = msg.value("h", 0);
+        const std::string data = msg.value("d", std::string{});
+        if (auto props = runtime->FindRemoteSession(remote_id);
+            props && source_id == props->control_data_label_) {
+          runtime->HandleIncomingCallVideo(remote_id, true, w, h, data);
+        } else if (source_id == runtime->control_data_label_ &&
+                   runtime->IsAuthorizedController(remote_id)) {
+          runtime->HandleIncomingCallVideo(remote_id, false, w, h, data);
+        }
+        return;
+      }
     }
   }
   if (json_str.find("\"automation\"") != std::string::npos) {

@@ -473,19 +473,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH
 
-      - name: Build and package Windows portable (.zip)
-        shell: pwsh
-        run: |
-          $amfArgs = @()
-          if ($env:WINDOWS_ARCH -eq 'x64') {
-            $amfArgs += "--AMD_AMF_SDK_DIR=$env:AMD_AMF_SDK_DIR"
-          }
-          xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=true --TOROBYTE_HOST_ONLY=false --USE_CUDA=$env:USE_CUDA @amfArgs -y
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          xmake b -vy crossdesk
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH -Portable
-
       - name: Build and package Windows Host installer (.exe)
         shell: pwsh
         run: |
@@ -504,13 +491,6 @@ jobs:
         with:
           name: torobyte-remote-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-remote-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.exe
-          if-no-files-found: error
-
-      - name: Upload Windows portable artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: torobyte-remote-win-${{ matrix.arch }}-portable-${{ env.VERSION_NUM }}
-          path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-remote-win-${{ matrix.arch }}-portable-${{ env.VERSION_NUM }}.zip
           if-no-files-found: error
 
       - name: Upload Windows Host installer artifact
@@ -659,7 +639,7 @@ jobs:
       - name: Collect release files
         run: |
           mkdir -p release
-          find artifacts -type f \( -name '*.pkg' -o -name '*.exe' -o -name '*.zip' -o -name '*.apk' \) -exec cp {} release/ \;
+          find artifacts -type f \( -name '*.pkg' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} release/ \;
           ls -lh release/
 
       - name: Publish GitHub Release
@@ -674,19 +654,19 @@ jobs:
             Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para la plataforma de soporte **Torobyte**, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
 
             ### Novedades en esta versión
-            - **Compatibilidad ampliada con macOS:** soporte para equipos Intel desde **macOS 10.15 Catalina** y Apple Silicon desde **macOS 11.0 Big Sur**.
-            - **Impresión remota mejorada:** instalador integrado de impresora virtual `Torobyte Remote Printer` (Windows y macOS) en Ajustes y desde la propia sesión remota.
-            - **Chat en vivo bidireccional** entre técnico y usuario remoto durante la sesión.
-            - **Ocultar fondo de escritorio (fondo negro)** opcional en Ajustes y en vivo desde la sesión remota, con restauración automática al desconectar.
-            - **Modo oscuro, claro y automático (sistema)** en toda la aplicación.
-            - **Actualización directa desde la app** conectada a GitHub Releases.
-            - **Ajustes predeterminados seguros:** modo **Solo por ID**, inicio automático activado, **DeskHub** oculto por defecto (habilitable en Ajustes) y configuración de servidor oculta en el binario.
+            - **Nuevos controles en la sesión remota:** menú dedicado de **Acciones del sistema** con envío de **`Ctrl + Alt + Supr`** (compatible con pantalla de bienvenida / inicio de sesión en Windows Server), Administrador de tareas, Bloquear pantalla, Mostrar escritorio, Terminal/CMD, Ejecutar (`Win + R`), Captura de pantalla local, Fondo negro y Reiniciar equipo remoto.
+            - **Chat lateral y llamadas de voz / cámara web:** el técnico cuenta con un **panel lateral derecho fijo** que no tapa el escritorio remoto y permite iniciar **llamadas de voz o videollamadas con cámara web**; en el equipo remoto, el chat se despliega automáticamente en la esquina inferior derecha.
+            - **Impresora virtual en Windows reparada:** inicio automático del servicio Cola de impresión (`Spooler`), instalación silenciosa vía servicio `CrossDeskService` (sin bloqueo UAC) y soporte para Windows Server.
+            - **Fondo de escritorio negro activado por defecto** al conectar (con restauración automática al desconectar).
+            - **Tema oscuro completamente corregido:** contraste uniforme en textos, campos de entrada, menús desplegables, paneles y barras nativas en Windows y macOS.
+            - **Desinstalador completo en macOS:** aplicación `Desinstalar Torobyte Remote.app` en `/Applications` y opción directa en Ajustes para borrar aplicación, configuraciones, caché, registros e impresora virtual.
+            - **Paquetes simplificados:** se eliminan los archivos portables `.zip` de Windows para mantener únicamente instaladores `.exe` oficiales.
 
             ### Descargas incluidas — Torobyte Remote (completo)
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`
             - **macOS (Intel):** `torobyte-remote-macos-x64-*.pkg`
-            - **Windows 64 bits (instalador y portable):** `torobyte-remote-win-x64-*.exe` / `.zip`
-            - **Windows 32 bits (instalador y portable):** `torobyte-remote-win-x86-*.exe` / `.zip`
+            - **Windows 64 bits:** `torobyte-remote-win-x64-*.exe`
+            - **Windows 32 bits:** `torobyte-remote-win-x86-*.exe`
             - **Android (arm64-v8a):** `torobyte-remote-android-arm64-*.apk`
 
             ### Descargas incluidas — Torobyte Remote Host (solo anfitrión para clientes)

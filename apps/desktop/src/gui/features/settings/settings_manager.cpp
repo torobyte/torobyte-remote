@@ -444,6 +444,18 @@ int SettingsManager::Load() {
     CopyString(owner_.client_id_with_password_,
                cache_v4_.client_id_with_password);
     CopyString(owner_.self_hosted_id_, cache_v4_.self_hosted_id);
+    if (!owner_.config_center_->IsSelfHosted() &&
+        owner_.self_hosted_id_[0] != '\0' &&
+        std::strcmp(owner_.client_id_with_password_, owner_.self_hosted_id_) != 0) {
+      // Promote legacy v1.8.x Torobyte self_hosted_id into the default built-in slot
+      // so existing devices keep their valid 9-digit Torobyte ID and never fail login.
+      CopyString(owner_.client_id_with_password_, owner_.self_hosted_id_);
+      CopyString(cache_v4_.client_id_with_password, owner_.self_hosted_id_);
+      std::memset(owner_.self_hosted_id_, 0, sizeof(owner_.self_hosted_id_));
+      std::memset(cache_v4_.self_hosted_id, 0, sizeof(cache_v4_.self_hosted_id));
+      SaveLocked();
+      LOG_INFO("Migrated Torobyte v1.8.x self_hosted_id to built-in default slot");
+    }
     std::memcpy(owner_.aes128_key_, cache_v4_.key, sizeof(cache_v4_.key));
     std::memcpy(owner_.aes128_iv_, cache_v4_.iv, sizeof(cache_v4_.iv));
     LOG_INFO("Load settings from v4 cache file");

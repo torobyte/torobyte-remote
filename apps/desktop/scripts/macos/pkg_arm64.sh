@@ -121,6 +121,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Torobyte Remote necesita permiso de grabación de pantalla para compartir el contenido de este Mac.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Torobyte Remote necesita acceso a la cámara para las videollamadas de asistencia técnica.</string>
 </dict>
 </plist>
 EOF
@@ -175,6 +177,57 @@ cat > build_pkg_resources/welcome.html <<EOF
 </html>
 EOF
 
+echo "creating macOS uninstaller app..."
+UNINSTALLER_BUNDLE="Desinstalar Torobyte Remote.app"
+rm -rf "${UNINSTALLER_BUNDLE}"
+mkdir -p "${UNINSTALLER_BUNDLE}/Contents/MacOS" "${UNINSTALLER_BUNDLE}/Contents/Resources"
+cp "${SCRIPT_DIR}/uninstall_torobyte.sh" "${UNINSTALLER_BUNDLE}/Contents/Resources/uninstall_torobyte.sh"
+chmod +x "${UNINSTALLER_BUNDLE}/Contents/Resources/uninstall_torobyte.sh"
+if [ -f "${ICON_PATH}" ]; then
+    cp "${ICON_PATH}" "${UNINSTALLER_BUNDLE}/Contents/Resources/crossedesk.icns"
+fi
+cat > "${UNINSTALLER_BUNDLE}/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Desinstalar Torobyte Remote</string>
+    <key>CFBundleDisplayName</key>
+    <string>Desinstalar Torobyte Remote</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.torobyte.remote.uninstaller</string>
+    <key>CFBundleVersion</key>
+    <string>${APP_VERSION}</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${APP_VERSION}</string>
+    <key>CFBundleExecutable</key>
+    <string>uninstall_launcher</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    ${ICON_KEY}
+    <key>LSMinimumSystemVersion</key>
+    <string>${MACOS_MIN_VERSION}</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+cat > "${UNINSTALLER_BUNDLE}/Contents/MacOS/uninstall_launcher" <<'LAUNCHER_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_PATH="$(cd "$(dirname "$0")/../Resources" && pwd)/uninstall_torobyte.sh"
+TMP_SCRIPT="/tmp/torobyte_remote_uninstall_$$.sh"
+cp "${SCRIPT_PATH}" "${TMP_SCRIPT}"
+chmod +x "${TMP_SCRIPT}"
+if osascript -e 'display dialog "¿Deseas desinstalar Torobyte Remote y eliminar todas sus configuraciones, caché, registros, impresora virtual y contraseñas guardadas?" with title "Desinstalar Torobyte Remote" buttons {"Cancelar", "Desinstalar todo"} default button "Cancelar" with icon caution' >/dev/null 2>&1; then
+    osascript -e "do shell script \"/bin/bash '${TMP_SCRIPT}'\" with administrator privileges" && \
+    osascript -e 'display dialog "Torobyte Remote y todas sus configuraciones fueron eliminados correctamente. Ya puedes volver a instalarlo desde cero." with title "Desinstalación completada" buttons {"Aceptar"} default button "Aceptar"' || true
+fi
+rm -f "${TMP_SCRIPT}"
+LAUNCHER_EOF
+chmod +x "${UNINSTALLER_BUNDLE}/Contents/MacOS/uninstall_launcher"
+
 echo "building pkg..."
 pkgbuild \
   --identifier "${IDENTIFIER}" \
@@ -183,6 +236,13 @@ pkgbuild \
   --component "${APP_BUNDLE}" \
   --scripts build_pkg_scripts \
   build_pkg_temp/${APP_NAME}-component.pkg
+
+pkgbuild \
+  --identifier "com.torobyte.remote.uninstaller" \
+  --version "${APP_VERSION}" \
+  --install-location "/Applications" \
+  --component "${UNINSTALLER_BUNDLE}" \
+  build_pkg_temp/torobyte-uninstaller.pkg
 
 cp "${RESOURCES_DIR}/CrossDeskMicrophone.pkg" build_pkg_temp/CrossDeskMicrophone.pkg
 cat > build_pkg_temp/Distribution <<EOF
@@ -199,6 +259,7 @@ cat > build_pkg_temp/Distribution <<EOF
     <choices-outline>
         <line choice="default">
             <line choice="${IDENTIFIER}"/>
+            <line choice="com.torobyte.remote.uninstaller"/>
             <line choice="cn.crossdesk.microphone.driver"/>
         </line>
     </choices-outline>
@@ -206,10 +267,14 @@ cat > build_pkg_temp/Distribution <<EOF
     <choice id="${IDENTIFIER}" title="${INSTALLER_TITLE}" visible="false">
         <pkg-ref id="${IDENTIFIER}"/>
     </choice>
+    <choice id="com.torobyte.remote.uninstaller" visible="false">
+        <pkg-ref id="com.torobyte.remote.uninstaller"/>
+    </choice>
     <choice id="cn.crossdesk.microphone.driver" visible="false">
         <pkg-ref id="cn.crossdesk.microphone.driver"/>
     </choice>
     <pkg-ref id="cn.crossdesk.microphone.driver" version="1">CrossDeskMicrophone.pkg</pkg-ref>
+    <pkg-ref id="com.torobyte.remote.uninstaller" version="${APP_VERSION}" onConclusion="none">torobyte-uninstaller.pkg</pkg-ref>
     <pkg-ref id="${IDENTIFIER}" version="${APP_VERSION}" onConclusion="none">${APP_NAME}-component.pkg</pkg-ref>
 </installer-gui-script>
 EOF

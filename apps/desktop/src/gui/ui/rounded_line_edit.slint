@@ -13,12 +13,12 @@ export component RoundedLineEdit inherits Rectangle {
     in property <length> font-size: 12px;
     in property <color> normal-outline-color: UiSurface.edge;
     in property <float> tint-opacity: 1;
-    in property <brush> surrounding-background: white;
+    in property <brush> surrounding-background: UiSurface.surface;
     callback accepted();
     callback edited();
     height: 30px;
     border-radius: UiRadius.control;
-    background: white;
+    background: ControlStyle.input-surface;
     clip: true;
     forward-focus: editor;
 

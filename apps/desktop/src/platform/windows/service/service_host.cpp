@@ -2300,6 +2300,31 @@ std::string CrossDeskServiceHost::HandleIpcCommand(const std::string& command,
   if (normalized == "sas") {
     return SendSecureAttentionSequence(client_session_id);
   }
+  if (normalized == "install_printer") {
+    wchar_t module_path[32768]{};
+    if (GetModuleFileNameW(nullptr, module_path, 32768) == 0) {
+      return BuildErrorJson("module_path_failed");
+    }
+    const auto exe = std::filesystem::path(module_path).parent_path() / L"CrossDesk.exe";
+    std::wstring cmd = L"\"" + exe.wstring() + L"\" --install-remote-printer";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+      return BuildErrorJson("printer_process_failed", GetLastError());
+    }
+    const DWORD wait = WaitForSingleObject(pi.hProcess, 120000);
+    DWORD exit_code = 1;
+    if (wait == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return Json{{"ok", wait == WAIT_OBJECT_0 && exit_code == 0},
+                {"exit_code", exit_code}}
+        .dump();
+  }
   int key_code = 0;
   bool is_down = false;
   uint32_t scan_code = 0;

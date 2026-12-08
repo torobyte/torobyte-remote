@@ -62,14 +62,14 @@ export component FeedbackPanel inherits SettingsDialog {
             }
             if root.status != "": Rectangle {
                 height: result.preferred-height + 24px;
-                background: root.succeeded ? #e9f6ef : #fef2f2;
+                background: root.succeeded ? UiSurface.success-bg : UiSurface.error-bg;
                 border-radius: UiRadius.control;
                 result := VerticalLayout {
                     x: 12px; y: 12px; width: parent.width - 24px;
                     height: self.preferred-height; padding: 0px; spacing: 6px;
                     Text {
                         text: root.status;
-                        color: root.succeeded ? WorkbenchStyle.success : #b3261e;
+                        color: root.succeeded ? WorkbenchStyle.success : UiSurface.error-text;
                         font-size: 12px; wrap: word-wrap;
                         accessible-role: text;
                     }

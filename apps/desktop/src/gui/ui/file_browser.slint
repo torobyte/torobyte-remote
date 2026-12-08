@@ -3,7 +3,7 @@ import { WorkbenchStyle, WorkbenchButton, WorkbenchCard } from "workbench_contro
 import { FlatSurface, UiSurface, SurfaceSeparator } from "ui_surface.slint";
 import { UiRadius } from "ui_radius.slint";
 import { RoundedLineEdit } from "rounded_line_edit.slint";
-import { FontAwesomeIcons, ControlStyle, ImGuiFontStyle } from "common.slint";
+import { FontAwesomeIcons, ControlStyle, ImGuiFontStyle, ButtonStyle } from "common.slint";
 
 export struct BrowserEntry {
     name: string, path: string, directory: bool, selected: bool,
@@ -57,13 +57,13 @@ component BrowserCheckBox inherits Rectangle {
     box := FlatSurface {
         x: 4px; y: (parent.height - self.height) / 2; width: 16px; height: 16px;
         border-radius: 4px;
-        background: !root.enabled ? #f4f6f9
-            : touch.pressed ? #dce7fb
-            : root.checked || root.indeterminate ? (touch.has-hover ? #dfe9fc : #edf2fc)
-            : touch.has-hover ? #f5f8fe : white;
-        outline-color: !root.enabled ? #dce2eb
-            : touch.has-hover || touch.pressed ? #7d9edb
-            : root.checked || root.indeterminate ? #a6bce6 : #b7c3d4;
+        background: !root.enabled ? ControlStyle.disabled
+            : touch.pressed ? ControlStyle.selected-pressed
+            : root.checked || root.indeterminate ? (touch.has-hover ? ControlStyle.selected-hover : ControlStyle.selected)
+            : touch.has-hover ? ControlStyle.hover : UiSurface.surface;
+        outline-color: !root.enabled ? ButtonStyle.disabled-border
+            : touch.has-hover || touch.pressed ? UiSurface.focus
+            : root.checked || root.indeterminate ? UiSurface.focus : ButtonStyle.border;
         animate background, outline-color { duration: 100ms; }
         if root.checked && !root.indeterminate: Path {
             width: parent.width; height: parent.height;

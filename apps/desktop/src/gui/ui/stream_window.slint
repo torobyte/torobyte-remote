@@ -112,7 +112,7 @@ struct ControlBarTooltip {
 
 // Shared surface treatment for the capsule and its detached detail cards.
 component StreamControlSurface inherits FlatSurface {
-    background: white;
+    background: UiSurface.surface;
     outline-color: UiSurface.edge;
     border-radius: 16px;
 }
@@ -122,12 +122,12 @@ component StreamNotice inherits FlatSurface {
     in property <length> text-size: ImGuiFontStyle.base;
     preferred-width: message.preferred-width + 24px;
     height: message.preferred-height + 20px;
-    background: #fff4d6;
-    outline-color: #e8c56a;
+    background: UiSurface.warn-bg;
+    outline-color: UiSurface.warn-border;
     border-radius: UiRadius.surface;
     message := Text {
         x: 12px; y: 10px; width: parent.width - 24px;
-        text: root.text; color: #805b12;
+        text: root.text; color: UiSurface.warn-text;
         font-size: root.text-size; wrap: word-wrap;
     }
 }
@@ -170,8 +170,8 @@ component ControlBarButton inherits Rectangle {
             : root.selected ? ControlStyle.selected-hover : ControlStyle.hover)
         : root.danger ? (root.selected ? #b42318 : #d92d20)
         : root.selected ? ControlStyle.selected : ControlStyle.surface;
-    private property <color> button-foreground: root.muted ? #8a8f96
-        : root.danger ? white : root.selected ? ControlStyle.selected-text : #303f55;
+    private property <color> button-foreground: root.muted ? UiSurface.text-disabled
+        : root.danger ? white : root.selected ? ControlStyle.selected-text : (UiSurface.dark-mode ? #e2e8f0 : #303f55);
     animate button-fill, button-foreground {
         duration: 90ms;
         easing: ease-out;
@@ -280,9 +280,9 @@ component StreamSettingRow inherits VerticalLayout {
     spacing: 4px;
     HorizontalLayout {
         height: 18px; spacing: 8px;
-        Text { text: root.label; color: #5c626c; font-size: 11px; overflow: elide; }
+        Text { text: root.label; color: UiSurface.text-secondary; font-size: 11px; overflow: elide; }
         if root.value-text != "": Text {
-            text: root.value-text; color: #59636d;
+            text: root.value-text; color: UiSurface.text-muted;
             font-size: 11px; horizontal-alignment: right; horizontal-stretch: 0;
         }
     }
@@ -302,7 +302,7 @@ component SensitivityRow inherits StreamSettingRow {
             // Match the travel of the Fluent slider's 20px handle.
             x: slider.x + 10px; width: slider.width - 20px;
             height: 4px; y: (slider.height - self.height) / 2;
-            background: #d3d3d3; border-radius: 2px;
+            background: UiSurface.dark-mode ? #334155 : #d3d3d3; border-radius: 2px;
             pure function position-for(value: float) -> length {
                 return self.width * (value - slider.minimum) / (slider.maximum - slider.minimum);
             }
@@ -389,8 +389,8 @@ component VideoSettingRow inherits StreamSettingRow {
                 : option-touch.pressed ? ButtonStyle.pressed-border
                 : option-touch.has-hover ? ButtonStyle.hover-border : ButtonStyle.border;
             animate background, outline-color { duration: 120ms; }
-            Text { text: option; color: !root.enabled ? #8b8f95
-                    : root.selected == index ? white : #30343b;
+            Text { text: option; color: !root.enabled ? UiSurface.text-disabled
+                    : root.selected == index ? white : UiSurface.text;
                 font-weight: root.selected == index ? 600 : 400;
                 font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
             option-touch := TouchArea {
@@ -625,6 +625,8 @@ export component StreamWindow inherits Window {
     out property <length> video-area-top: window-surface.y + content-layer.y + video.y;
     out property <length> video-area-width: video.width;
     out property <length> video-area-height: video.height;
+    in-out property <bool> chat-sidebar-open: true;
+    out property <length> chat-sidebar-inset: root.chat-sidebar-open ? min(304px, max(0px, root.width - 360px)) : 0px;
     in property <bool> window-active: true;
     in property <bool> window-maximized: false;
     out property <bool> video-input-focused: input-focus.has-focus;
@@ -880,10 +882,22 @@ export component StreamWindow inherits Window {
     in property <bool> remote-printer-installed-known: false;
     in property <bool> remote-printer-installed: false;
     in property <bool> remote-printer-installing: false;
-    in-out property <bool> remote-wallpaper-hidden: false;
+    in-out property <bool> remote-wallpaper-hidden: true;
     in property <[ChatEntry]> chat-messages;
     in property <int> chat-unread-count: 0;
     in-out property <string> chat-draft: "";
+    // Support call state: 0 = idle, 1 = incoming_ringing, 2 = active
+    in property <int> call-state: 0;
+    in property <bool> call-incoming-video: false;
+    in property <bool> call-mic-enabled: true;
+    in property <bool> call-cam-enabled: false;
+    in property <bool> call-has-remote-video: false;
+    in property <bool> call-has-local-video: false;
+    in property <image> call-remote-frame;
+    in property <image> call-local-frame;
+    in property <string> call-status-text: "";
+    in property <string> action-feedback-text: "";
+    private property <bool> reboot-confirm-armed: false;
     callback toggle-remote-print(bool);
     callback select-remote-print-target(int);
     callback refresh-remote-printers;
@@ -891,6 +905,14 @@ export component StreamWindow inherits Window {
     callback toggle-remote-wallpaper(bool);
     callback send-chat-message(string);
     callback mark-chat-read;
+    callback start-voice-call;
+    callback start-video-call;
+    callback accept-call(bool);
+    callback end-call;
+    callback toggle-call-mic;
+    callback toggle-call-cam;
+    callback remote-system-action(string);
+    callback capture-screenshot;
     callback toggle-microphone;
     callback select-file;
     callback close-file-transfer;
@@ -981,13 +1003,13 @@ export component StreamWindow inherits Window {
         186px + (root.remote-print-status == "" ? 0px : 28px);
     private property <length> print-menu-x: min(max(4px, control.x + print-button.x), video.width - root.print-menu-width - 4px);
     private property <length> print-menu-y: root.control-panel-y(root.print-menu-height);
-    in-out property <bool> chat-menu-open: false;
-    private property <length> chat-menu-width: min(340px, video.width - 12px);
-    private property <length> chat-menu-height: min(360px, max(200px, video.height - root.control-toolbar-height - 24px));
-    private property <length> chat-menu-x: min(max(4px, control.x + chat-button.x), video.width - root.chat-menu-width - 4px);
-    private property <length> chat-menu-y: root.control-panel-y(root.chat-menu-height);
+    in-out property <bool> actions-menu-open: false;
+    private property <length> actions-menu-width: min(268px, video.width - 8px);
+    private property <length> actions-menu-height: min(372px, max(220px, video.height - root.control-toolbar-height - 16px));
+    private property <length> actions-menu-x: min(max(4px, control.x + actions-button.x), video.width - root.actions-menu-width - 4px);
+    private property <length> actions-menu-y: root.control-panel-y(root.actions-menu-height);
     private property <bool> control-menu-open:
-        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.chat-menu-open;
+        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.actions-menu-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -1101,6 +1123,7 @@ export component StreamWindow inherits Window {
                 if root.microphone-visible && microphone-button.has-hover { return microphone-button.tooltip-info; }
                 if clipboard-button.has-hover { return clipboard-button.tooltip-info; }
                 if print-button.has-hover { return print-button.tooltip-info; }
+                if actions-button.has-hover { return actions-button.tooltip-info; }
                 if chat-button.has-hover { return chat-button.tooltip-info; }
                 if file-button.has-hover { return file-button.tooltip-info; }
                 if stats-button.has-hover { return stats-button.tooltip-info; }
@@ -1153,7 +1176,8 @@ export component StreamWindow inherits Window {
         root.video-menu-open = false;
         root.disconnect-menu-open = false;
         root.print-menu-open = false;
-        root.chat-menu-open = false;
+        root.actions-menu-open = false;
+        root.reboot-confirm-armed = false;
     }
 
     // Clear UI input ownership when C++ releases the remote input.
@@ -1361,14 +1385,14 @@ export component StreamWindow inherits Window {
         let over-print-menu = root.print-menu-open
             && pointer-x >= root.print-menu-x && pointer-x <= root.print-menu-x + root.print-menu-width
             && pointer-y >= root.print-menu-y && pointer-y <= root.print-menu-y + root.print-menu-height;
-        let over-chat-menu = root.chat-menu-open
-            && pointer-x >= root.chat-menu-x && pointer-x <= root.chat-menu-x + root.chat-menu-width
-            && pointer-y >= root.chat-menu-y && pointer-y <= root.chat-menu-y + root.chat-menu-height;
+        let over-actions-menu = root.actions-menu-open
+            && pointer-x >= root.actions-menu-x && pointer-x <= root.actions-menu-x + root.actions-menu-width
+            && pointer-y >= root.actions-menu-y && pointer-y <= root.actions-menu-y + root.actions-menu-height;
         let over-file-panel = root.file-transfer-visible
             && pointer-x >= root.file-panel-x && pointer-x <= root.file-panel-x + root.file-panel-width
             && pointer-y >= root.file-panel-y && pointer-y <= root.file-panel-y + root.file-panel-height;
         return over-control || over-stats
-            || over-video-menu || over-disconnect-menu || over-print-menu || over-chat-menu || over-file-panel;
+            || over-video-menu || over-disconnect-menu || over-print-menu || over-actions-menu || over-file-panel;
     }
 
     begin-control-drag(press-x, press-y) => {
@@ -1467,7 +1491,9 @@ export component StreamWindow inherits Window {
             clip: true;
 
         video := Rectangle {
+            x: 0px;
             y: 0px;
+            width: max(1px, parent.width - root.chat-sidebar-inset);
             height: parent.height - self.y;
             background: root.native-video-enabled ? transparent : black;
             clip: true;
@@ -1642,7 +1668,7 @@ export component StreamWindow inherits Window {
                         : max(self.height, root.immersive-control-pos-y), parent.height - self.height)
                     : min(max(0px, root.control-pos-y), parent.height - self.height);
                 width: root.control-visual-expanded
-                    ? min(80px + 9 * root.control-button-step
+                    ? min(80px + 10 * root.control-button-step
                         + root.control-privacy-width + root.control-game-width + root.control-microphone-width + root.control-minimize-width
                         + root.control-disconnect-gap, parent.width)
                     : root.control-toolbar-height;
@@ -1779,21 +1805,35 @@ export component StreamWindow inherits Window {
                         if opening { root.refresh-remote-printers(); }
                     }
                 }
-                chat-button := ControlBarButton {
+                actions-button := ControlBarButton {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
                     x: print-button.x + root.control-button-step;
                     y: (parent.height - self.height) / 2;
-                    icon: FontAwesomeIcons.comment;
-                    selected: root.chat-menu-open;
-                    danger: root.chat-unread-count > 0 && !root.chat-menu-open;
-                    tooltip: root.is-english ? "Chat with remote user" : "Chat con el equipo remoto";
+                    icon: FontAwesomeIcons.bolt;
+                    selected: root.actions-menu-open;
+                    tooltip: root.is-english ? "System Actions (Ctrl+Alt+Del, Lock, Tasks)" : "Acciones del sistema (Ctrl+Alt+Supr, Bloquear, Tareas)";
                     clicked => {
-                        let opening = !root.chat-menu-open;
+                        let opening = !root.actions-menu-open;
                         root.close-control-menus();
-                        root.chat-menu-open = opening;
-                        if opening { root.mark-chat-read(); }
+                        root.actions-menu-open = opening;
+                    }
+                }
+                chat-button := ControlBarButton {
+                    reveal-progress: root.control-content-progress;
+                    visible: root.control-content-visible;
+                    action-enabled: root.control-expanded;
+                    x: actions-button.x + root.control-button-step;
+                    y: (parent.height - self.height) / 2;
+                    icon: FontAwesomeIcons.comment;
+                    selected: root.chat-sidebar-open;
+                    danger: root.chat-unread-count > 0 && !root.chat-sidebar-open;
+                    tooltip: root.is-english ? "Toggle Chat & Call Sidebar" : "Mostrar / ocultar panel de Chat y Llamadas";
+                    clicked => {
+                        root.close-control-menus();
+                        root.chat-sidebar-open = !root.chat-sidebar-open;
+                        if root.chat-sidebar-open { root.mark-chat-read(); }
                     }
                 }
                 video-button := ControlBarButton {
@@ -1805,10 +1845,9 @@ export component StreamWindow inherits Window {
                     icon: "\u{f1de}"; selected: root.video-menu-open;
                     tooltip: StreamStrings.settings;
                     clicked => {
-                        root.video-menu-open = !root.video-menu-open;
-                        root.disconnect-menu-open = false;
-                        root.print-menu-open = false;
-                        root.chat-menu-open = false;
+                        let opening = !root.video-menu-open;
+                        root.close-control-menus();
+                        root.video-menu-open = opening;
                     }
                 }
                 stats-button := ControlBarButton {
@@ -1977,13 +2016,13 @@ export component StreamWindow inherits Window {
                         y: 0px;
                         width: parent.width;
                         height: root.stats-header-height;
-                        background: #f5f7fa;
+                        background: UiSurface.surface-subtle;
                         border-radius: UiRadius.control;
                         Text {
                             x: stats-table.label-column-width + 4px;
                             width: stats-table.value-column-width - 8px;
                             text: StreamStrings.stats-in;
-                            color: #667085;
+                            color: UiSurface.text-muted;
                             font-size: ImGuiFontStyle.small;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -1992,7 +2031,7 @@ export component StreamWindow inherits Window {
                             x: stats-table.label-column-width + stats-table.value-column-width + 4px;
                             width: stats-table.value-column-width - 8px;
                             text: StreamStrings.stats-out;
-                            color: #667085;
+                            color: UiSurface.text-muted;
                             font-size: ImGuiFontStyle.small;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -2001,7 +2040,7 @@ export component StreamWindow inherits Window {
                             x: stats-table.label-column-width + stats-table.value-column-width * 2 + 4px;
                             width: stats-table.loss-column-width - 8px;
                             text: StreamStrings.stats-loss-rate;
-                            color: #667085;
+                            color: UiSurface.text-muted;
                             font-size: ImGuiFontStyle.small;
                             horizontal-alignment: right;
                             vertical-alignment: center;
@@ -2014,13 +2053,13 @@ export component StreamWindow inherits Window {
                         y: root.stats-header-height + index * stats-table.row-height;
                         width: parent.width;
                         height: stats-table.row-height;
-                        background: index == root.stats-rows.length - 1 ? #edf4ff : transparent;
+                        background: index == root.stats-rows.length - 1 ? UiSurface.info-bg : transparent;
                         border-radius: UiRadius.control;
                         Text {
                             x: 4px;
                             width: stats-table.label-column-width - 8px;
                             text: row.label;
-                            color: index == root.stats-rows.length - 1 ? #275188 : #667085;
+                            color: index == root.stats-rows.length - 1 ? UiSurface.info-text : UiSurface.text-muted;
                             font-size: ImGuiFontStyle.body;
                             font-weight: index == root.stats-rows.length - 1 ? 600 : 400;
                             vertical-alignment: center;
@@ -2029,7 +2068,7 @@ export component StreamWindow inherits Window {
                             x: stats-table.label-column-width + 4px;
                             width: stats-table.value-column-width - 8px;
                             text: row.inbound;
-                            color: index == root.stats-rows.length - 1 ? #275188 : #344054;
+                            color: index == root.stats-rows.length - 1 ? UiSurface.info-text : UiSurface.text-secondary;
                             font-size: ImGuiFontStyle.body;
                             font-weight: index == root.stats-rows.length - 1 ? 600 : 400;
                             horizontal-alignment: right;
@@ -2040,7 +2079,7 @@ export component StreamWindow inherits Window {
                             x: stats-table.label-column-width + stats-table.value-column-width + 4px;
                             width: stats-table.value-column-width - 8px;
                             text: row.outbound;
-                            color: index == root.stats-rows.length - 1 ? #275188 : #344054;
+                            color: index == root.stats-rows.length - 1 ? UiSurface.info-text : UiSurface.text-secondary;
                             font-size: ImGuiFontStyle.body;
                             font-weight: index == root.stats-rows.length - 1 ? 600 : 400;
                             horizontal-alignment: right;
@@ -2051,7 +2090,7 @@ export component StreamWindow inherits Window {
                             x: stats-table.label-column-width + stats-table.value-column-width * 2 + 4px;
                             width: stats-table.loss-column-width - 8px;
                             text: row.loss-rate;
-                            color: index == root.stats-rows.length - 1 ? #275188 : #667085;
+                            color: index == root.stats-rows.length - 1 ? UiSurface.info-text : UiSurface.text-muted;
                             font-size: ImGuiFontStyle.body;
                             font-weight: index == root.stats-rows.length - 1 ? 600 : 400;
                             horizontal-alignment: right;
@@ -2076,7 +2115,7 @@ export component StreamWindow inherits Window {
                         x: 0px;
                         y: root.stats-content-height - self.height;
                         width: parent.width; height: 44px;
-                        background: #f7f9fc; border-radius: UiRadius.control;
+                        background: UiSurface.surface-alt; border-radius: UiRadius.control;
                         outline-color: UiSurface.edge;
                         SurfaceSeparator {
                             x: 8px; y: 22px; width: parent.width - 16px; height: 1px;
@@ -2092,13 +2131,13 @@ export component StreamWindow inherits Window {
                                 x: 0px; y: 0px;
                                 width: codec-label-width-probe.preferred-width;
                                 height: parent.height; text: codec.label;
-                                color: #667085; font-size: ImGuiFontStyle.small;
+                                color: UiSurface.text-muted; font-size: ImGuiFontStyle.small;
                                 vertical-alignment: center;
                             }
                             ScrollingText {
                                 x: codec-label-width-probe.preferred-width + 8px; y: 0px;
                                 width: parent.width - self.x; height: parent.height;
-                                text: codec.value; text-color: #344054;
+                                text: codec.value; text-color: UiSurface.text-secondary;
                                 font-size: ImGuiFontStyle.body; font-weight: 500;
                                 align-right: true;
                             }
@@ -2132,7 +2171,7 @@ export component StreamWindow inherits Window {
                                 : left-label-width-probe.preferred-width;
                             height: parent.height;
                             text: label;
-                            color: #667085;
+                            color: UiSurface.text-muted;
                             font-size: ImGuiFontStyle.small;
                             vertical-alignment: center;
                         }
@@ -2150,14 +2189,14 @@ export component StreamWindow inherits Window {
                                 : max(0px, parent.width - metric-label.width - 6px);
                             x: parent.width - self.width; y: 2px; height: 16px;
                             border-radius: 4px;
-                            background: index == 4 ? #edf3fc : index == 5
-                                ? (root.stats-encryption-enabled ? #eaf6ee : #fff3e3) : transparent;
+                            background: index == 4 ? UiSurface.info-bg : index == 5
+                                ? (root.stats-encryption-enabled ? UiSurface.success-bg : UiSurface.warn-bg) : transparent;
                             Text {
                                 x: parent.badge-padding; y: 0px; height: parent.height;
                                 width: max(0px, parent.width - parent.badge-padding * 2 - parent.icon-width);
                                 text: reading;
-                                color: index == 4 ? #275188 : index == 5
-                                    ? (root.stats-encryption-enabled ? #18794e : #946015) : #253247;
+                                color: index == 4 ? UiSurface.info-text : index == 5
+                                    ? (root.stats-encryption-enabled ? UiSurface.success-text : UiSurface.warn-text) : UiSurface.text;
                                 font-size: (index == 4 || index == 5) ? ImGuiFontStyle.small : ImGuiFontStyle.body;
                                 font-weight: 600; horizontal-alignment: right;
                                 vertical-alignment: center; overflow: elide;
@@ -2246,14 +2285,14 @@ export component StreamWindow inherits Window {
                     x: 12px; y: 12px; width: parent.width - 24px;
                     height: max(20px, self.preferred-height);
                     text: StreamStrings.confirm-disconnect;
-                    color: #30343b; font-size: 14px; font-weight: 600;
+                    color: UiSurface.text; font-size: 14px; font-weight: 600;
                     vertical-alignment: center; wrap: word-wrap;
                 }
                 disconnect-message := Text {
                     x: 12px; y: disconnect-title.y + disconnect-title.height + 4px;
                     width: parent.width - 24px; height: max(18px, self.preferred-height);
                     text: StreamStrings.disconnect-description;
-                    color: #667085; font-size: 12px; wrap: word-wrap;
+                    color: UiSurface.text-muted; font-size: 12px; wrap: word-wrap;
                 }
                 disconnect-actions := HorizontalLayout {
                     x: parent.width - self.width - 12px;
@@ -2308,7 +2347,7 @@ export component StreamWindow inherits Window {
                         padding-right: root.settings-content-height > root.video-menu-height ? 24px : 10px;
                         if root.remote-resolution-visible: VerticalLayout {
                             spacing: 4px;
-                            Text { text: StreamStrings.remote-resolution; color: #5c626c; font-size: 11px; height: 18px; }
+                            Text { text: StreamStrings.remote-resolution; color: UiSurface.text-secondary; font-size: 11px; height: 18px; }
                             SettingsSelect {
                                 height: 27px;
                                 width: parent.width;
@@ -2325,7 +2364,7 @@ export component StreamWindow inherits Window {
                         }
                         if root.remote-resolution-visible && root.remote-resolution-feedback != "": Text {
                             text: root.remote-resolution-feedback; wrap: word-wrap;
-                            color: #8b8f95; font-size: 11px; height: 24px;
+                            color: UiSurface.text-muted; font-size: 11px; height: 24px;
                         }
                         VideoSettingRow {
                             label: StreamStrings.video-quality;
@@ -2346,7 +2385,7 @@ export component StreamWindow inherits Window {
                         }
                         if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
                             text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;
-                            color: #8b8f95; font-size: 11px;
+                            color: UiSurface.text-muted; font-size: 11px;
                         }
                         SensitivityRow {
                             label: StreamStrings.mouse-sensitivity;
@@ -2362,7 +2401,7 @@ export component StreamWindow inherits Window {
                             height: 28px; spacing: 8px;
                             Text {
                                 text: root.is-english ? "Hide wallpaper (black)" : "Ocultar fondo (negro)";
-                                color: #5c626c; font-size: 11px; overflow: elide;
+                                color: UiSurface.text-secondary; font-size: 11px; overflow: elide;
                                 vertical-alignment: center; horizontal-stretch: 1;
                             }
                             Rectangle {
@@ -2378,7 +2417,7 @@ export component StreamWindow inherits Window {
                             height: 28px; spacing: 8px;
                             Text {
                                 text: StreamStrings.swap-macos-ctrl-cmd;
-                                color: #5c626c; font-size: 11px; overflow: elide;
+                                color: UiSurface.text-secondary; font-size: 11px; overflow: elide;
                                 vertical-alignment: center;
                             }
                             Rectangle {
@@ -2391,7 +2430,7 @@ export component StreamWindow inherits Window {
                             }
                         }
                         if root.sensitivity-error != "": Text {
-                            text: root.sensitivity-error; color: #59636d; font-size: 11px; wrap: word-wrap;
+                            text: root.sensitivity-error; color: UiSurface.text-muted; font-size: 11px; wrap: word-wrap;
                         }
                     }
                 }
@@ -2412,7 +2451,7 @@ export component StreamWindow inherits Window {
                         height: 24px; spacing: 8px;
                         Text {
                             text: root.is-english ? "Remote Printing" : "Impresión remota";
-                            color: #202733; font-size: 12px; font-weight: 600;
+                            color: UiSurface.text; font-size: 12px; font-weight: 600;
                             vertical-alignment: center; horizontal-stretch: 1;
                         }
                         Rectangle {
@@ -2426,7 +2465,7 @@ export component StreamWindow inherits Window {
                     }
                     Text {
                         text: root.is-english ? "Local printer:" : "Impresora local:";
-                        color: #5c626c; font-size: 11px; height: 15px;
+                        color: UiSurface.text-secondary; font-size: 11px; height: 15px;
                     }
                     SettingsSelect {
                         height: 27px;
@@ -2441,7 +2480,7 @@ export component StreamWindow inherits Window {
                         text: root.is-english
                             ? "Print to «Torobyte Remote Printer» on the remote computer."
                             : "En el equipo remoto, imprime en «Torobyte Remote Printer».";
-                        color: #6b7280; font-size: 10px; wrap: word-wrap;
+                        color: UiSurface.text-muted; font-size: 10px; wrap: word-wrap;
                     }
                     HorizontalLayout {
                         height: 28px; spacing: 6px;
@@ -2451,7 +2490,7 @@ export component StreamWindow inherits Window {
                                 : (root.remote-printer-installed-known && root.remote-printer-installed
                                     ? (root.is-english ? "Remote printer ready ✓" : "Impresora remota lista ✓")
                                     : (root.is-english ? "Driver not detected" : "Controlador no detectado"));
-                            color: root.remote-printer-installed ? #166534 : #9a3412;
+                            color: root.remote-printer-installed ? UiSurface.success-text : UiSurface.warn-text;
                             font-size: 10px; font-weight: 600;
                             vertical-alignment: center; horizontal-stretch: 1;
                             overflow: elide;
@@ -2466,92 +2505,139 @@ export component StreamWindow inherits Window {
                     }
                     if root.remote-print-status != "": Text {
                         text: root.remote-print-status;
-                        color: #166534; font-size: 10px; font-weight: 500; wrap: word-wrap;
+                        color: UiSurface.info-text; font-size: 10px; font-weight: 500; wrap: word-wrap;
                     }
                 }
             }
 
-            if root.chat-menu-open: StreamControlSurface {
-                x: root.chat-menu-x; y: root.chat-menu-y;
-                width: root.chat-menu-width; height: root.chat-menu-height;
+            if root.actions-menu-open: StreamControlSurface {
+                x: root.actions-menu-x; y: root.actions-menu-y;
+                width: root.actions-menu-width; height: root.actions-menu-height;
                 z: 11;
                 TouchArea {
                     mouse-cursor: default;
                     scroll-event(event) => { accept }
                 }
-                VerticalLayout {
+                ScrollView {
                     width: parent.width; height: parent.height;
-                    padding: 10px; spacing: 8px;
-                    HorizontalLayout {
-                        height: 22px; spacing: 8px;
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        padding: 10px; spacing: 6px;
                         Text {
-                            text: root.is-english ? "Session Chat" : "Chat de sesión";
-                            color: #202733; font-size: 12px; font-weight: 600;
-                            vertical-alignment: center; horizontal-stretch: 1;
-                        }
-                        IconButton {
-                            width: 22px; height: 22px; icon: FontAwesomeIcons.xmark; icon-size: 12px;
-                            clicked => { root.chat-menu-open = false; }
-                        }
-                    }
-                    SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                    ScrollView {
-                        vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
-                        VerticalLayout {
-                            spacing: 6px; padding: 2px;
-                            if root.chat-messages.length == 0: Text {
-                                text: root.is-english
-                                    ? "Send a message to the person on the remote computer."
-                                    : "Envía un mensaje a la persona del equipo remoto.";
-                                color: #6b7280; font-size: 11px; wrap: word-wrap;
-                            }
-                            for item in root.chat-messages: Rectangle {
-                                border-radius: 8px;
-                                background: item.from-local ? #dbeafe : #f1f5f9;
-                                height: msg-col.preferred-height + 10px;
-                                msg-col := VerticalLayout {
-                                    x: 8px; y: 5px; width: parent.width - 16px; spacing: 2px;
-                                    HorizontalLayout {
-                                        Text {
-                                            text: item.sender; font-size: 10px; font-weight: 600;
-                                            color: item.from-local ? #1e40af : #334155;
-                                            horizontal-stretch: 1;
-                                        }
-                                        Text { text: item.timestamp; font-size: 9px; color: #64748b; }
-                                    }
-                                    Text {
-                                        text: item.text; font-size: 12px; color: #0f172a; wrap: word-wrap;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        height: 30px; spacing: 6px;
-                        chat-input := TextInput {
-                            horizontal-stretch: 1;
-                            text <=> root.chat-draft;
-                            font-size: 12px; color: #0f172a;
-                            vertical-alignment: center;
-                            accepted => {
-                                if root.chat-draft != "" {
-                                    root.send-chat-message(root.chat-draft);
-                                    root.chat-draft = "";
-                                }
-                            }
+                            text: root.is-english ? "Remote System Controls" : "Controles del sistema remoto";
+                            color: UiSurface.text; font-size: 12px; font-weight: 700;
                         }
                         PrimaryButton {
-                            height: 28px; min-width: 64px;
-                            text: root.is-english ? "Send" : "Enviar";
-                            text-size: 11px;
-                            enabled: root.chat-draft != "";
+                            height: 32px;
+                            text: root.is-english ? "Send Ctrl + Alt + Del" : "Enviar Ctrl + Alt + Supr";
+                            text-size: 12px;
                             clicked => {
-                                if root.chat-draft != "" {
-                                    root.send-chat-message(root.chat-draft);
-                                    root.chat-draft = "";
+                                root.remote-system-action("send_sas");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Task Manager / Activity Monitor" : "Administrador de tareas / Monitor";
+                            text-size: 11px;
+                            clicked => {
+                                root.remote-system-action("task_manager");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Lock Remote Screen" : "Bloquear pantalla remota";
+                            text-size: 11px;
+                            clicked => {
+                                root.remote-system-action("lock_screen");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Show / Minimize Desktop" : "Mostrar escritorio";
+                            text-size: 11px;
+                            clicked => {
+                                root.remote-system-action("show_desktop");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Open Terminal / CMD" : "Abrir Terminal / CMD";
+                            text-size: 11px;
+                            clicked => {
+                                root.remote-system-action("open_terminal");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Run (Win+R) / Spotlight" : "Ejecutar (Win+R) / Spotlight";
+                            text-size: 11px;
+                            clicked => {
+                                root.remote-system-action("open_run");
+                                root.close-control-menus();
+                            }
+                        }
+                        SecondaryButton {
+                            height: 29px;
+                            text: root.is-english ? "Take Screenshot (Save Locally)" : "Capturar pantalla (guardar local)";
+                            text-size: 11px;
+                            clicked => {
+                                root.capture-screenshot();
+                                root.close-control-menus();
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 28px; spacing: 8px;
+                            Text {
+                                text: root.is-english ? "Black desktop wallpaper" : "Fondo de escritorio negro";
+                                color: UiSurface.text-secondary; font-size: 11px;
+                                vertical-alignment: center; horizontal-stretch: 1;
+                            }
+                            Rectangle {
+                                width: 36px; height: 28px;
+                                ToggleSwitch {
+                                    x: 0px; y: (parent.height - self.height) / 2;
+                                    checked <=> root.remote-wallpaper-hidden;
+                                    toggled(enabled) => { root.toggle-remote-wallpaper(enabled); }
                                 }
                             }
+                        }
+                        SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+                        Rectangle {
+                            height: 30px; border-radius: UiRadius.control;
+                            background: root.reboot-confirm-armed
+                                ? (reb-touch.pressed ? #991b1b : #dc2626)
+                                : (reb-touch.pressed ? UiSurface.error-bg : UiSurface.surface-subtle);
+                            border-width: 1px;
+                            border-color: root.reboot-confirm-armed ? #dc2626 : UiSurface.error-border;
+                            Text {
+                                text: root.reboot-confirm-armed
+                                    ? (root.is-english ? "Click again to confirm Reboot" : "Clic de nuevo para confirmar Reinicio")
+                                    : (root.is-english ? "Restart Remote Computer" : "Reiniciar equipo remoto");
+                                color: root.reboot-confirm-armed ? white : UiSurface.error-text;
+                                font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            reb-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    if root.reboot-confirm-armed {
+                                        root.reboot-confirm-armed = false;
+                                        root.remote-system-action("reboot");
+                                        root.close-control-menus();
+                                    } else {
+                                        root.reboot-confirm-armed = true;
+                                    }
+                                }
+                            }
+                        }
+                        if root.action-feedback-text != "": Text {
+                            text: root.action-feedback-text;
+                            color: UiSurface.info-text; font-size: 10px; wrap: word-wrap;
                         }
                     }
                 }
@@ -2613,14 +2699,14 @@ export component StreamWindow inherits Window {
                 form := VerticalLayout {
                     x: 20px; y: 20px; width: parent.width - 40px;
                     height: self.preferred-height; spacing: 12px;
-                    Text { text: root.session-unlock-title; font-size: 17px; font-weight: 600; color: #1b2433; wrap: word-wrap; }
-                    Text { text: root.session-title; font-size: 12px; color: #667085; overflow: elide; }
+                    Text { text: root.session-unlock-title; font-size: 17px; font-weight: 600; color: UiSurface.text; wrap: word-wrap; }
+                    Text { text: root.session-title; font-size: 12px; color: UiSurface.text-muted; overflow: elide; }
                     if root.session-unlock-notice != "": Text {
-                        text: root.session-unlock-notice; color: #a03030; wrap: word-wrap;
+                        text: root.session-unlock-notice; color: UiSurface.error-text; wrap: word-wrap;
                     }
                     if root.session-unlock-confirm-account != "": Text {
                         text: root.session-unlock-confirm-label + "\n" + root.session-unlock-confirm-account;
-                        wrap: word-wrap; color: #344054; font-size: 12px;
+                        wrap: word-wrap; color: UiSurface.text-secondary; font-size: 12px;
                     }
                     password := RoundedLineEdit {
                         visible: root.session-unlock-prompt; input-type: InputType.password;
@@ -2660,13 +2746,13 @@ export component StreamWindow inherits Window {
                     x: 24px; y: 24px; width: parent.width - 48px;
                     height: max(28px, self.preferred-height);
                     text: StreamStrings.privacy-unlocked-title;
-                    color: #1b2433; font-size: 20px; font-weight: 600; wrap: word-wrap;
+                    color: UiSurface.text; font-size: 20px; font-weight: 600; wrap: word-wrap;
                 }
                 unlock-message := Text {
                     x: 24px; y: unlock-title.y + unlock-title.height + 8px;
                     width: parent.width - 48px; height: max(22px, self.preferred-height);
                     text: StreamStrings.privacy-unlocked-message;
-                    color: #667085; font-size: 15px; wrap: word-wrap;
+                    color: UiSurface.text-muted; font-size: 15px; wrap: word-wrap;
                 }
                 SecondaryButton {
                     x: parent.width - 244px; y: parent.height - 60px;
@@ -2699,7 +2785,7 @@ export component StreamWindow inherits Window {
                     x: 24px; y: 24px; width: parent.width - 80px;
                     height: max(28px, self.preferred-height);
                     text: StreamStrings.remote-update-title;
-                    color: #1b2433; font-size: 20px; font-weight: 600;
+                    color: UiSurface.text; font-size: 20px; font-weight: 600;
                     wrap: word-wrap;
                 }
                 remote-update-message := Text {
@@ -2708,7 +2794,7 @@ export component StreamWindow inherits Window {
                     width: parent.width - 48px;
                     height: max(22px, self.preferred-height);
                     text: StreamStrings.remote-update;
-                    color: #667085; font-size: 15px;
+                    color: UiSurface.text-muted; font-size: 15px;
                     wrap: word-wrap;
                 }
                 IconButton {
@@ -2732,13 +2818,13 @@ export component StreamWindow inherits Window {
             if root.file-transfer-visible: FlatSurface {
                 x: root.file-panel-x; y: root.file-panel-y;
                 width: root.file-panel-width; height: root.file-panel-height;
-                background: white; outline-color: UiSurface.edge; border-radius: UiRadius.surface; z: 7;
+                background: UiSurface.surface; outline-color: UiSurface.edge; border-radius: UiRadius.surface; z: 7;
                 // Header/padding and drags leaving the panel belong to local UI.
                 TouchArea {
                     mouse-cursor: default;
                     scroll-event(event) => { accept }
                 }
-                Text { x: 12px; y: 8px; text: StreamStrings.file-transfer; color: #2d3138; font-weight: 600; }
+                Text { x: 12px; y: 8px; text: StreamStrings.file-transfer; color: UiSurface.text; font-weight: 600; }
                 IconButton {
                     x: parent.width - 32px; y: 1px; icon: FontAwesomeIcons.xmark; icon-size: 13px;
                     normal-background: ControlStyle.surface;
@@ -2754,10 +2840,10 @@ export component StreamWindow inherits Window {
                         spacing: 8px;
                         for entry in root.file-transfers: VerticalLayout {
                             spacing: 3px;
-                            HorizontalLayout { height: 18px; Text { text: entry.name; color: #30343b; font-size: ImGuiFontStyle.body; overflow: elide; } Text { width: 80px; text: entry.status; color: #5c6470; font-size: ImGuiFontStyle.body; horizontal-alignment: right; } }
+                            HorizontalLayout { height: 18px; Text { text: entry.name; color: UiSurface.text; font-size: ImGuiFontStyle.body; overflow: elide; } Text { width: 80px; text: entry.status; color: UiSurface.text-muted; font-size: ImGuiFontStyle.body; horizontal-alignment: right; } }
                             Rectangle {
                                 height: 7px;
-                                background: #dfe3e8;
+                                background: UiSurface.surface-raised;
                                 border-radius: 3px;
 
                                 Rectangle {
@@ -2771,8 +2857,292 @@ export component StreamWindow inherits Window {
                             }
                             HorizontalLayout {
                                 height: 14px;
-                                Text { text: round(entry.progress * 100) + "%  " + entry.speed; color: #6a717c; font-size: ImGuiFontStyle.small; }
-                                Text { text: entry.size; color: #6a717c; font-size: ImGuiFontStyle.small; horizontal-alignment: right; }
+                                Text { text: round(entry.progress * 100) + "%  " + entry.speed; color: UiSurface.text-muted; font-size: ImGuiFontStyle.small; }
+                                Text { text: entry.size; color: UiSurface.text-muted; font-size: ImGuiFontStyle.small; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Always-visible right-hand lateral sidebar for Technician Chat + Voice/Webcam Call
+        if root.chat-sidebar-inset > 0px: Rectangle {
+            x: parent.width - root.chat-sidebar-inset;
+            y: 0px;
+            width: root.chat-sidebar-inset;
+            height: parent.height;
+            background: UiSurface.surface;
+            z: 18;
+            TouchArea {
+                mouse-cursor: default;
+                scroll-event(event) => { accept }
+            }
+            SurfaceSeparator {
+                x: 0px; y: 0px; width: 1px; height: parent.height;
+                vertical: true; outline-color: UiSurface.separator;
+            }
+            VerticalLayout {
+                x: 1px; y: 0px;
+                width: parent.width - 1px;
+                height: parent.height;
+                padding: 0px; spacing: 0px;
+
+                // Sidebar header with Voice & Video Call triggers
+                Rectangle {
+                    height: 46px;
+                    background: UiSurface.surface-alt;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 8px; spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1; alignment: center; spacing: 1px;
+                            Text {
+                                text: root.is-english ? "Support Chat" : "Chat y Asistencia";
+                                color: UiSurface.text; font-size: 13px; font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.call-state == 2
+                                    ? (root.is-english ? "Call active" : "Llamada activa")
+                                    : root.call-state == 1
+                                        ? (root.is-english ? "Incoming call..." : "Llamada entrante...")
+                                        : (root.is-english ? "Live with remote user" : "En vivo con el usuario remoto");
+                                color: root.call-state == 2 ? UiSurface.success-text : UiSurface.text-muted;
+                                font-size: 10px; overflow: elide;
+                            }
+                        }
+                        if root.call-state == 0: Rectangle {
+                            y: (parent.height - 28px) / 2;
+                            width: 28px; height: 28px; border-radius: 14px;
+                            background: sb-v-touch.pressed ? ControlStyle.selected-pressed : sb-v-touch.has-hover ? ControlStyle.selected-hover : UiSurface.info-bg;
+                            Text {
+                                text: FontAwesomeIcons.phone;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-v-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.start-voice-call(); }
+                            }
+                        }
+                        if root.call-state == 0: Rectangle {
+                            y: (parent.height - 28px) / 2;
+                            width: 28px; height: 28px; border-radius: 14px;
+                            background: sb-c-touch.pressed ? ControlStyle.selected-pressed : sb-c-touch.has-hover ? ControlStyle.selected-hover : UiSurface.info-bg;
+                            Text {
+                                text: FontAwesomeIcons.video;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-c-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.start-video-call(); }
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - 28px) / 2;
+                            width: 28px; height: 28px;
+                            icon: FontAwesomeIcons.angle-right; icon-size: 13px;
+                            tooltip: root.is-english ? "Hide sidebar" : "Ocultar panel lateral";
+                            clicked => { root.chat-sidebar-open = false; }
+                        }
+                    }
+                }
+                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+
+                // Incoming call banner (if remote user calls technician)
+                if root.call-state == 1: Rectangle {
+                    height: sb-inc-col.preferred-height + 16px;
+                    background: UiSurface.info-bg;
+                    sb-inc-col := VerticalLayout {
+                        x: 10px; y: 8px; width: parent.width - 20px; spacing: 8px;
+                        Text {
+                            text: root.call-incoming-video
+                                ? (root.is-english ? "Remote user is starting a video call" : "El usuario remoto inicia una videollamada")
+                                : (root.is-english ? "Remote user is calling (voice)" : "El usuario remoto te llama por voz");
+                            color: UiSurface.info-text; font-size: 11px; font-weight: 700;
+                            horizontal-alignment: center; wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px; alignment: center;
+                            Rectangle {
+                                height: 28px; min-width: 72px; border-radius: 6px;
+                                background: #16a34a;
+                                Text { text: root.is-english ? "Voice" : "Voz"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(false); } }
+                            }
+                            Rectangle {
+                                height: 28px; min-width: 84px; border-radius: 6px;
+                                background: #2563eb;
+                                Text { text: root.is-english ? "Camera" : "Con cámara"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(true); } }
+                            }
+                            Rectangle {
+                                height: 28px; min-width: 64px; border-radius: 6px;
+                                background: #dc2626;
+                                Text { text: root.is-english ? "End" : "Colgar"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
+                            }
+                        }
+                    }
+                }
+
+                // Active Voice / Webcam Call panel
+                if root.call-state == 2: Rectangle {
+                    height: (root.call-has-remote-video || root.call-has-local-video ? 186px : 56px);
+                    background: #0b1220;
+                    VerticalLayout {
+                        padding: 8px; spacing: 6px;
+                        if root.call-has-remote-video || root.call-has-local-video: Rectangle {
+                            vertical-stretch: 1;
+                            border-radius: 8px;
+                            background: #020617;
+                            clip: true;
+                            if root.call-has-remote-video: Image {
+                                width: parent.width; height: parent.height;
+                                source: root.call-remote-frame;
+                                image-fit: contain;
+                            }
+                            if !root.call-has-remote-video && root.call-has-local-video: Image {
+                                width: parent.width; height: parent.height;
+                                source: root.call-local-frame;
+                                image-fit: contain;
+                            }
+                            if root.call-has-remote-video && root.call-has-local-video: Rectangle {
+                                x: parent.width - 80px; y: parent.height - 62px;
+                                width: 74px; height: 56px;
+                                border-radius: 6px; border-width: 1px; border-color: #ffffff80;
+                                background: black; clip: true;
+                                Image {
+                                    width: parent.width; height: parent.height;
+                                    source: root.call-local-frame;
+                                    image-fit: cover;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 36px; spacing: 10px; alignment: center;
+                            Rectangle {
+                                width: 34px; height: 34px; border-radius: 17px;
+                                background: root.call-mic-enabled ? #334155 : #dc2626;
+                                Text {
+                                    text: root.call-mic-enabled ? FontAwesomeIcons.microphone : FontAwesomeIcons.microphone-slash;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                    color: white; horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-mic(); } }
+                            }
+                            Rectangle {
+                                width: 34px; height: 34px; border-radius: 17px;
+                                background: root.call-cam-enabled ? #2563eb : #334155;
+                                Text {
+                                    text: root.call-cam-enabled ? FontAwesomeIcons.video : FontAwesomeIcons.video-slash;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                    color: white; horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-cam(); } }
+                            }
+                            Rectangle {
+                                width: 44px; height: 34px; border-radius: 17px;
+                                background: #dc2626;
+                                Text {
+                                    text: FontAwesomeIcons.phone-slash;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                    color: white; horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
+                            }
+                        }
+                    }
+                }
+
+                if root.call-status-text != "": Rectangle {
+                    height: 22px;
+                    background: UiSurface.surface-subtle;
+                    Text {
+                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        text: root.call-status-text; color: UiSurface.text-muted; font-size: 10px;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                }
+
+                // Chat message feed
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
+                    VerticalLayout {
+                        padding: 10px; spacing: 8px; alignment: start;
+                        if root.chat-messages.length == 0: Text {
+                            text: root.is-english
+                                ? "Write a message or start a voice/video call with the remote user."
+                                : "Escribe un mensaje o inicia una llamada de voz o cámara con el usuario remoto.";
+                            color: UiSurface.text-muted; font-size: 11px; wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        for item in root.chat-messages: Rectangle {
+                            border-radius: 8px;
+                            background: item.from-local ? UiSurface.info-bg : UiSurface.surface-subtle;
+                            border-width: 1px;
+                            border-color: item.from-local ? UiSurface.info-border : UiSurface.edge;
+                            height: sb-msg.preferred-height + 12px;
+                            sb-msg := VerticalLayout {
+                                x: 10px; y: 6px; width: parent.width - 20px; spacing: 3px;
+                                HorizontalLayout {
+                                    Text {
+                                        text: item.sender; font-size: 10px; font-weight: 700;
+                                        color: item.from-local ? UiSurface.info-text : UiSurface.text-secondary;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text { text: item.timestamp; font-size: 9px; color: UiSurface.text-muted; }
+                                }
+                                Text {
+                                    text: item.text; font-size: 12px; color: UiSurface.text; wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+
+                // Input footer
+                Rectangle {
+                    height: 50px;
+                    background: UiSurface.surface-alt;
+                    HorizontalLayout {
+                        padding: 8px; spacing: 6px;
+                        FlatSurface {
+                            horizontal-stretch: 1; height: 34px; border-radius: 6px;
+                            background: ControlStyle.input-surface;
+                            outline-color: sb-chat-input.has-focus ? UiSurface.focus : UiSurface.edge;
+                            if root.chat-draft == "": Text {
+                                x: 8px; width: parent.width - 16px; height: parent.height;
+                                text: root.is-english ? "Message..." : "Escribir mensaje...";
+                                color: UiSurface.text-muted; font-size: 12px; vertical-alignment: center;
+                            }
+                            sb-chat-input := TextInput {
+                                x: 8px; width: parent.width - 16px; height: parent.height;
+                                text <=> root.chat-draft;
+                                font-size: 12px; color: UiSurface.text;
+                                vertical-alignment: center;
+                                accepted => {
+                                    if root.chat-draft != "" {
+                                        root.send-chat-message(root.chat-draft);
+                                        root.chat-draft = "";
+                                    }
+                                }
+                            }
+                        }
+                        PrimaryButton {
+                            height: 34px; min-width: 64px;
+                            text: root.is-english ? "Send" : "Enviar";
+                            text-size: 11px;
+                            enabled: root.chat-draft != "";
+                            clicked => {
+                                if root.chat-draft != "" {
+                                    root.send-chat-message(root.chat-draft);
+                                    root.chat-draft = "";
+                                }
                             }
                         }
                     }

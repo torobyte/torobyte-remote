@@ -372,18 +372,8 @@ Function RegisterInstalledService
         Abort
     ${EndIf}
 
-    ; Enable unattended autostart by default and start the Windows service immediately
-    ; so lock-screen control and auto-launch on login work out of the box.
-    ${If} ${RunningX64}
-        SetRegView 64
-    ${EndIf}
-    ClearErrors
-    ReadRegDWORD $1 HKLM "Software\CrossDesk\Unattended" "Enabled"
-    ${If} ${Errors}
-        WriteRegDWORD HKLM "Software\CrossDesk\Unattended" "Enabled" 1
-        StrCpy $1 1
-    ${EndIf}
-    SetRegView 32
+    ; Ensure the Windows lock-screen/SAS service starts automatically and immediately,
+    ; and register user-session autostart so Torobyte Remote opens on login right away.
     nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${PRODUCT_SERVICE_NAME} start= auto'
     Pop $0
     ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
@@ -391,6 +381,7 @@ Function RegisterInstalledService
         nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}'
         Pop $0
     ${EndIf}
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TorobyteRemote" '"$INSTDIR\CrossDesk.exe" --autostart'
     DetailPrint "Servicio de Torobyte Remote registrado e iniciado"
 
     Return
@@ -402,6 +393,7 @@ FunctionEnd
 
 Function un.UnregisterInstalledService
     ; Also disarm unattended startup when removal must fall back to sc.exe.
+    DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TorobyteRemote"
     ${If} ${RunningX64}
         SetRegView 64
     ${EndIf}

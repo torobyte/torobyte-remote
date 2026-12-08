@@ -255,7 +255,7 @@ class ConfigCenter {
   std::string file_transfer_save_path_ = "";
   std::atomic<bool> has_personal_password_{false};
   std::atomic<bool> deskhub_enabled_{false};
-  std::atomic<bool> hide_wallpaper_on_connect_{false};
+  std::atomic<bool> hide_wallpaper_on_connect_{true};
   std::atomic<int> theme_mode_{0};
   std::atomic<bool> autostart_bootstrap_applied_{false};
 };

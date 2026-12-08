@@ -31,7 +31,7 @@ export component ClipboardFileNotification inherits Window {
         Rectangle {
             x: 14px; y: 14px; width: 32px; height: 32px;
             border-radius: 8px;
-            background: root.failed ? #fff0ee : root.completed ? #e9f6ef : #edf2ff;
+            background: root.failed ? UiSurface.error-bg : root.completed ? UiSurface.success-bg : UiSurface.info-bg;
             Text {
                 text: root.completed ? FontAwesomeIcons.check : FontAwesomeIcons.copy;
                 font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 15px;

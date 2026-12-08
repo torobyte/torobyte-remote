@@ -163,6 +163,9 @@ struct SlintVideoPresenter::Impl : std::enable_shared_from_this<Impl> {
                 std::max(1.0f, (*stream)->window().scale_factor());
             const int top_inset = static_cast<int>(std::lround(
                 (*stream)->get_video_area_top() * scale_factor));
+            const int right_inset = static_cast<int>(std::lround(
+                (*stream)->get_chat_sidebar_inset() * scale_factor));
+            const int target_width = std::max(1, static_cast<int>(window_size.width) - right_inset);
             const bool rounded_window = (*stream)->get_custom_titlebar() &&
                                         !(*stream)->get_fullscreen_enabled() &&
                                         !(*stream)->window().is_maximized();
@@ -171,7 +174,7 @@ struct SlintVideoPresenter::Impl : std::enable_shared_from_this<Impl> {
                                      kStreamWindowCornerRadius * scale_factor))
                                : 0;
             const auto outcome = opengl_renderer->RenderLatest(
-                remote_id, static_cast<int>(window_size.width),
+                remote_id, target_width,
                 static_cast<int>(window_size.height), top_inset, corner_radius,
                 (*stream)->get_windows_titlebar());
             if (outcome.result == VideoRenderer::RenderResult::idle) {
@@ -399,7 +402,8 @@ SlintVideoPresenter::PresentResult SlintVideoPresenter::Present(
       dynamic_cast<MacMetalVideoRenderer*>(impl_->renderer.get());
   if (metal_renderer && metal_renderer->IsActive()) {
     const double top_inset = (*impl_->stream)->get_video_area_top();
-    const auto outcome = metal_renderer->RenderLatest(impl_->remote_id, top_inset);
+    const double right_inset = (*impl_->stream)->get_chat_sidebar_inset();
+    const auto outcome = metal_renderer->RenderLatest(impl_->remote_id, top_inset, right_inset);
     if (outcome.result == VideoRenderer::RenderResult::rendered) {
       (*impl_->stream)->set_has_frame(true);
       (*impl_->stream)->set_receiving_text("");
@@ -494,8 +498,12 @@ SlintVideoPresenter::PresentResult SlintVideoPresenter::Present(
   }
 
   const auto window_size = (*impl_->stream)->window().size();
+  const float scale_factor = std::max(1.0f, (*impl_->stream)->window().scale_factor());
+  const int right_inset = static_cast<int>(std::lround(
+      (*impl_->stream)->get_chat_sidebar_inset() * scale_factor));
   const VideoRenderSize render_size = FitVideoToRenderArea(
-      frame.width, frame.height, static_cast<int>(window_size.width),
+      frame.width, frame.height,
+      std::max(1, static_cast<int>(window_size.width) - right_inset),
       static_cast<int>(window_size.height));
   const uint8_t* y_plane = frame.nv12->data();
   const uint8_t* uv_plane =
