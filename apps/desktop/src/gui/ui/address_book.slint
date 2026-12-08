@@ -183,6 +183,7 @@ export component AddressBookPanel inherits Rectangle {
     in property <bool> has-editable-folders: false;
     in-out property <string> search-query: "";
     private property <bool> filter-online-only: false;
+    private property <bool> list-view: true;
     in property <[AddressBookDevice]> devices;
     in property <[string]> editable-folder-names;
     in property <[int]> editable-folder-ids;
@@ -355,6 +356,7 @@ export component AddressBookPanel inherits Rectangle {
                     alignment: center;
                     spacing: 1px;
                     HorizontalLayout {
+                        alignment: start;
                         spacing: 5px;
                         Text {
                             text: "Equipos y";
@@ -435,7 +437,8 @@ export component AddressBookPanel inherits Rectangle {
 
                     HorizontalLayout {
                         height: 22px;
-                        spacing: 6px;
+                        spacing: 7px;
+                        alignment: start;
                         Text {
                             text: FontAwesomeIcons.display;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
@@ -775,71 +778,120 @@ export component AddressBookPanel inherits Rectangle {
                         edited(val) => { root.search-changed(val); }
                     }
 
-                    // Quick filter pills (Todos / En línea / ★ Favoritos)
+                    // Quick filter pills (Todos / En línea / ★ Favoritos) + Grid/List toggle
                     HorizontalLayout {
                         height: 28px;
                         spacing: 8px;
-                        alignment: start;
+                        alignment: space-between;
 
-                        Rectangle {
-                            width: fpill-all.preferred-width + 22px;
-                            height: 28px;
-                            border-radius: 14px;
-                            background: root.selected-folder-id != -1 && !root.filter-online-only
-                                ? #0284c7 : AbTheme.subtle;
-                            border-width: 1px;
-                            border-color: root.selected-folder-id != -1 && !root.filter-online-only
-                                ? #0284c7 : AbTheme.border;
-                            fpill-all := Text {
-                                text: "Todos (" + root.total-device-count + ")";
-                                font-size: 11px; font-weight: 600;
-                                color: root.selected-folder-id != -1 && !root.filter-online-only
-                                    ? white : AbTheme.text-body;
-                                horizontal-alignment: center; vertical-alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            Rectangle {
+                                width: fpill-all.preferred-width + 20px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: root.selected-folder-id != -1 && !root.filter-online-only
+                                    ? #0284c7 : AbTheme.subtle;
+                                border-width: 1px;
+                                border-color: root.selected-folder-id != -1 && !root.filter-online-only
+                                    ? #0284c7 : AbTheme.border;
+                                fpill-all := Text {
+                                    text: "Todos (" + root.total-device-count + ")";
+                                    font-size: 11px; font-weight: 600;
+                                    color: root.selected-folder-id != -1 && !root.filter-online-only
+                                        ? white : AbTheme.text-body;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.filter-online-only = false; root.select-folder(0); }
+                                }
                             }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.filter-online-only = false; root.select-folder(0); }
+
+                            Rectangle {
+                                width: fpill-on.preferred-width + 20px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: root.filter-online-only
+                                    ? (UiSurface.dark-mode ? #143624 : #dcfce7) : AbTheme.subtle;
+                                border-width: 1px;
+                                border-color: root.filter-online-only ? #16a34a : AbTheme.border;
+                                fpill-on := Text {
+                                    text: "● En línea (" + root.total-online-count + ")";
+                                    font-size: 11px; font-weight: 600;
+                                    color: root.filter-online-only ? #15803d : AbTheme.text-body;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.filter-online-only = !root.filter-online-only; }
+                                }
+                            }
+
+                            Rectangle {
+                                width: fpill-fav.preferred-width + 20px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: root.selected-folder-id == -1
+                                    ? (UiSurface.dark-mode ? #3b2a0e : #fef3c7) : AbTheme.subtle;
+                                border-width: 1px;
+                                border-color: root.selected-folder-id == -1 ? #f59e0b : AbTheme.border;
+                                fpill-fav := Text {
+                                    text: "★ Favoritos (" + root.total-favorite-count + ")";
+                                    font-size: 11px; font-weight: 600;
+                                    color: root.selected-folder-id == -1 ? #d97706 : AbTheme.text-body;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.filter-online-only = false; root.select-folder(-1); }
+                                }
                             }
                         }
 
+                        // Segmented Grid / List view switcher
                         Rectangle {
-                            width: fpill-on.preferred-width + 22px;
+                            width: 66px;
                             height: 28px;
-                            border-radius: 14px;
-                            background: root.filter-online-only
-                                ? (UiSurface.dark-mode ? #143624 : #dcfce7) : AbTheme.subtle;
+                            border-radius: 8px;
+                            background: AbTheme.subtle;
                             border-width: 1px;
-                            border-color: root.filter-online-only ? #16a34a : AbTheme.border;
-                            fpill-on := Text {
-                                text: "● En línea (" + root.total-online-count + ")";
-                                font-size: 11px; font-weight: 600;
-                                color: root.filter-online-only ? #15803d : AbTheme.text-body;
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.filter-online-only = !root.filter-online-only; }
-                            }
-                        }
-
-                        Rectangle {
-                            width: fpill-fav.preferred-width + 22px;
-                            height: 28px;
-                            border-radius: 14px;
-                            background: root.selected-folder-id == -1
-                                ? (UiSurface.dark-mode ? #3b2a0e : #fef3c7) : AbTheme.subtle;
-                            border-width: 1px;
-                            border-color: root.selected-folder-id == -1 ? #f59e0b : AbTheme.border;
-                            fpill-fav := Text {
-                                text: "★ Favoritos (" + root.total-favorite-count + ")";
-                                font-size: 11px; font-weight: 600;
-                                color: root.selected-folder-id == -1 ? #d97706 : AbTheme.text-body;
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.filter-online-only = false; root.select-folder(-1); }
+                            border-color: AbTheme.border;
+                            HorizontalLayout {
+                                padding: 2px;
+                                spacing: 2px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 6px;
+                                    background: !root.list-view ? #0284c7 : transparent;
+                                    Text {
+                                        text: FontAwesomeIcons.grid;
+                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                        color: !root.list-view ? white : AbTheme.text-muted;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.list-view = false; }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 6px;
+                                    background: root.list-view ? #0284c7 : transparent;
+                                    Text {
+                                        text: FontAwesomeIcons.bars;
+                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                        color: root.list-view ? white : AbTheme.text-muted;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.list-view = true; }
+                                    }
+                                }
                             }
                         }
                     }
@@ -900,9 +952,10 @@ export component AddressBookPanel inherits Rectangle {
 
                             for dev in root.devices: Rectangle {
                                 visible: !root.filter-online-only || dev.online;
-                                height: (!root.filter-online-only || dev.online) ? (dev.notes != "" ? 92px : 82px) : 0px;
+                                height: (!root.filter-online-only || dev.online)
+                                    ? (root.list-view ? 44px : 74px) : 0px;
                                 clip: true;
-                                border-radius: 12px;
+                                border-radius: root.list-view ? 8px : 11px;
                                 background: AbTheme.canvas;
                                 border-width: 1px;
                                 border-color: dev-hover.has-hover ? #0284c7 : AbTheme.border-subtle;
@@ -911,68 +964,155 @@ export component AddressBookPanel inherits Rectangle {
                                     double-clicked => { root.connect-device(dev.id); }
                                 }
 
-                                HorizontalLayout {
-                                    padding: 10px;
-                                    spacing: 10px;
+                                // COMPACT LIST MODE (44px single row — high density!)
+                                if root.list-view: HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
 
-                                    // Star + device badge icon column
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        Rectangle {
-                                            width: 26px; height: 26px;
-                                            y: 4px;
-                                            border-radius: 6px;
-                                            background: star-touch.has-hover ? AbTheme.hover-soft : transparent;
-                                            Text {
-                                                width: parent.width; height: parent.height;
-                                                text: dev.is-favorite ? "★" : "☆";
-                                                font-size: 18px;
-                                                color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
-                                            star-touch := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.toggle-favorite(dev.id, !dev.is-favorite); }
-                                            }
+                                    Rectangle {
+                                        width: 24px; height: 24px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 6px;
+                                        background: lstar-t.has-hover ? AbTheme.hover-soft : transparent;
+                                        Text {
+                                            text: dev.is-favorite ? "★" : "☆";
+                                            font-size: 15px;
+                                            color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
                                         }
-                                        Rectangle {
-                                            width: 46px; height: 46px;
-                                            y: (parent.height - self.height) / 2;
-                                            border-radius: 10px;
-                                            background: dev.online
-                                                ? @linear-gradient(135deg, #0b224b 0%, #0284c7 100%)
-                                                : AbTheme.subtle;
-                                            border-width: 1px;
-                                            border-color: dev.online ? #38bdf866 : AbTheme.border;
-                                            Text {
-                                                text: FontAwesomeIcons.display;
-                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 18px;
-                                                color: dev.online ? white : AbTheme.text-muted;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
+                                        lstar-t := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-favorite(dev.id, !dev.is-favorite); }
                                         }
                                     }
 
-                                    // Main device info + action buttons
+                                    Rectangle {
+                                        width: 8px; height: 8px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        background: dev.online ? #16a34a : #94a3b8;
+                                    }
+
+                                    Text {
+                                        text: dev.name;
+                                        font-size: 12px; font-weight: 700;
+                                        color: AbTheme.text-primary;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+
+                                    Rectangle {
+                                        height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                        width: lftag.preferred-width + 10px;
+                                        border-radius: 9px;
+                                        background: AbTheme.accent-chip;
+                                        lftag := Text {
+                                            text: dev.folder-name;
+                                            font-size: 10px; font-weight: 600;
+                                            color: AbTheme.text-accent;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+
+                                    Text {
+                                        width: 82px;
+                                        text: dev.formatted-id;
+                                        font-size: 11px; font-weight: 500;
+                                        color: AbTheme.text-body;
+                                        vertical-alignment: center;
+                                    }
+
+                                    HorizontalLayout {
+                                        y: (parent.height - 26px) / 2;
+                                        height: 26px;
+                                        spacing: 4px;
+                                        AbButton {
+                                            primary: true; height: 26px; font-size: 11px;
+                                            text: "Conectar";
+                                            clicked => { root.connect-device(dev.id); }
+                                        }
+                                        if dev.can-edit: AbButton {
+                                            height: 26px; font-size: 11px;
+                                            text: "Editar";
+                                            enabled: !root.busy;
+                                            clicked => { root.open-edit-device(dev.id); }
+                                        }
+                                        if dev.can-edit: AbButton {
+                                            height: 26px; font-size: 11px;
+                                            text: "Eliminar";
+                                            danger: true;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.delete-kind = "device";
+                                                root.delete-target-id = dev.id;
+                                                root.delete-target-name = dev.name;
+                                                root.delete-modal-open = true;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // COMPACT CARD / GRID MODE (74px card with compact buttons!)
+                                if !root.list-view: HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 10px;
+
+                                    Rectangle {
+                                        width: 24px; height: 24px;
+                                        y: 4px;
+                                        border-radius: 6px;
+                                        background: star-touch.has-hover ? AbTheme.hover-soft : transparent;
+                                        Text {
+                                            width: parent.width; height: parent.height;
+                                            text: dev.is-favorite ? "★" : "☆";
+                                            font-size: 16px;
+                                            color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                        star-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-favorite(dev.id, !dev.is-favorite); }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 38px; height: 38px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 9px;
+                                        background: dev.online
+                                            ? @linear-gradient(135deg, #0b224b 0%, #0284c7 100%)
+                                            : AbTheme.subtle;
+                                        border-width: 1px;
+                                        border-color: dev.online ? #38bdf866 : AbTheme.border;
+                                        Text {
+                                            text: FontAwesomeIcons.display;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 15px;
+                                            color: dev.online ? white : AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         alignment: center;
-                                        spacing: 4px;
+                                        spacing: 3px;
 
                                         HorizontalLayout {
                                             spacing: 8px;
+                                            alignment: start;
                                             Text {
                                                 text: dev.name;
-                                                font-size: 14px;
-                                                font-weight: 700;
+                                                font-size: 13px; font-weight: 700;
                                                 color: AbTheme.text-primary;
                                                 overflow: elide;
-                                                horizontal-stretch: 1;
                                             }
                                             Rectangle {
-                                                height: 19px;
-                                                width: ftag.preferred-width + 12px;
-                                                border-radius: 9px;
+                                                height: 17px;
+                                                y: (parent.height - self.height) / 2;
+                                                width: ftag.preferred-width + 10px;
+                                                border-radius: 8px;
                                                 background: AbTheme.accent-chip;
                                                 ftag := Text {
                                                     text: dev.folder-name;
@@ -981,60 +1121,63 @@ export component AddressBookPanel inherits Rectangle {
                                                     horizontal-alignment: center; vertical-alignment: center;
                                                 }
                                             }
+                                            Text {
+                                                text: "ID: " + dev.formatted-id;
+                                                font-size: 11px; font-weight: 500;
+                                                color: AbTheme.text-body;
+                                                vertical-alignment: center;
+                                            }
                                         }
 
                                         HorizontalLayout {
-                                            spacing: 10px;
+                                            spacing: 8px;
+                                            alignment: start;
                                             Text {
                                                 text: dev.online ? "● En línea" : "○ Desconectado";
                                                 font-size: 11px; font-weight: 700;
                                                 color: dev.online ? #16a34a : AbTheme.text-muted;
-                                            }
-                                            Text {
-                                                text: "ID: " + dev.formatted-id;
-                                                font-size: 11px; font-weight: 600;
-                                                color: AbTheme.text-body;
+                                                vertical-alignment: center;
                                             }
                                             if dev.has-password: Text {
                                                 text: "Clave guardada";
-                                                font-size: 11px;
-                                                color: #0284c7;
+                                                font-size: 10px; color: #0284c7;
+                                                vertical-alignment: center;
                                             }
                                             if dev.notes != "": Text {
                                                 text: "· " + dev.notes;
-                                                font-size: 11px;
-                                                color: AbTheme.text-muted;
+                                                font-size: 11px; color: AbTheme.text-muted;
                                                 overflow: elide;
-                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
                                             }
                                         }
+                                    }
 
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            height: 28px;
-                                            AbButton {
-                                                primary: true;
-                                                height: 28px;
-                                                text: "Conectar";
-                                                clicked => { root.connect-device(dev.id); }
-                                            }
-                                            if dev.can-edit: AbButton {
-                                                height: 28px;
-                                                text: "Editar";
-                                                enabled: !root.busy;
-                                                clicked => { root.open-edit-device(dev.id); }
-                                            }
-                                            if dev.can-edit: AbButton {
-                                                height: 28px;
-                                                text: "Eliminar";
-                                                danger: true;
-                                                enabled: !root.busy;
-                                                clicked => {
-                                                    root.delete-kind = "device";
-                                                    root.delete-target-id = dev.id;
-                                                    root.delete-target-name = dev.name;
-                                                    root.delete-modal-open = true;
-                                                }
+                                    HorizontalLayout {
+                                        y: (parent.height - 28px) / 2;
+                                        height: 28px;
+                                        spacing: 5px;
+                                        alignment: end;
+                                        AbButton {
+                                            primary: true; height: 28px; font-size: 11px;
+                                            text: "Conectar";
+                                            clicked => { root.connect-device(dev.id); }
+                                        }
+                                        if dev.can-edit: AbButton {
+                                            height: 28px; font-size: 11px;
+                                            text: "Editar";
+                                            enabled: !root.busy;
+                                            clicked => { root.open-edit-device(dev.id); }
+                                        }
+                                        if dev.can-edit: AbButton {
+                                            height: 28px; font-size: 11px;
+                                            text: "Eliminar";
+                                            danger: true;
+                                            enabled: !root.busy;
+                                            clicked => {
+                                                root.delete-kind = "device";
+                                                root.delete-target-id = dev.id;
+                                                root.delete-target-name = dev.name;
+                                                root.delete-modal-open = true;
                                             }
                                         }
                                     }

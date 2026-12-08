@@ -10803,7 +10803,7 @@ void GuiApplication::SyncWindowGeometry(bool gallery_window) {
   const bool fullscreen = window.is_fullscreen();
   const bool maximized = window.is_maximized();
 #endif
-  if (!transitioning && placement.RecoverSizeMismatch(wall_mode, window.position(), current_size,
+  if (wall_mode && !transitioning && placement.RecoverSizeMismatch(wall_mode, window.position(), current_size,
                                  window.scale_factor(), window.is_visible(),
                                  window.is_minimized(), fullscreen, maximized,
                                  compact_height, compact_width)) {
