@@ -266,15 +266,28 @@ final class AddressBookPage {
         ui.gap(container, 12);
 
         // Company filter chips
-        AddressBookClient.Folder selectedFolder = findFolder(selectedFolderId);
-        if (selectedFolderId != 0 && selectedFolder == null) selectedFolderId = 0;
+        AddressBookClient.Folder selectedFolder = selectedFolderId > 0 ? findFolder(selectedFolderId) : null;
+        if (selectedFolderId > 0 && selectedFolder == null) selectedFolderId = 0;
+
+        int favCount = 0;
+        for (AddressBookClient.Folder f : folders) {
+            for (AddressBookClient.Device d : f.devices) {
+                if (d.isFavorite) favCount++;
+            }
+        }
 
         HorizontalScrollView chipScroll = new HorizontalScrollView(activity);
         chipScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chipRow = ui.row();
-        chipRow.addView(folderChip(tr("Todas", "All") + " (" + totalOnline + "/" + totalDevs + ")",
+        chipRow.addView(folderChip(tr("Todos", "All") + " (" + totalOnline + "/" + totalDevs + ")",
                 selectedFolderId == 0, false, () -> {
                     selectedFolderId = 0;
+                    renderAddressBook();
+                }));
+        chipRow.addView(new View(activity), ui.size(8, 1));
+        chipRow.addView(folderChip("★ " + tr("Favoritos", "Favorites") + " (" + favCount + ")",
+                selectedFolderId == -1, false, () -> {
+                    selectedFolderId = -1;
                     renderAddressBook();
                 }));
         for (AddressBookClient.Folder f : folders) {
@@ -334,8 +347,9 @@ final class AddressBookPage {
         String q = searchQuery.trim().toLowerCase(Locale.ROOT);
         List<AddressBookClient.Device> visible = new ArrayList<>();
         for (AddressBookClient.Folder f : folders) {
-            if (selectedFolderId != 0 && f.id != selectedFolderId) continue;
+            if (selectedFolderId > 0 && f.id != selectedFolderId) continue;
             for (AddressBookClient.Device d : f.devices) {
+                if (selectedFolderId == -1 && !d.isFavorite) continue;
                 if (!q.isEmpty()) {
                     String hay = (d.name + " " + d.deviceId + " " + f.name + " " + d.notes)
                             .toLowerCase(Locale.ROOT);
@@ -376,6 +390,19 @@ final class AddressBookPage {
         ui.card(card, 14);
 
         LinearLayout header = ui.row();
+        TextView starBtn = ui.text(d.isFavorite ? "★" : "☆", 18, true);
+        starBtn.setTextColor(d.isFavorite ? 0xFFF59E0B : SECONDARY);
+        starBtn.setPadding(0, 0, ui.dp(8), 0);
+        starBtn.setOnClickListener(v -> {
+            final boolean next = !d.isFavorite;
+            d.isFavorite = next;
+            renderAddressBook();
+            client.setDeviceFavorite(d.id, d.deviceId, next, new AddressBookClient.Callback<Boolean>() {
+                @Override public void onSuccess(Boolean res) {}
+                @Override public void onError(String message, boolean unauthorized) {}
+            });
+        });
+        header.addView(starBtn);
         View dot = new View(activity);
         dot.setBackground(ui.background(d.online ? GREEN : 0xFFB0B3B8, 5));
         header.addView(dot, ui.size(10, 10));
@@ -386,7 +413,7 @@ final class AddressBookPage {
         name.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
 
-        if (selectedFolderId == 0 && !d.folderName.isEmpty()) {
+        if (selectedFolderId <= 0 && !d.folderName.isEmpty()) {
             TextView tag = badge(d.folderName, 0xFFEFF3F8, 0xFF3B4A5E);
             header.addView(tag);
         }

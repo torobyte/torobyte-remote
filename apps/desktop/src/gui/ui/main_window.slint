@@ -40,6 +40,7 @@ export struct RecentConnection {
     thumbnail: image,
     has-thumbnail: bool,
     platform: string,
+    is-favorite: bool,
 }
 
 export struct ReleaseNoteBlock {
@@ -518,6 +519,7 @@ export component MainWindow inherits Window {
     in property <[AddressBookFolder]> ab-shared-folders;
     in property <int> ab-total-device-count: 0;
     in property <int> ab-total-online-count: 0;
+    in property <int> ab-total-favorite-count: 0;
     in-out property <int> ab-selected-folder-id: 0;
     in property <string> ab-selected-folder-name: "Todas las empresas";
     in property <bool> ab-selected-folder-owned: false;
@@ -557,6 +559,7 @@ export component MainWindow inherits Window {
     callback ab-select-folder(int);
     callback ab-search-changed(string);
     callback ab-connect-device(int);
+    callback ab-toggle-favorite(int, bool);
     callback ab-save-folder(int, string);
     callback ab-confirm-delete(string, int);
     callback ab-open-add-device();
@@ -665,10 +668,11 @@ export component MainWindow inherits Window {
     in property <bool> window-active: true;
     private property <length> titlebar-height:
         root.custom-titlebar && !root.gallery-fullscreen ? LinuxTitlebarStyle.height : 0px;
-    out property <length> minimum-window-width: root.host-only-mode ? 440px : 860px;
+    out property <length> minimum-window-width: root.host-only-mode ? 440px : 980px;
     out property <length> minimum-window-height:
         (root.host-only-mode ? 442px + config-notice.height
-            : (root.gallery-mode ? 448px : 580px + config-notice.height)) + root.titlebar-height;
+            : (root.gallery-mode ? 448px : 604px + config-notice.height)) + root.titlebar-height;
+    private property <length> sidebar-width: (!root.gallery-mode && !root.host-only-mode) ? 204px : 0px;
     in property <[ControllerEntry]> controllers;
     in-out property <int> selected-controller: 0;
     in-out property <bool> controller-panel-open: false;
@@ -900,6 +904,8 @@ export component MainWindow inherits Window {
     in property <bool> signal-tls-error: false;
     in property <[RecentConnection]> recent-connections;
     in-out property <bool> recent-incoming: false;
+    in-out property <bool> recent-favorites-only: false;
+    callback toggle-recent-favorite(string, bool);
     callback recent-direction-selected();
     function select-history-direction(incoming: bool) {
         if root.recent-incoming != incoming {
@@ -1597,77 +1603,309 @@ export component MainWindow inherits Window {
             }
         }
 
-        Rectangle {
-            y: 0px; height: parent.height - 28px; visible: !root.gallery-mode;
-        // Branded Torobyte header shown in both Host and Full modes.
-        WorkbenchCard {
-            x: 20px; y: 40px; width: parent.width - 40px; height: root.host-only-mode ? 74px : 64px;
-            Image {
-                x: 16px;
-                y: root.host-only-mode ? 12px : 11px;
-                width: root.host-only-mode ? parent.width - 120px : 190px;
-                height: root.host-only-mode ? 50px : 42px;
-                source: @image-url("icons/torobyte-logo.png");
-                image-fit: contain;
-                horizontal-alignment: left;
-                accessible-role: none;
-            }
-            if root.host-only-mode: Rectangle {
-                x: parent.width - 88px; y: 23px; width: 72px; height: 28px;
-                border-radius: 14px;
-                background: UiSurface.info-bg;
-                border-width: 1px;
-                border-color: UiSurface.info-border;
-                Text {
-                    text: "HOST";
-                    color: UiSurface.info-text;
-                    font-size: 12px;
-                    font-weight: 700;
-                    letter-spacing: 1px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+        // Deep-navy Torobyte brand sidebar (matching mockup 1) with HD logo, nav & mascot
+        if !root.gallery-mode && !root.host-only-mode: Rectangle {
+            x: 0px; y: 0px; width: root.sidebar-width; height: parent.height;
+            background: @linear-gradient(180deg, #0b224b 0%, #091b3b 48%, #081832 100%);
+            z: 5;
+
+            VerticalLayout {
+                padding-top: 16px;
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-bottom: 6px;
+                spacing: 6px;
+
+                // Crisp high-res Torobyte logo lockup
+                HorizontalLayout {
+                    height: 52px;
+                    spacing: 10px;
+                    alignment: start;
+                    Image {
+                        y: (parent.height - 40px) / 2;
+                        width: 40px; height: 40px;
+                        source: @image-url("../../../resources/branding/torobyte-icon.png");
+                        image-fit: contain;
+                        image-rendering: smooth;
+                        accessible-role: none;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 0px;
+                        HorizontalLayout {
+                            spacing: 0px;
+                            Text {
+                                text: "TORO";
+                                color: white;
+                                font-size: 16px; font-weight: 800; letter-spacing: 0.5px;
+                            }
+                            Text {
+                                text: "BYTE";
+                                color: #38bdf8;
+                                font-size: 16px; font-weight: 800; letter-spacing: 0.5px;
+                            }
+                        }
+                        Text {
+                            text: root.is-english ? "Remote" : "Remoto";
+                            color: #bae6fd;
+                            font-size: 12px; font-weight: 600;
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: #ffffff1a; }
+                Rectangle { height: 4px; background: transparent; }
+
+                // Nav: Inicio
+                Rectangle {
+                    height: 38px; border-radius: 10px;
+                    background: !root.address-book-open && !root.settings-open
+                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        : nav-home-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.house;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: !root.address-book-open && !root.settings-open ? white : #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.is-english ? "Home" : "Inicio";
+                            color: !root.address-book-open && !root.settings-open ? white : #dbeafe;
+                            font-size: 13px; font-weight: !root.address-book-open && !root.settings-open ? 700 : 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-home-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.address-book-open = false; root.settings-open = false; }
+                    }
+                }
+
+                // Nav: Equipos (ex-Libreta)
+                Rectangle {
+                    height: 38px; border-radius: 10px;
+                    background: root.address-book-open
+                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        : nav-eq-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.display;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: root.address-book-open ? white : #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.is-english ? "Devices" : "Equipos";
+                            color: root.address-book-open ? white : #dbeafe;
+                            font-size: 13px; font-weight: root.address-book-open ? 700 : 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.ab-total-favorite-count > 0: Text {
+                            text: "★ " + root.ab-total-favorite-count;
+                            color: #fbbf24; font-size: 11px; font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-eq-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.address-book-open = true; root.open-address-book(); }
+                    }
+                }
+
+                // Nav: DeskHub (when enabled)
+                if root.deskhub-enabled: Rectangle {
+                    height: 38px; border-radius: 10px;
+                    background: nav-dh-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.grid;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: "DeskHub";
+                            color: #dbeafe; font-size: 13px; font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-dh-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-gallery(); }
+                    }
+                }
+
+                // Nav: Favoritos (quick jump into Equipos -> Favoritos)
+                Rectangle {
+                    height: 38px; border-radius: 10px;
+                    background: root.address-book-open && root.ab-selected-folder-id == -1
+                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        : nav-fav-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.star;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: #fbbf24;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.is-english ? "Favorites" : "Favoritos";
+                            color: #dbeafe; font-size: 13px; font-weight: 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-fav-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.address-book-open = true;
+                            root.ab-selected-folder-id = -1;
+                            root.open-address-book();
+                            root.ab-select-folder(-1);
+                        }
+                    }
+                }
+
+                // Nav: Configuración
+                Rectangle {
+                    height: 38px; border-radius: 10px;
+                    background: root.settings-open
+                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        : nav-cfg-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.gear;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: root.settings-open ? white : #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.is-english ? "Settings" : "Configuración";
+                            color: root.settings-open ? white : #dbeafe;
+                            font-size: 13px; font-weight: root.settings-open ? 700 : 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-cfg-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.settings-open = true; }
+                    }
+                }
+
+                // Flexible spacer + crisp HD Torobyte Robot Mascot at bottom
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                Image {
+                    height: 176px;
+                    source: @image-url("../../../resources/branding/torobyte-mascot.png");
+                    image-fit: contain;
+                    image-rendering: smooth;
+                    accessible-role: none;
                 }
             }
+            // Subtle right divider
+            Rectangle {
+                x: parent.width - 1px; y: 0px; width: 1px; height: parent.height;
+                background: #1e3a6d;
+            }
+        }
+
+        Rectangle {
+            x: root.sidebar-width;
+            y: 0px;
+            width: parent.width - root.sidebar-width;
+            height: parent.height - 32px;
+            visible: !root.gallery-mode;
+        // Branded Torobyte header shown in both Host and Full modes.
+        Rectangle {
+            x: 20px; y: root.host-only-mode ? 40px : 14px;
+            width: parent.width - 40px; height: root.host-only-mode ? 70px : 64px;
+            border-radius: root.host-only-mode ? 12px : 0px;
+            background: root.host-only-mode ? UiSurface.surface : transparent;
+            border-width: root.host-only-mode ? 1px : 0px;
+            border-color: UiSurface.edge;
+
+            if root.host-only-mode: HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 10px;
+                Image {
+                    y: (parent.height - 42px) / 2;
+                    width: 42px; height: 42px;
+                    source: @image-url("../../../resources/branding/torobyte-icon.png");
+                    image-fit: contain;
+                    image-rendering: smooth;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1; alignment: center; spacing: 1px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: "Torobyte"; color: UiSurface.text-strong; font-size: 18px; font-weight: 800; }
+                        Text { text: "Remote"; color: #0284c7; font-size: 18px; font-weight: 800; }
+                    }
+                    Text {
+                        text: root.is-english ? "Client Host Edition" : "Edición Anfitrión para Clientes";
+                        color: UiSurface.text-muted; font-size: 11px;
+                    }
+                }
+                Rectangle {
+                    y: (parent.height - 26px) / 2; width: 68px; height: 26px; border-radius: 13px;
+                    background: UiSurface.info-bg; border-width: 1px; border-color: UiSurface.info-border;
+                    Text {
+                        text: "HOST"; color: UiSurface.info-text; font-size: 11px; font-weight: 700; letter-spacing: 1px;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+            }
+
+            if !root.host-only-mode: VerticalLayout {
+                x: 0px; y: 4px; width: parent.width - 280px; height: 56px;
+                alignment: center; spacing: 2px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Torobyte";
+                        color: UiSurface.text-strong;
+                        font-size: 22px; font-weight: 800;
+                    }
+                    Text {
+                        text: root.is-english ? "Remote" : "Remoto";
+                        color: #0284c7;
+                        font-size: 22px; font-weight: 800;
+                    }
+                }
+                Text {
+                    text: root.is-english
+                        ? "Remote control, live support & device management"
+                        : "Control, asistencia y gestión de equipos a distancia";
+                    color: UiSurface.text-muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+
             if !root.host-only-mode: HorizontalLayout {
-                x: parent.width - self.preferred-width - 14px;
+                x: parent.width - self.preferred-width - 42px;
                 y: (parent.height - 34px) / 2;
                 height: 34px;
                 spacing: 8px;
-
-                Rectangle {
-                    width: rc-tab-label.preferred-width + 26px;
-                    height: 34px;
-                    border-radius: 17px;
-                    background: !root.address-book-open
-                        ? #0077cc
-                        : rc-tab-touch.has-hover ? UiSurface.info-bg : UiSurface.surface-subtle;
-                    border-width: 1px;
-                    border-color: !root.address-book-open ? #0066b3 : UiSurface.edge;
-                    rc-tab-label := Text {
-                        text: "Control remoto";
-                        color: !root.address-book-open ? white : UiSurface.text;
-                        font-size: 12px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    rc-tab-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.address-book-open = false; }
-                    }
-                }
 
                 Rectangle {
                     width: ab-btn-layout.preferred-width + 24px;
                     height: 34px;
                     border-radius: 17px;
                     background: root.address-book-open
-                        ? #0077cc
-                        : ab-touch.pressed ? ControlStyle.selected-pressed : ab-touch.has-hover ? ControlStyle.selected-hover : UiSurface.info-bg;
+                        ? #0284c7
+                        : ab-touch.pressed ? ControlStyle.selected-pressed : ab-touch.has-hover ? ControlStyle.selected-hover : UiSurface.surface;
                     border-width: 1px;
                     border-color: root.address-book-open
-                        ? #0066b3
-                        : (root.account-logged-in ? UiSurface.success-border : UiSurface.info-border);
+                        ? #0284c7
+                        : (root.account-logged-in ? UiSurface.success-border : UiSurface.edge);
                     ab-btn-layout := HorizontalLayout {
                         x: 12px;
                         spacing: 7px;
@@ -1681,9 +1919,9 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             text: root.account-logged-in
-                                ? root.account-user-label + " · Libreta"
-                                : "Iniciar sesión · Libreta";
-                            color: root.address-book-open ? white : UiSurface.info-text;
+                                ? root.account-user-label + " · " + (root.is-english ? "Devices" : "Equipos")
+                                : (root.is-english ? "Sign in · Devices" : "Iniciar sesión · Equipos");
+                            color: root.address-book-open ? white : UiSurface.text-strong;
                             font-size: 12px;
                             font-weight: 600;
                             vertical-alignment: center;
@@ -1692,8 +1930,8 @@ export component MainWindow inherits Window {
                     ab-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
-                            root.address-book-open = true;
-                            root.open-address-book();
+                            root.address-book-open = !root.address-book-open;
+                            if root.address-book-open { root.open-address-book(); }
                         }
                     }
                 }
@@ -1702,9 +1940,9 @@ export component MainWindow inherits Window {
         // Integrated Address Book embedded inside MainWindow (no separate window).
         if !root.host-only-mode && root.address-book-open: AddressBookPanel {
             x: 20px;
-            y: 114px;
+            y: 88px;
             width: parent.width - 40px;
-            height: parent.height - 122px;
+            height: parent.height - 96px;
             z: 2;
             logged-in: root.account-logged-in;
             busy: root.ab-busy;
@@ -1719,6 +1957,7 @@ export component MainWindow inherits Window {
             shared-folders: root.ab-shared-folders;
             total-device-count: root.ab-total-device-count;
             total-online-count: root.ab-total-online-count;
+            total-favorite-count: root.ab-total-favorite-count;
             selected-folder-id <=> root.ab-selected-folder-id;
             selected-folder-name: root.ab-selected-folder-name;
             selected-folder-owned: root.ab-selected-folder-owned;
@@ -1757,6 +1996,7 @@ export component MainWindow inherits Window {
             select-folder(id) => { root.ab-select-folder(id); }
             search-changed(q) => { root.ab-search-changed(q); }
             connect-device(id) => { root.ab-connect-device(id); }
+            toggle-favorite(id, fav) => { root.ab-toggle-favorite(id, fav); }
             save-folder(id, name) => { root.ab-save-folder(id, name); }
             confirm-delete(kind, id) => { root.ab-confirm-delete(kind, id); }
             open-add-device => { root.ab-open-add-device(); }
@@ -1769,15 +2009,27 @@ export component MainWindow inherits Window {
         // Two balanced cards keep identity and connection actions distinct.
         Rectangle {
             visible: root.host-only-mode || !root.address-book-open;
-            x: 20px; y: root.host-only-mode ? 124px : 114px; width: parent.width - 40px; height: 208px;
+            x: 20px; y: root.host-only-mode ? 120px : 88px; width: parent.width - 40px; height: 222px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
-            local-card := WorkbenchCard {
+            local-card := Rectangle {
                 x: 0px; y: 0px;
                 width: root.host-only-mode ? parent.width : (parent.width - 16px) / 2; height: parent.height;
-                Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
-                Text { x: 16px; y: 38px; width: parent.width - 32px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
-                local-address-label := Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: WorkbenchStyle.muted-text; vertical-alignment: top; }
+                border-radius: 14px;
+                background: @linear-gradient(135deg, #07193a 0%, #0d2f66 58%, #09204a 100%);
+                border-width: 1px;
+                border-color: #1e4e8c;
+                Rectangle {
+                    x: 16px; y: 14px; width: 38px; height: 38px; border-radius: 10px;
+                    background: #38bdf822; border-width: 1px; border-color: #38bdf855;
+                    Text {
+                        text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                        color: #38bdf8; horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+                Text { x: 64px; y: 14px; width: parent.width - 80px; height: 22px; overflow: elide; text: UiStrings.local-desktop; font-size: 16px; font-weight: 700; color: white; }
+                Text { x: 64px; y: 36px; width: parent.width - 80px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[69] : GalleryStrings.texts[70]; font-size: 11px; color: #93c5fd; overflow: elide; }
+                local-address-label := Text { x: 16px; y: 66px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[71] : UiStrings.local-id; font-size: 12px; color: #bae6fd; vertical-alignment: top; }
                 lan-switch-ip-metrics := Text {
                     visible: false; accessible-role: none;
                     text: GalleryStrings.texts[72];
@@ -1834,24 +2086,24 @@ export component MainWindow inherits Window {
                     // Raise the whole field: a child's z cannot escape its
                     // parent's stacking order above the password actions and field.
                     z: 2;
-                    background: ControlStyle.input-surface; border-radius: UiRadius.control;
-                    outline-color: !root.lan-mode ? UiSurface.edge
+                    background: #04102699; border-radius: UiRadius.control;
+                    outline-color: !root.lan-mode ? #2b5fa3
                         : root.lan-endpoint-error != "" ? UiSurface.error
-                        : lan-ip-picker.has-focus || root.lan-port-editing ? UiSurface.focus
-                        : UiSurface.edge;
+                        : lan-ip-picker.has-focus || root.lan-port-editing ? #38bdf8
+                        : #2b5fa3;
                     animate outline-color { duration: 120ms; }
                     id-metrics := Text {
                         visible: false; accessible-role: none;
-                        text: root.local-id; font-size: 24px; font-weight: 600; letter-spacing: 1px;
+                        text: root.local-id; font-size: 24px; font-weight: 700; letter-spacing: 1px;
                     }
                     if !root.lan-mode: Text {
                         x: 12px; width: copy-separator.x - self.x - 4px; height: parent.height;
                         text: root.local-id;
                         font-size: id-metrics.font-size * min(1, self.width / max(1px, id-metrics.preferred-width));
-                        font-weight: 600; letter-spacing: self.font-size / 24; overflow: elide;
-                        color: WorkbenchStyle.text; vertical-alignment: center;
+                        font-weight: 700; letter-spacing: self.font-size / 22; overflow: elide;
+                        color: white; vertical-alignment: center;
                     }
-                    copy-separator := SurfaceSeparator { x: copy-button.x - 2px; y: 10px; width: 1px; height: parent.height - 20px; vertical: true; outline-color: UiSurface.separator; }
+                    copy-separator := SurfaceSeparator { x: copy-button.x - 2px; y: 10px; width: 1px; height: parent.height - 20px; vertical: true; outline-color: #ffffff2a; }
                     lan-ip-picker := GroupFilter {
                         visible: root.lan-mode;
                         x: 4px; y: 2px;
@@ -1984,7 +2236,7 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.lan-mode ? UiStrings.password
                             : (root.is-english ? "Random password" : "Contraseña aleatoria");
-                        font-size: 12px; color: WorkbenchStyle.muted-text;
+                        font-size: 12px; color: #bae6fd;
                         vertical-alignment: center; horizontal-stretch: 1;
                         overflow: elide;
                     }
@@ -2027,19 +2279,19 @@ export component MainWindow inherits Window {
                     }
                 }
                 FlatSurface {
-                    x: local-address-field.x; y: 158px;
+                    x: local-address-field.x; y: 162px;
                     width: local-address-field.width; height: local-address-field.height;
-                    background: ControlStyle.input-surface; border-radius: UiRadius.control;
-                    outline-color: UiSurface.edge;
+                    background: #04102699; border-radius: UiRadius.control;
+                    outline-color: #2b5fa3;
                     Text {
                         x: 12px; width: copy-separator.x - self.x - 4px; height: parent.height;
                         text: root.active-password == "" ? "—" : root.active-password-visible ? root.active-password : "••••••";
-                        font-size: 20px; font-weight: 500; letter-spacing: 2px;
-                        color: WorkbenchStyle.text; vertical-alignment: center;
+                        font-size: 20px; font-weight: 600; letter-spacing: 2px;
+                        color: white; vertical-alignment: center;
                     }
                     SurfaceSeparator {
                         x: copy-separator.x; y: copy-separator.y; width: 1px; height: copy-separator.height;
-                        vertical: true; outline-color: UiSurface.separator;
+                        vertical: true; outline-color: #ffffff2a;
                     }
                     CopyButton {
                         x: copy-button.x; y: copy-button.y;
@@ -2124,7 +2376,7 @@ export component MainWindow inherits Window {
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
             visible: !root.host-only-mode && !root.address-book-open;
-            y: 334px;
+            y: 326px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
@@ -2157,7 +2409,38 @@ export component MainWindow inherits Window {
                 right-label: GalleryStrings.texts[242];
                 tooltip: self.checked ? self.left-label : self.right-label;
                 z: 1;
-                toggled(incoming) => { root.select-history-direction(incoming); }
+                toggled(incoming) => {
+                    root.recent-favorites-only = false;
+                    root.select-history-direction(incoming);
+                }
+            }
+            Rectangle {
+                x: history-switch.x + history-switch.width + 8px;
+                y: (recent-heading.height - 28px) / 2;
+                width: fav-pill-txt.preferred-width + 22px;
+                height: 28px;
+                border-radius: 14px;
+                background: root.recent-favorites-only
+                    ? (UiSurface.dark-mode ? #3b2a0e : #fef3c7)
+                    : fav-pill-t.has-hover ? UiSurface.surface-subtle : UiSurface.surface;
+                border-width: 1px;
+                border-color: root.recent-favorites-only ? #f59e0b : UiSurface.edge;
+                z: 1;
+                fav-pill-txt := Text {
+                    text: "★ " + (root.is-english ? "Favorites" : "Favoritos");
+                    color: root.recent-favorites-only ? #d97706 : UiSurface.text-secondary;
+                    font-size: 11px; font-weight: 600;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                fav-pill-t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.recent-favorites-only = !root.recent-favorites-only;
+                        if root.recent-favorites-only && root.recent-incoming {
+                            root.select-history-direction(false);
+                        }
+                    }
+                }
             }
             recent-group-filter := GroupFilter {
                 visible: !root.lan-mode && !root.recent-incoming;
@@ -2299,6 +2582,22 @@ export component MainWindow inherits Window {
                                     text: connection.last-connected;
                                     color: white; font-size: 11px; horizontal-alignment: center;
                                     vertical-alignment: center; overflow: elide;
+                                }
+                                if !connection.incoming: Rectangle {
+                                    x: parent.width - 30px; y: 6px;
+                                    width: 24px; height: 24px; border-radius: 12px;
+                                    background: UiSurface.dark-mode ? #0f172ae0 : #ffffffe8;
+                                    z: 4;
+                                    Text {
+                                        text: connection.is-favorite ? "★" : "☆";
+                                        color: connection.is-favorite ? #f59e0b : UiSurface.text-muted;
+                                        font-size: 13px;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-recent-favorite(connection.remote-id, !connection.is-favorite); }
+                                    }
                                 }
                                 if !connection.incoming: Rectangle {
                                     x: 8px; y: 8px;
@@ -2563,8 +2862,10 @@ export component MainWindow inherits Window {
                 : self.online ? UiStrings.signal-connected
                 : root.signal-reconnecting ? UiStrings.signal-reconnecting
                 : UiStrings.signal-disconnected;
-            y: parent.height - 28px;
-            height: 28px;
+            x: root.sidebar-width;
+            y: parent.height - 32px;
+            width: parent.width - root.sidebar-width;
+            height: 32px;
             background: UiSurface.surface;
             SurfaceSeparator {
                 y: 0px;
@@ -2572,15 +2873,15 @@ export component MainWindow inherits Window {
                 outline-color: UiSurface.separator;
             }
             Rectangle {
-                x: 20px; y: 11px; width: 6px; height: 6px; border-radius: 3px;
+                x: 20px; y: 13px; width: 7px; height: 7px; border-radius: 4px;
                 background: root.lan-mode ? (root.lan-message != "" || root.lan-listener-error != "" ? #d6932b : root.lan-listening ? WorkbenchStyle.success : WorkbenchStyle.muted) : status-bar.online ? WorkbenchStyle.success : root.host-presence == HostPresence.checking || root.signal-tls-error || root.signal-reconnecting ? #d6932b : #d65252;
             }
             HorizontalLayout {
                 y: (parent.height - self.height) / 2;
                 height: self.preferred-height;
-                padding-left: 34px;
-                padding-right: 20px;
-                spacing: 8px;
+                padding-left: 35px;
+                padding-right: 18px;
+                spacing: 10px;
                 Text {
                     min-width: 0px;
                     horizontal-stretch: 1;
@@ -2591,6 +2892,21 @@ export component MainWindow inherits Window {
                     color: WorkbenchStyle.muted-text;
                     font-size: 11px;
                     vertical-alignment: center;
+                }
+                if status-bar.online && !root.signal-tls-error: HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: FontAwesomeIcons.shield-halved;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: UiSurface.success-text;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.is-english ? "Secure connection (TLS)" : "Conexión segura (TLS)";
+                        color: UiSurface.text-secondary;
+                        font-size: 11px; font-weight: 500;
+                        vertical-alignment: center;
+                    }
                 }
                 if status-bar.show-version && root.update-available: WorkbenchButton {
                     width: update-label-metrics.preferred-width + 20px;
@@ -4400,8 +4716,9 @@ export component MainWindow inherits Window {
                             height: self.preferred-height; spacing: 10px;
                             Image {
                                 width: 32px; height: 32px;
-                                source: @image-url("../../../resources/linux/crossdesk_128x128.png");
+                                source: @image-url("../../../resources/branding/torobyte-icon.png");
                                 image-fit: contain;
+                                image-rendering: smooth;
                             }
                             Text {
                                 text: root.host-only-mode ? "Torobyte Remote Host" : "Torobyte Remote"; font-size: 16px; font-weight: 600;

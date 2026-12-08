@@ -56,10 +56,12 @@ final class AddressBookClient {
         final String password;
         final boolean hasPassword;
         final boolean online;
+        boolean isFavorite;
         final String notes;
         final boolean canEdit;
         Device(long id, long folderId, String folderName, String name, String deviceId,
-               String password, boolean hasPassword, boolean online, String notes, boolean canEdit) {
+               String password, boolean hasPassword, boolean online, boolean isFavorite,
+               String notes, boolean canEdit) {
             this.id = id;
             this.folderId = folderId;
             this.folderName = folderName == null ? "" : folderName;
@@ -68,6 +70,7 @@ final class AddressBookClient {
             this.password = password == null ? "" : password;
             this.hasPassword = hasPassword;
             this.online = online;
+            this.isFavorite = isFavorite;
             this.notes = notes == null ? "" : notes;
             this.canEdit = canEdit;
         }
@@ -334,6 +337,19 @@ final class AddressBookClient {
         postJson("/api/account/devices/" + rowId + "/delete", "{}", cb);
     }
 
+    void setDeviceFavorite(long rowId, String deviceId, boolean favorite, Callback<Boolean> cb) {
+        if (deviceId != null && !deviceId.isEmpty()) {
+            prefs.edit().putBoolean("fav:" + deviceId, favorite).apply();
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("is_favorite", favorite);
+            postJson("/api/account/devices/" + rowId + "/favorite", body.toString(), cb);
+        } catch (Exception e) {
+            postError(cb, translateError("error"), false);
+        }
+    }
+
     private void postJson(String path, String jsonBody, Callback<Boolean> cb) {
         executor.execute(() -> {
             try {
@@ -379,15 +395,19 @@ final class AddressBookClient {
                 for (int j = 0; j < dArr.length(); j++) {
                     JSONObject d = dArr.optJSONObject(j);
                     if (d == null) continue;
+                    String devId = d.optString("device_id", "");
+                    boolean fav = d.optBoolean("is_favorite", false)
+                            || prefs.getBoolean("fav:" + devId, false);
                     devices.add(new Device(
                             d.optLong("id", 0),
                             d.optLong("folder_id", fid),
                             fname,
                             d.optString("name", ""),
-                            d.optString("device_id", ""),
+                            devId,
                             d.optString("password", ""),
                             d.optBoolean("has_password", false),
                             d.optBoolean("online", false),
+                            fav,
                             d.optString("notes", ""),
                             canEdit));
                 }

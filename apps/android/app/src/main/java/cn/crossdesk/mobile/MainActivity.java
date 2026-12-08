@@ -296,7 +296,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else if(signalState==1)toast(L10n.isEnglish()?"Connected":"Conectado");
             else {stopSignaling();ensureSignaling();}
         });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,34));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        View bookButton=ui.iconButton("book",L10n.isEnglish()?"Address Book":"Libreta de conexiones",this::addressBook);
+        View bookButton=ui.iconButton("book",L10n.isEnglish()?"Devices":"Equipos",this::addressBook);
         toolbar.addView(bookButton,ui.size(40,40));toolbar.addView(new View(this),ui.size(12,1));
         FrameLayout announcementButton=(FrameLayout)ui.iconButton("envelope",L10n.tr("通知公告"),this::announcements);announcementButton.setClipChildren(false);toolbar.setClipChildren(false);toolbar.setClipToPadding(false);
         announcementBadge=text("",10,true);announcementBadge.setTextColor(Color.WHITE);announcementBadge.setGravity(Gravity.CENTER);announcementBadge.setMinWidth(dp(16));announcementBadge.setPadding(dp(4),0,dp(4),0);announcementBadge.setBackground(ui.background(RED,12));announcementBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -324,7 +324,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout bookRow=row();bookRow.setPadding(dp(12),dp(10),dp(12),dp(10));bookRow.setBackground(ui.background(BACKGROUND,12));
         bookRow.addView(ui.icon("book",BLUE),ui.size(22,22));bookRow.addView(new View(this),ui.size(10,1));
         LinearLayout bookText=column();
-        bookText.addView(text(L10n.isEnglish()?"Address Book":"Libreta de conexiones",15,true));
+        bookText.addView(text(L10n.isEnglish()?"Devices":"Equipos",15,true));
         TextView bookSub=text(addressBookClient!=null&&addressBookClient.isLoggedIn()&&addressBookClient.getCurrentUser()!=null
                 ?addressBookClient.getCurrentUser().label()
                 :(L10n.isEnglish()?"Saved companies and devices":"Empresas y equipos guardados"),12,false);
@@ -1043,7 +1043,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return true;
     }
     private void addressBook(){
-        LinearLayout content=formPage("addressbook",L10n.isEnglish()?"Address Book":"Libreta de conexiones",()->home(""));
+        LinearLayout content=formPage("addressbook",L10n.isEnglish()?"Devices":"Equipos",()->home(""));
         new AddressBookPage(this,ui,addressBookClient,this::connectFromAddressBook).renderInto(content);
     }
     private void connectFromAddressBook(String deviceId,String savedPassword){

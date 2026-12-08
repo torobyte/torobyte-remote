@@ -112,8 +112,8 @@ struct ControlBarTooltip {
 
 // Shared surface treatment for the capsule and its detached detail cards.
 component StreamControlSurface inherits FlatSurface {
-    background: UiSurface.surface;
-    outline-color: UiSurface.edge;
+    background: #071734eb;
+    outline-color: #2667ff88;
     border-radius: 16px;
 }
 
@@ -164,14 +164,14 @@ component ControlBarButton inherits Rectangle {
         !root.show-logo && root.action-enabled && !root.muted && touch.pressed;
     // Share the fill with the slash cutout so every icon stays legible while
     // transitioning between idle, hover and pressed states.
-    private property <color> button-fill: root.muted ? ControlStyle.disabled
-        : root.button-pressed ? (root.danger ? #7a271a : root.selected ? ControlStyle.selected-pressed : ControlStyle.pressed)
+    private property <color> button-fill: root.muted ? #ffffff0c
+        : root.button-pressed ? (root.danger ? #7a271a : root.selected ? #0369a1 : #ffffff30)
         : root.button-hovered ? (root.danger ? (root.selected ? #912018 : #b42318)
-            : root.selected ? ControlStyle.selected-hover : ControlStyle.hover)
+            : root.selected ? #0284c7 : #ffffff22)
         : root.danger ? (root.selected ? #b42318 : #d92d20)
-        : root.selected ? ControlStyle.selected : ControlStyle.surface;
-    private property <color> button-foreground: root.muted ? UiSurface.text-disabled
-        : root.danger ? white : root.selected ? ControlStyle.selected-text : (UiSurface.dark-mode ? #e2e8f0 : #303f55);
+        : root.selected ? #0284c7 : #ffffff14;
+    private property <color> button-foreground: root.muted ? #64748b
+        : root.danger ? white : root.selected ? white : #e2e8f0;
     animate button-fill, button-foreground {
         duration: 90ms;
         easing: ease-out;
@@ -221,24 +221,18 @@ component ControlBarButton inherits Rectangle {
         height: self.width;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        Image {
-            width: parent.width; height: parent.height;
-            source: @image-url("icons/circle-white.svg");
-            image-fit: contain;
-        }
-        // Keep the mark inside the circular plate without rounded clipping,
-        // which is unsupported by the software renderer. The source app icon
-        // includes a square white plate around this 104 x 76 px mark area.
+        border-radius: self.width / 2;
+        background: #0b224b;
+        border-width: 1px;
+        border-color: #38bdf888;
         Image {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            // Keep the mark at 24px while giving the white plate more room.
             width: 24px * root.logo-scale;
-            height: self.width * 76 / 104;
-            source: @image-url("../../../resources/linux/crossdesk_128x128.png");
-            source-clip-x: 12; source-clip-y: 26;
-            source-clip-width: 104; source-clip-height: 76;
+            height: 24px * root.logo-scale;
+            source: @image-url("../../../resources/branding/torobyte-icon.png");
             image-fit: contain;
+            image-rendering: smooth;
         }
     }
 
@@ -898,6 +892,7 @@ export component StreamWindow inherits Window {
     in property <string> call-status-text: "";
     in property <string> action-feedback-text: "";
     private property <bool> reboot-confirm-armed: false;
+    private property <bool> shutdown-confirm-armed: false;
     callback toggle-remote-print(bool);
     callback select-remote-print-target(int);
     callback refresh-remote-printers;
@@ -1178,6 +1173,7 @@ export component StreamWindow inherits Window {
         root.print-menu-open = false;
         root.actions-menu-open = false;
         root.reboot-confirm-armed = false;
+        root.shutdown-confirm-armed = false;
     }
 
     // Clear UI input ownership when C++ releases the remote input.
@@ -2631,6 +2627,36 @@ export component StreamWindow inherits Window {
                                         root.close-control-menus();
                                     } else {
                                         root.reboot-confirm-armed = true;
+                                        root.shutdown-confirm-armed = false;
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 30px; border-radius: UiRadius.control;
+                            background: root.shutdown-confirm-armed
+                                ? (shut-touch.pressed ? #7f1d1d : #b91c1c)
+                                : (shut-touch.pressed ? UiSurface.error-bg : UiSurface.surface-subtle);
+                            border-width: 1px;
+                            border-color: root.shutdown-confirm-armed ? #b91c1c : UiSurface.error-border;
+                            Text {
+                                text: root.shutdown-confirm-armed
+                                    ? (root.is-english ? "Click again to confirm Shutdown" : "Clic de nuevo para confirmar Apagado")
+                                    : (root.is-english ? "Shut Down Remote Computer" : "Apagar equipo remoto");
+                                color: root.shutdown-confirm-armed ? white : UiSurface.error-text;
+                                font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            shut-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    if root.shutdown-confirm-armed {
+                                        root.shutdown-confirm-armed = false;
+                                        root.remote-system-action("shutdown");
+                                        root.close-control-menus();
+                                    } else {
+                                        root.shutdown-confirm-armed = true;
+                                        root.reboot-confirm-armed = false;
                                     }
                                 }
                             }

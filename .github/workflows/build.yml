@@ -654,13 +654,13 @@ jobs:
             Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para la plataforma de soporte **Torobyte**, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
 
             ### Novedades en esta versión
-            - **Nuevos controles en la sesión remota:** menú dedicado de **Acciones del sistema** con envío de **`Ctrl + Alt + Supr`** (compatible con pantalla de bienvenida / inicio de sesión en Windows Server), Administrador de tareas, Bloquear pantalla, Mostrar escritorio, Terminal/CMD, Ejecutar (`Win + R`), Captura de pantalla local, Fondo negro y Reiniciar equipo remoto.
-            - **Chat lateral y llamadas de voz / cámara web:** el técnico cuenta con un **panel lateral derecho fijo** que no tapa el escritorio remoto y permite iniciar **llamadas de voz o videollamadas con cámara web**; en el equipo remoto, el chat se despliega automáticamente en la esquina inferior derecha.
-            - **Impresora virtual en Windows reparada:** inicio automático del servicio Cola de impresión (`Spooler`), instalación silenciosa vía servicio `CrossDeskService` (sin bloqueo UAC) y soporte para Windows Server.
-            - **Fondo de escritorio negro activado por defecto** al conectar (con restauración automática al desconectar).
-            - **Tema oscuro completamente corregido:** contraste uniforme en textos, campos de entrada, menús desplegables, paneles y barras nativas en Windows y macOS.
-            - **Desinstalador completo en macOS:** aplicación `Desinstalar Torobyte Remote.app` en `/Applications` y opción directa en Ajustes para borrar aplicación, configuraciones, caché, registros e impresora virtual.
-            - **Paquetes simplificados:** se eliminan los archivos portables `.zip` de Windows para mantener únicamente instaladores `.exe` oficiales.
+            - **Nuevo diseño Torobyte Remoto:** barra lateral azul marino con el logo **Torobyte en alta resolución (sin pixelado)**, navegación rápida y la mascota oficial de Torobyte; tarjeta destacada de **Escritorio local** en azul marino y barra inferior con indicador **`Conexión segura (TLS)`**.
+            - **`Equipos` y `★ Favoritos`:** se renombra *Libreta* a **Equipos** (en Desktop, Android y portal) y se agrega marcado de **★ Favoritos** con vista dedicada tanto en **Equipos** como en **Conexiones recientes**.
+            - **Barra de sesión remota rediseñada:** estilo *glass* azul marino con logo HD y menú ⚡ **Acciones del sistema** (`Enviar Ctrl+Alt+Supr` para pantalla de inicio de sesión en Windows Server, `Reiniciar equipo`, **`Apagar equipo`**, `Bloquear equipo`, `Terminal/CMD`, `Administrador de tareas`, `Mostrar escritorio`, `Capturar pantalla`, `Fondo negro`).
+            - **Chat lateral y llamadas de voz / cámara web:** panel lateral derecho fijo en la sesión del técnico (sin tapar la pantalla remota) y ventana flotante automática en la esquina inferior derecha en el equipo remoto, con llamadas de voz y videollamadas integradas.
+            - **Impresora virtual en Windows reparada:** inicio automático de `Spooler`, instalación silenciosa vía servicio `CrossDeskService` (sin bloqueo UAC) y soporte para Windows Server.
+            - **Tema oscuro completo, fondo negro activado por defecto y desinstalador total en macOS** (`Desinstalar Torobyte Remote.app`).
+            - **Paquetes simplificados:** instaladores `.exe` oficiales en Windows (sin portables `.zip`), `.pkg` en macOS (desde 10.15 Intel / 11.0 Silicon) y `.apk` en Android.
 
             ### Descargas incluidas — Torobyte Remote (completo)
             - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`

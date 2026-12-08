@@ -2526,6 +2526,12 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_send_host_chat([this](slint::SharedString value) {
     SendHostChatMessage(std::string(value));
   });
+  main->on_toggle_recent_favorite([this](slint::SharedString remote_id, bool favorite) {
+    if (config_center_) {
+      config_center_->SetFavoriteDeviceId(std::string(remote_id), favorite);
+    }
+    if (ui_) ui_->recent_model_signature.clear();
+  });
   main->on_install_local_remote_printer([this] {
     if (!ui_ || ui_->local_printer_installing.exchange(true)) return;
     std::thread([this]() {
@@ -4935,6 +4941,10 @@ void GuiRuntime::HandleIncomingSystemAction(const std::string& remote_id,
     ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/r /t 3 /f", nullptr, SW_HIDE);
     return;
   }
+  if (action == "shutdown") {
+    ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /t 3 /f", nullptr, SW_HIDE);
+    return;
+  }
 #elif defined(__APPLE__)
   auto run_bg = [](const char* cmd) {
     std::thread([c = std::string(cmd)]() {
@@ -4954,6 +4964,8 @@ void GuiRuntime::HandleIncomingSystemAction(const std::string& remote_id,
     run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to keystroke space using command down'");
   } else if (action == "reboot") {
     run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to restart'");
+  } else if (action == "shutdown") {
+    run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to shut down'");
   }
 #else
   (void)action;
@@ -5731,21 +5743,25 @@ void GuiApplication::SyncMainWindow() {
     ui_->recent_preview_size = preview_size;
     ui_->recent_preview_images.clear();
   }
+  const bool favorites_only = ui_->main->get_recent_favorites_only();
   const auto matches_view = [&](const Thumbnail::RecentConnection& connection) {
     const bool is_lan = connection.incoming_lan || !connection.lan.address.empty();
-    return lan_mode == is_lan && incoming == !connection.controller_id.empty() &&
+    const bool fav_ok = !favorites_only ||
+        (config_center_ && config_center_->IsFavoriteDeviceId(connection.remote_id));
+    return fav_ok && lan_mode == is_lan && incoming == !connection.controller_id.empty() &&
            (incoming || lan_mode ||
             ui_->gallery.MatchesGroup(connection.remote_id, ui_->recent_group_filter));
   };
   std::ostringstream signature_builder;
   signature_builder << save_previews << '\n'
                     << preview_size.width << ':' << preview_size.height << '\n'
-                    << lan_mode << ':' << incoming << '\n'
+                    << lan_mode << ':' << incoming << ':' << favorites_only << '\n'
                     << bool(ui_->recent_group_filter) << '\0'
                     << ui_->recent_group_filter.value_or("") << '\n';
   for (const auto& [key, connection] : recent_connections_) {
     if (!matches_view(connection)) continue;
-    signature_builder << key << '\0' << connection.remote_id << '\0'
+    const bool is_fav = config_center_ && config_center_->IsFavoriteDeviceId(connection.remote_id);
+    signature_builder << key << '\0' << connection.remote_id << '\0' << is_fav << '\0'
                       << connection.lan.address << ':' << connection.lan.port << '\0'
                       << connection.remote_host_name << '\0'
                       << static_cast<int>(connection.platform) << '\0'
@@ -5778,6 +5794,7 @@ void GuiApplication::SyncMainWindow() {
     item.platform = UiText(HostPlatformName(connection.platform));
     item.lan = lan_mode;
     item.incoming = incoming;
+    item.is_favorite = config_center_ && config_center_->IsFavoriteDeviceId(connection.remote_id);
     if (incoming) {
       item.source = UiText(connection.controller_id);
       item.last_connected = LocalDateTime(connection.connected_at);
@@ -8566,6 +8583,30 @@ void GuiApplication::InitAccountSession() {
       ConnectFromAddressBook(device_row_id);
     });
 
+    ab->on_ab_toggle_favorite([this](int device_row_id, bool favorite) {
+      if (!ui_) return;
+      std::string dev_id_str;
+      for (auto& f : ui_->account_folders) {
+        for (auto& d : f.devices) {
+          if (d.id == device_row_id) {
+            d.is_favorite = favorite;
+            dev_id_str = d.device_id;
+          }
+        }
+      }
+      if (config_center_ && !dev_id_str.empty()) {
+        config_center_->SetFavoriteDeviceId(dev_id_str, favorite);
+      }
+      ui_->recent_model_signature.clear();
+      RenderAddressBook();
+      if (!ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      std::thread([host, port, token, device_row_id, favorite] {
+        account::SetDeviceFavorite(host, port, token, device_row_id, favorite);
+      }).detach();
+    });
+
     ab->on_ab_save_folder([this](int folder_id, slint::SharedString name) {
       if (!ui_ || !ui_->account_session) return;
       const auto [host, port] = ActiveAccountServer();
@@ -8906,8 +8947,18 @@ void GuiApplication::RenderAddressBook() {
     }
   }
 
-  if (ui_->ab_selected_folder_id != 0 && !selected_folder) {
+  if (ui_->ab_selected_folder_id > 0 && !selected_folder) {
     ui_->ab_selected_folder_id = 0;
+  }
+
+  int total_favorites = 0;
+  for (const auto& f : ui_->account_folders) {
+    for (const auto& d : f.devices) {
+      if (d.is_favorite ||
+          (config_center_ && config_center_->IsFavoriteDeviceId(d.device_id))) {
+        ++total_favorites;
+      }
+    }
   }
 
   ui_->ab_owned_model->set_vector(owned_rows);
@@ -8917,11 +8968,19 @@ void GuiApplication::RenderAddressBook() {
 
   ab->set_ab_total_device_count(total_devices);
   ab->set_ab_total_online_count(total_online);
+  ab->set_ab_total_favorite_count(total_favorites);
   ab->set_ab_has_editable_folders(!edit_ids.empty());
   ab->set_ab_selected_folder_id(static_cast<int>(ui_->ab_selected_folder_id));
 
-  if (!selected_folder) {
-    ab->set_ab_selected_folder_name(UiText("Todas las empresas"));
+  if (ui_->ab_selected_folder_id == -1) {
+    ab->set_ab_selected_folder_name(UiText("Favoritos"));
+    ab->set_ab_selected_folder_owned(false);
+    ab->set_ab_selected_folder_can_edit(false);
+    ab->set_ab_selected_folder_subtitle(
+        UiText(std::to_string(total_favorites) +
+               (total_favorites == 1 ? " equipo favorito" : " equipos favoritos")));
+  } else if (!selected_folder) {
+    ab->set_ab_selected_folder_name(UiText("Todos los equipos"));
     ab->set_ab_selected_folder_owned(false);
     ab->set_ab_selected_folder_can_edit(false);
     ab->set_ab_selected_folder_subtitle(
@@ -8955,11 +9014,14 @@ void GuiApplication::RenderAddressBook() {
   const std::string q = to_lower(Trim(ui_->ab_search_query));
   std::vector<ui::AddressBookDevice> dev_rows;
   for (const auto& f : ui_->account_folders) {
-    if (ui_->ab_selected_folder_id != 0 && f.id != ui_->ab_selected_folder_id) {
+    if (ui_->ab_selected_folder_id > 0 && f.id != ui_->ab_selected_folder_id) {
       continue;
     }
     const bool can_edit = f.owned || f.permission == "edit";
     for (const auto& d : f.devices) {
+      const bool is_fav = d.is_favorite ||
+          (config_center_ && config_center_->IsFavoriteDeviceId(d.device_id));
+      if (ui_->ab_selected_folder_id == -1 && !is_fav) continue;
       if (!q.empty()) {
         const std::string hay =
             to_lower(d.name + " " + d.device_id + " " + f.name + " " + d.notes);
@@ -8974,11 +9036,14 @@ void GuiApplication::RenderAddressBook() {
       dr.formatted_id = UiText(FormatPeerId(d.device_id.c_str()));
       dr.has_password = d.has_password;
       dr.notes = UiText(d.notes);
+      dr.is_favorite = is_fav;
       dr.online = d.online;
       dr.can_edit = can_edit;
       dev_rows.push_back(std::move(dr));
     }
   }
+  std::stable_partition(dev_rows.begin(), dev_rows.end(),
+                        [](const ui::AddressBookDevice& d) { return d.is_favorite; });
   ui_->ab_devices_model->set_vector(dev_rows);
 
   if (ui_->ab_share_folder_id > 0) {

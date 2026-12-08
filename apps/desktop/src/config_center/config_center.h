@@ -119,6 +119,8 @@ class ConfigCenter {
   int SetHideWallpaperOnConnect(bool enabled);
   int SetThemeMode(int mode);
   int SetAutostartBootstrapApplied(bool applied);
+  bool IsFavoriteDeviceId(const std::string& device_id) const;
+  int SetFavoriteDeviceId(const std::string& device_id, bool favorite);
 
   // read config
 
@@ -258,6 +260,8 @@ class ConfigCenter {
   std::atomic<bool> hide_wallpaper_on_connect_{true};
   std::atomic<int> theme_mode_{0};
   std::atomic<bool> autostart_bootstrap_applied_{false};
+  mutable std::mutex favorites_mutex_;
+  std::vector<std::string> favorite_device_ids_;
 };
 }  // namespace crossdesk
 #endif

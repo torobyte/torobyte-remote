@@ -277,6 +277,7 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
           d.password = dj.value("password", "");
           d.has_password = dj.value("has_password", !d.password.empty());
           d.notes = dj.value("notes", "");
+          d.is_favorite = dj.value("is_favorite", false);
           d.online = dj.value("online", false);
           f.devices.push_back(std::move(d));
         }
@@ -392,6 +393,15 @@ MutationResponse DeleteDevice(const std::string& host, int port,
       host, port, token,
       "/api/account/devices/" + std::to_string(device_row_id) + "/delete",
       nlohmann::json::object());
+}
+
+MutationResponse SetDeviceFavorite(const std::string& host, int port,
+                                   const std::string& token,
+                                   int64_t device_row_id, bool is_favorite) {
+  return DoPostMutation(
+      host, port, token,
+      "/api/account/devices/" + std::to_string(device_row_id) + "/favorite",
+      {{"is_favorite", is_favorite}});
 }
 
 std::string TranslateErrorSpanish(const ApiError& error) {

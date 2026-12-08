@@ -49,6 +49,7 @@ export struct AddressBookDevice {
     formatted-id: string,
     has-password: bool,
     notes: string,
+    is-favorite: bool,
     online: bool,
     can-edit: bool,
 }
@@ -172,6 +173,7 @@ export component AddressBookPanel inherits Rectangle {
     in property <[AddressBookFolder]> shared-folders;
     in property <int> total-device-count: 0;
     in property <int> total-online-count: 0;
+    in property <int> total-favorite-count: 0;
     in-out property <int> selected-folder-id: 0;
     in property <string> selected-folder-name: "Todas las empresas";
     in property <bool> selected-folder-owned: false;
@@ -219,6 +221,7 @@ export component AddressBookPanel inherits Rectangle {
     callback select-folder(int);
     callback search-changed(string);
     callback connect-device(int);
+    callback toggle-favorite(int, bool);
     callback save-folder(int, string);
     callback confirm-delete(string, int);
     callback open-add-device();
@@ -249,7 +252,7 @@ export component AddressBookPanel inherits Rectangle {
                 spacing: 12px;
 
                 Text {
-                    text: "Iniciar sesión en tu libreta";
+                    text: "Iniciar sesión en Equipos";
                     font-size: 17px;
                     font-weight: 700;
                     color: AbTheme.text-primary;
@@ -431,16 +434,16 @@ export component AddressBookPanel inherits Rectangle {
                         height: 36px;
                         border-radius: 7px;
                         background: root.selected-folder-id == 0
-                            ? #e0f0ff : all-touch.has-hover ? #edf3fb : transparent;
+                            ? AbTheme.accent-soft : all-touch.has-hover ? AbTheme.accent-chip : transparent;
                         border-width: root.selected-folder-id == 0 ? 1px : 0px;
-                        border-color: #93c5fd;
+                        border-color: #3b82f6;
 
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 8px;
                             Text {
-                                text: "Todas las empresas";
+                                text: "Todos los equipos";
                                 font-size: 12px;
                                 font-weight: root.selected-folder-id == 0 ? 700 : 500;
                                 color: root.selected-folder-id == 0 ? AbTheme.text-accent : AbTheme.text-strong;
@@ -459,6 +462,43 @@ export component AddressBookPanel inherits Rectangle {
                         all-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.select-folder(0); }
+                        }
+                    }
+
+                    // "★ Favoritos"
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 7px;
+                        background: root.selected-folder-id == -1
+                            ? (UiSurface.dark-mode ? #2d2310 : #fef3c7)
+                            : fav-touch.has-hover ? AbTheme.accent-chip : transparent;
+                        border-width: root.selected-folder-id == -1 ? 1px : 0px;
+                        border-color: #f59e0b;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: "★ Favoritos";
+                                font-size: 12px;
+                                font-weight: root.selected-folder-id == -1 ? 700 : 600;
+                                color: root.selected-folder-id == -1 ? #d97706 : (UiSurface.dark-mode ? #fbbf24 : #b45309);
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.total-favorite-count;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: #d97706;
+                                vertical-alignment: center;
+                            }
+                        }
+                        fav-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-folder(-1); }
                         }
                     }
 
@@ -507,9 +547,9 @@ export component AddressBookPanel inherits Rectangle {
                                 height: 40px;
                                 border-radius: 7px;
                                 background: root.selected-folder-id == folder.id
-                                    ? #e0f0ff : f-touch.has-hover ? #edf3fb : transparent;
+                                    ? AbTheme.accent-soft : f-touch.has-hover ? AbTheme.accent-chip : transparent;
                                 border-width: root.selected-folder-id == folder.id ? 1px : 0px;
-                                border-color: #93c5fd;
+                                border-color: #3b82f6;
 
                                 HorizontalLayout {
                                     padding-left: 10px;
@@ -523,7 +563,7 @@ export component AddressBookPanel inherits Rectangle {
                                             text: folder.name;
                                             font-size: 12px;
                                             font-weight: root.selected-folder-id == folder.id ? 700 : 500;
-                                            color: root.selected-folder-id == folder.id ? #005b9e : #0f172a;
+                                            color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
                                             overflow: elide;
                                         }
                                         if folder.shared-count > 0: Text {
@@ -563,9 +603,9 @@ export component AddressBookPanel inherits Rectangle {
                                 height: 44px;
                                 border-radius: 7px;
                                 background: root.selected-folder-id == folder.id
-                                    ? #e0f0ff : sf-touch.has-hover ? #edf3fb : transparent;
+                                    ? AbTheme.accent-soft : sf-touch.has-hover ? AbTheme.accent-chip : transparent;
                                 border-width: root.selected-folder-id == folder.id ? 1px : 0px;
-                                border-color: #93c5fd;
+                                border-color: #3b82f6;
 
                                 HorizontalLayout {
                                     padding-left: 10px;
@@ -579,7 +619,7 @@ export component AddressBookPanel inherits Rectangle {
                                             text: folder.name;
                                             font-size: 12px;
                                             font-weight: root.selected-folder-id == folder.id ? 700 : 500;
-                                            color: root.selected-folder-id == folder.id ? #005b9e : #0f172a;
+                                            color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
                                             overflow: elide;
                                         }
                                         Text {
@@ -742,16 +782,37 @@ export component AddressBookPanel inherits Rectangle {
                                 border-radius: 8px;
                                 background: AbTheme.surface;
                                 border-width: 1px;
-                                border-color: dev-hover.has-hover ? #93c5fd : #e2e8f0;
+                                border-color: dev-hover.has-hover ? #3b82f6 : AbTheme.border-subtle;
 
                                 dev-hover := TouchArea {
                                     double-clicked => { root.connect-device(dev.id); }
                                 }
 
                                 HorizontalLayout {
-                                    padding-left: 12px;
+                                    padding-left: 10px;
                                     padding-right: 10px;
-                                    spacing: 10px;
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        width: 26px;
+                                        height: 26px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 6px;
+                                        background: star-touch.has-hover ? AbTheme.hover-soft : transparent;
+                                        Text {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            text: dev.is-favorite ? "★" : "☆";
+                                            font-size: 16px;
+                                            color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        star-touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-favorite(dev.id, !dev.is-favorite); }
+                                        }
+                                    }
 
                                     Rectangle {
                                         width: 9px;
@@ -775,11 +836,11 @@ export component AddressBookPanel inherits Rectangle {
                                                 color: AbTheme.text-primary;
                                                 overflow: elide;
                                             }
-                                            if root.selected-folder-id == 0: Rectangle {
+                                            if root.selected-folder-id <= 0: Rectangle {
                                                 height: 17px;
                                                 width: ftag.preferred-width + 10px;
                                                 border-radius: 8px;
-                                                background: #eef4fc;
+                                                background: AbTheme.accent-chip;
                                                 ftag := Text {
                                                     text: dev.folder-name;
                                                     font-size: 10px;
@@ -1034,7 +1095,7 @@ export component AddressBookPanel inherits Rectangle {
                     font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 Text {
-                    text: "Los técnicos con quienes compartas esta carpeta verán sus equipos sincronizados automáticamente en su libreta.";
+                    text: "Los técnicos con quienes compartas esta carpeta verán sus equipos sincronizados automáticamente en Equipos.";
                     font-size: 11px; color: AbTheme.text-muted; wrap: word-wrap;
                 }
 
@@ -1167,7 +1228,7 @@ export component AddressBookPanel inherits Rectangle {
                 Text {
                     text: root.delete-kind == "folder"
                         ? "¿Seguro que deseas eliminar «" + root.delete-target-name + "» junto con todos sus equipos guardados?"
-                        : "¿Seguro que deseas eliminar el equipo «" + root.delete-target-name + "» de la libreta?";
+                        : "¿Seguro que deseas eliminar el equipo «" + root.delete-target-name + "» de Equipos?";
                     font-size: 12px; color: AbTheme.text-body; wrap: word-wrap;
                 }
                 HorizontalLayout {

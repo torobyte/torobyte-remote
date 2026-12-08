@@ -301,6 +301,21 @@ int ConfigCenter::Load(LoadMode mode) {
       std::clamp<long>(ini_->GetLongValue(section_, "theme_mode", 0), 0, 2)));
   autostart_bootstrap_applied_.store(
       ini_->GetBoolValue(section_, "autostart_bootstrap_applied", false));
+  if (const char* favs = ini_->GetValue(section_, "favorite_device_ids", nullptr);
+      favs && *favs) {
+    std::lock_guard<std::mutex> lock(favorites_mutex_);
+    favorite_device_ids_.clear();
+    std::string cur;
+    for (const char* p = favs; ; ++p) {
+      if (*p == ',' || *p == '\0') {
+        if (!cur.empty()) favorite_device_ids_.push_back(cur);
+        cur.clear();
+        if (*p == '\0') break;
+      } else if (*p != ' ' && *p != '\t') {
+        cur.push_back(*p);
+      }
+    }
+  }
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
       ini_->GetBoolValue(section_, "enable_privacy_screen", false));
@@ -1258,5 +1273,32 @@ int ConfigCenter::SetFileTransferSavePath(const std::string& path) {
 std::string ConfigCenter::GetFileTransferSavePath() const {
   std::lock_guard<std::mutex> lock(file_path_mutex_);
   return file_transfer_save_path_;
+}
+
+bool ConfigCenter::IsFavoriteDeviceId(const std::string& device_id) const {
+  if (device_id.empty()) return false;
+  std::lock_guard<std::mutex> lock(favorites_mutex_);
+  return std::find(favorite_device_ids_.begin(), favorite_device_ids_.end(),
+                   device_id) != favorite_device_ids_.end();
+}
+
+int ConfigCenter::SetFavoriteDeviceId(const std::string& device_id, bool favorite) {
+  if (device_id.empty()) return -1;
+  std::string joined;
+  {
+    std::lock_guard<std::mutex> lock(favorites_mutex_);
+    auto it = std::find(favorite_device_ids_.begin(), favorite_device_ids_.end(),
+                        device_id);
+    if (favorite && it == favorite_device_ids_.end()) {
+      favorite_device_ids_.push_back(device_id);
+    } else if (!favorite && it != favorite_device_ids_.end()) {
+      favorite_device_ids_.erase(it);
+    }
+    for (size_t i = 0; i < favorite_device_ids_.size(); ++i) {
+      if (i > 0) joined.push_back(',');
+      joined += favorite_device_ids_[i];
+    }
+  }
+  return StoreValues({{"favorite_device_ids", joined}});
 }
 }  // namespace crossdesk

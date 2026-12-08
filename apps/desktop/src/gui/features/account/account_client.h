@@ -29,6 +29,7 @@ struct DeviceInfo {
   std::string password;
   bool has_password = false;
   std::string notes;
+  bool is_favorite = false;
   bool online = false;
 };
 
@@ -125,6 +126,9 @@ MutationResponse UpdateDevice(const std::string& host, int port,
                               const std::string& notes);
 MutationResponse DeleteDevice(const std::string& host, int port,
                               const std::string& token, int64_t device_row_id);
+MutationResponse SetDeviceFavorite(const std::string& host, int port,
+                                   const std::string& token,
+                                   int64_t device_row_id, bool is_favorite);
 
 std::string TranslateErrorSpanish(const ApiError& error);
 
