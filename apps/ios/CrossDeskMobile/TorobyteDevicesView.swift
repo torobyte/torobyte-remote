@@ -128,7 +128,7 @@ struct TorobyteDevicesView: View {
                                 promptPassword = ""
                                 session.connectFromAccount(deviceID: dev.deviceId, password: pw, forceViewOnly: vo)
                             }
-                            .disabled(promptPassword.count < 6)
+                            .disabled(promptPassword.isEmpty)
                         }
                     }
                     .navigationTitle("Acceso remoto")
@@ -207,7 +207,7 @@ struct TorobyteDevicesView: View {
                         .padding(.vertical, 13)
                         .background(LinearGradient(colors: [brandBlue, brandNavy], startPoint: .leading, endPoint: .trailing),
                                     in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.white)
                     }
                     .disabled(account.isBusy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
                 }
@@ -229,20 +229,20 @@ struct TorobyteDevicesView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(u.displayName)
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.white)
                             Text("Plan \(u.planName) · \(u.roleDisplayName)")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(Color.white.opacity(0.85))
                         }
                         Spacer()
                         let onlineCnt = allDevices.filter(\.device.online).count
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("\(onlineCnt) en línea")
                                 .font(.caption.bold())
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Color.green)
                             Text("\(allDevices.count) equipos")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.white.opacity(0.8))
                         }
                     }
                     .padding(14)
@@ -270,7 +270,7 @@ struct TorobyteDevicesView: View {
                             .padding(.vertical, 10)
                             .background(onlineOnly ? Color.green.opacity(0.18) : Color(.secondarySystemGroupedBackground),
                                         in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundStyle(onlineOnly ? .green : .primary)
+                            .foregroundStyle(onlineOnly ? Color.green : Color.primary)
                     }
                 }
 
@@ -329,7 +329,7 @@ struct TorobyteDevicesView: View {
                 .padding(.vertical, 7)
                 .background(active ? (tint ?? brandBlue) : Color(.secondarySystemGroupedBackground),
                             in: Capsule())
-                .foregroundStyle(active ? .white : .primary)
+                .foregroundStyle(active ? Color.white : Color.primary)
         }
     }
 
@@ -342,7 +342,7 @@ struct TorobyteDevicesView: View {
                     Task { await account.toggleFavorite(device: d) }
                 } label: {
                     Image(systemName: d.isFavorite ? "star.fill" : "star")
-                        .foregroundStyle(d.isFavorite ? .orange : .secondary)
+                        .foregroundStyle(d.isFavorite ? Color.orange : Color.secondary)
                         .font(.system(size: 18))
                 }
                 .buttonStyle(.plain)
@@ -401,7 +401,7 @@ struct TorobyteDevicesView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
                         .background(brandBlue, in: RoundedRectangle(cornerRadius: 9))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.white)
                 }
 
                 if !isViewer {

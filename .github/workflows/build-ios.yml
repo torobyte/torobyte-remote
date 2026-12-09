@@ -68,17 +68,19 @@ jobs:
           restore-keys: |
             ios-arm64-xmake-v1-
 
-      - name: Build native MiniRTC & OpenSSL for iOS (arm64)
+      - name: Prepare native MiniRTC & OpenSSL packages for iOS (arm64)
         env:
           CONFIGURATION: Release
           PLATFORM_NAME: iphoneos
           CURRENT_ARCH: arm64
         run: |
           chmod +x apps/ios/scripts/build_minirtc_ios.sh
-          ./apps/ios/scripts/build_minirtc_ios.sh
+          ./apps/ios/scripts/build_minirtc_ios.sh --configure-only
 
       - name: Build Torobyte Remoto for iPhone & iPad (arm64)
         run: |
+          set -o pipefail
+          XMAKE_PATH="$(command -v xmake)"
           xcodebuild \
             -project apps/ios/CrossDeskMobile.xcodeproj \
             -scheme CrossDeskMobile \
@@ -86,10 +88,32 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "${RUNNER_TEMP}/ios-derived" \
+            XMAKE_BIN="${XMAKE_PATH}" \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee "${RUNNER_TEMP}/xcodebuild.log"
+
+      - name: Print xcodebuild error summary on failure
+        if: failure()
+        run: |
+          if [[ -f "${RUNNER_TEMP}/xcodebuild.log" ]]; then
+            echo "=== XCODEBUILD ERRORS ==="
+            grep -E "error:|BUILD FAILED|fatal error:|Command .* failed" "${RUNNER_TEMP}/xcodebuild.log" | tail -n 80 || true
+            echo "=== LAST 80 LINES ==="
+            tail -n 80 "${RUNNER_TEMP}/xcodebuild.log" || true
+          fi
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          retention-days: 7
 
       - name: Verify iOS App Bundle
         run: |

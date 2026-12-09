@@ -168,6 +168,23 @@ private struct AddressBookApiResponse: Codable {
     let error: String?
 }
 
+private final class RoleBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: String = "technician"
+
+    func set(_ role: String) {
+        lock.lock()
+        value = role
+        lock.unlock()
+    }
+
+    func get() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
 @MainActor
 final class TorobyteAccountStore: ObservableObject {
     private static let storageKey = "torobyte.ios.account.session.v1"
@@ -176,9 +193,7 @@ final class TorobyteAccountStore: ObservableObject {
     @Published private(set) var token: String = ""
     @Published private(set) var user: TorobyteUser? {
         didSet {
-            roleLock.lock()
-            cachedRoleValue = user?.role ?? "technician"
-            roleLock.unlock()
+            roleBox.set(user?.role ?? "technician")
         }
     }
     @Published private(set) var folders: [TorobyteFolder] = []
@@ -186,13 +201,10 @@ final class TorobyteAccountStore: ObservableObject {
     @Published var errorMessage: String?
     @Published var requires2FA = false
 
-    private let roleLock = NSLock()
-    private nonisolated(unsafe) var cachedRoleValue: String = "technician"
+    private let roleBox = RoleBox()
 
     nonisolated var isViewerRole: Bool {
-        roleLock.lock()
-        defer { roleLock.unlock() }
-        return cachedRoleValue == "viewer"
+        roleBox.get() == "viewer"
     }
 
     var isLoggedIn: Bool { !token.isEmpty && user != nil }
