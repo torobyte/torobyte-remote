@@ -42,6 +42,14 @@ class SupportCallManager {
   bool Start(bool enable_mic, bool enable_cam);
   void Stop();
 
+  static std::vector<std::string> ListMicrophones();
+  static std::vector<std::string> ListSpeakers();
+  static std::vector<std::string> ListCameras();
+
+  void SetPreferredDevices(const std::string& mic_name,
+                           const std::string& speaker_name,
+                           const std::string& camera_name);
+
   void SetMicEnabled(bool enabled);
   bool SetCamEnabled(bool enabled);
 
@@ -86,10 +94,14 @@ class SupportCallManager {
   std::chrono::steady_clock::time_point last_video_send_{};
 
   mutable std::mutex frame_mutex_;
+  std::string preferred_mic_;
+  std::string preferred_speaker_;
+  std::string preferred_camera_;
   WebcamFrameRgb local_frame_;
   WebcamFrameRgb remote_frame_;
   std::vector<uint8_t> custom_bg_rgb_;  // 192 * 144 * 3
   std::vector<float> prev_fg_mask_;     // 192 * 144 temporal smoothing
+  std::vector<float> bg_model_rgb_;     // adaptive room background model
   std::string last_error_;
 };
 

@@ -9,10 +9,15 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <queue>
 
 #include "rd_log.h"
 
 namespace crossdesk {
+#ifdef __APPLE__
+bool SegmentPersonMaskMac(const uint8_t* rgb24, int width, int height,
+                          std::vector<float>& out_mask);
+#endif
 namespace {
 
 constexpr int kCallSampleRate = 16000;
@@ -318,6 +323,40 @@ void BoxBlurFloat(const std::vector<float>& src, std::vector<float>& dst,
   }
 }
 
+// Edge-preserving Guided Filter (He et al.) using grayscale camera frame as guide
+// so the foreground mask snaps crisply to real hair, head, and shoulder contours.
+void GuidedFilterMask(const std::vector<float>& guide,
+                      const std::vector<float>& src_mask,
+                      std::vector<float>& out_mask,
+                      int w, int h, int radius, float eps) {
+  const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+  std::vector<float> mean_I, mean_p, corr_II, corr_Ip;
+  std::vector<float> II(n), Ip(n);
+  for (size_t i = 0; i < n; ++i) {
+    II[i] = guide[i] * guide[i];
+    Ip[i] = guide[i] * src_mask[i];
+  }
+  BoxBlurFloat(guide, mean_I, w, h, radius);
+  BoxBlurFloat(src_mask, mean_p, w, h, radius);
+  BoxBlurFloat(II, corr_II, w, h, radius);
+  BoxBlurFloat(Ip, corr_Ip, w, h, radius);
+
+  std::vector<float> a(n), b(n);
+  for (size_t i = 0; i < n; ++i) {
+    const float var_I = corr_II[i] - mean_I[i] * mean_I[i];
+    const float cov_Ip = corr_Ip[i] - mean_I[i] * mean_p[i];
+    a[i] = cov_Ip / (var_I + eps);
+    b[i] = mean_p[i] - a[i] * mean_I[i];
+  }
+  std::vector<float> mean_a, mean_b;
+  BoxBlurFloat(a, mean_a, w, h, radius);
+  BoxBlurFloat(b, mean_b, w, h, radius);
+  out_mask.resize(n);
+  for (size_t i = 0; i < n; ++i) {
+    out_mask[i] = std::clamp(mean_a[i] * guide[i] + mean_b[i], 0.0f, 1.0f);
+  }
+}
+
 std::vector<uint8_t> BuildDefaultStudioBg(int w, int h) {
   std::vector<uint8_t> bg(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
   for (int y = 0; y < h; ++y) {
@@ -343,6 +382,82 @@ std::vector<uint8_t> BuildDefaultStudioBg(int w, int h) {
 
 SupportCallManager::~SupportCallManager() { Stop(); }
 
+std::vector<std::string> SupportCallManager::ListMicrophones() {
+  std::vector<std::string> out;
+  if (!SDL_WasInit(SDL_INIT_AUDIO)) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return out;
+  }
+  int count = 0;
+  SDL_AudioDeviceID* ids = SDL_GetAudioRecordingDevices(&count);
+  if (ids) {
+    for (int i = 0; i < count; ++i) {
+      const char* name = SDL_GetAudioDeviceName(ids[i]);
+      if (name && *name) out.emplace_back(name);
+    }
+    SDL_free(ids);
+  }
+  return out;
+}
+
+std::vector<std::string> SupportCallManager::ListSpeakers() {
+  std::vector<std::string> out;
+  if (!SDL_WasInit(SDL_INIT_AUDIO)) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return out;
+  }
+  int count = 0;
+  SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+  if (ids) {
+    for (int i = 0; i < count; ++i) {
+      const char* name = SDL_GetAudioDeviceName(ids[i]);
+      if (name && *name) out.emplace_back(name);
+    }
+    SDL_free(ids);
+  }
+  return out;
+}
+
+std::vector<std::string> SupportCallManager::ListCameras() {
+  std::vector<std::string> out;
+  if (!SDL_WasInit(SDL_INIT_CAMERA)) {
+    if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) return out;
+  }
+  int count = 0;
+  SDL_CameraID* ids = SDL_GetCameras(&count);
+  if (ids) {
+    for (int i = 0; i < count; ++i) {
+      const char* name = SDL_GetCameraName(ids[i]);
+      if (name && *name) out.emplace_back(name);
+    }
+    SDL_free(ids);
+  }
+  return out;
+}
+
+void SupportCallManager::SetPreferredDevices(const std::string& mic_name,
+                                             const std::string& speaker_name,
+                                             const std::string& camera_name) {
+  bool audio_changed = false;
+  bool cam_changed = false;
+  {
+    std::lock_guard lock(frame_mutex_);
+    audio_changed = (preferred_mic_ != mic_name || preferred_speaker_ != speaker_name);
+    cam_changed = (preferred_camera_ != camera_name);
+    preferred_mic_ = mic_name;
+    preferred_speaker_ = speaker_name;
+    preferred_camera_ = camera_name;
+  }
+  if (active_.load()) {
+    if (audio_changed) {
+      CloseAudio();
+      OpenAudio();
+    }
+    if (cam_changed && cam_enabled_.load()) {
+      CloseCamera();
+      cam_enabled_.store(OpenCamera());
+    }
+  }
+}
+
 bool SupportCallManager::OpenAudio() {
   if (!SDL_WasInit(SDL_INIT_AUDIO)) {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -352,14 +467,37 @@ bool SupportCallManager::OpenAudio() {
       return false;
     }
   }
+  std::string want_mic, want_speaker;
+  {
+    std::lock_guard lock(frame_mutex_);
+    want_mic = preferred_mic_;
+    want_speaker = preferred_speaker_;
+  }
   SDL_AudioSpec spec{};
   spec.format = SDL_AUDIO_S16;
   spec.channels = 1;
   spec.freq = kCallSampleRate;
 
   if (!playback_stream_) {
-    playback_stream_ = SDL_OpenAudioDeviceStream(
-        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    SDL_AudioDeviceID play_id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!want_speaker.empty()) {
+      int count = 0;
+      if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+        for (int i = 0; i < count; ++i) {
+          const char* n = SDL_GetAudioDeviceName(ids[i]);
+          if (n && want_speaker == n) {
+            play_id = ids[i];
+            break;
+          }
+        }
+        SDL_free(ids);
+      }
+    }
+    playback_stream_ = SDL_OpenAudioDeviceStream(play_id, &spec, nullptr, nullptr);
+    if (!playback_stream_ && play_id != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
+      playback_stream_ = SDL_OpenAudioDeviceStream(
+          SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    }
     if (playback_stream_) {
       SDL_ResumeAudioStreamDevice(playback_stream_);
     } else {
@@ -367,8 +505,25 @@ bool SupportCallManager::OpenAudio() {
     }
   }
   if (!capture_stream_) {
-    capture_stream_ = SDL_OpenAudioDeviceStream(
-        SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
+    SDL_AudioDeviceID rec_id = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
+    if (!want_mic.empty()) {
+      int count = 0;
+      if (SDL_AudioDeviceID* ids = SDL_GetAudioRecordingDevices(&count)) {
+        for (int i = 0; i < count; ++i) {
+          const char* n = SDL_GetAudioDeviceName(ids[i]);
+          if (n && want_mic == n) {
+            rec_id = ids[i];
+            break;
+          }
+        }
+        SDL_free(ids);
+      }
+    }
+    capture_stream_ = SDL_OpenAudioDeviceStream(rec_id, &spec, nullptr, nullptr);
+    if (!capture_stream_ && rec_id != SDL_AUDIO_DEVICE_DEFAULT_RECORDING) {
+      capture_stream_ = SDL_OpenAudioDeviceStream(
+          SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
+    }
     if (capture_stream_) {
       SDL_ResumeAudioStreamDevice(capture_stream_);
     } else {
@@ -408,14 +563,33 @@ bool SupportCallManager::OpenCamera() {
     LOG_WARN("SupportCall: {}", last_error_);
     return false;
   }
+  std::string want_cam;
+  {
+    std::lock_guard lock(frame_mutex_);
+    want_cam = preferred_camera_;
+  }
+  SDL_CameraID chosen = ids[0];
+  if (!want_cam.empty()) {
+    for (int i = 0; i < count; ++i) {
+      const char* n = SDL_GetCameraName(ids[i]);
+      if (n && want_cam == n) {
+        chosen = ids[i];
+        break;
+      }
+    }
+  }
   SDL_CameraSpec desired{};
   desired.width = 320;
   desired.height = 240;
   desired.framerate_numerator = 15;
   desired.framerate_denominator = 1;
-  camera_ = SDL_OpenCamera(ids[0], &desired);
+  camera_ = SDL_OpenCamera(chosen, &desired);
   if (!camera_) {
-    camera_ = SDL_OpenCamera(ids[0], nullptr);
+    camera_ = SDL_OpenCamera(chosen, nullptr);
+  }
+  if (!camera_ && chosen != ids[0]) {
+    camera_ = SDL_OpenCamera(ids[0], &desired);
+    if (!camera_) camera_ = SDL_OpenCamera(ids[0], nullptr);
   }
   SDL_free(ids);
   if (!camera_) {
@@ -538,104 +712,176 @@ void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, i
   const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
   if (rgb.size() < pixels * 3) return;
 
-  // 1. Sample 8 border zones (top-left, top-mid, top-right, mid-left, mid-right, upper-left, upper-right, low-sides)
-  //    in YCbCr to model the room background around the person.
-  struct BgSample { float y = 0, cb = 128, cr = 128; int n = 0; };
-  std::array<BgSample, 6> zones{};
-  auto add_zone = [&](int z, int x, int y) {
-    const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
-    float yy, cb, cr;
-    RgbToYCbCr(rgb[idx], rgb[idx + 1], rgb[idx + 2], yy, cb, cr);
-    zones[static_cast<size_t>(z)].y += yy;
-    zones[static_cast<size_t>(z)].cb += cb;
-    zones[static_cast<size_t>(z)].cr += cr;
-    zones[static_cast<size_t>(z)].n += 1;
-  };
-  for (int y = 0; y < 10 && y < h; ++y) {
-    for (int x = 0; x < w; ++x) {
-      const int z = (x < w / 3) ? 0 : (x < (2 * w) / 3 ? 1 : 2);
-      add_zone(z, x, y);
-    }
-  }
-  for (int y = 10; y < (h * 68) / 100; ++y) {
-    for (int x = 0; x < 12 && x < w; ++x) add_zone(3, x, y);
-    for (int x = std::max(0, w - 12); x < w; ++x) add_zone(4, x, y);
-  }
-  for (int y = (h * 68) / 100; y < h; ++y) {
-    for (int x = 0; x < 6 && x < w; ++x) add_zone(5, x, y);
-    for (int x = std::max(0, w - 6); x < w; ++x) add_zone(5, x, y);
-  }
-  for (auto& z : zones) {
-    if (z.n > 0) { z.y /= z.n; z.cb /= z.n; z.cr /= z.n; }
-  }
+  std::vector<float> smooth2;
+  bool neural_ok = false;
+#ifdef __APPLE__
+  // Native Apple Neural Engine / Vision full-body person segmentation (macOS 12+).
+  neural_ok = SegmentPersonMaskMac(rgb.data(), w, h, smooth2) && smooth2.size() == pixels;
+#endif
 
-  // 2. Compute soft portrait foreground mask (head ellipse + shoulders silhouette + skin-tone lock + border color distance).
-  std::vector<float> raw_mask(pixels, 0.0f);
-  for (int y = 0; y < h; ++y) {
-    const float ny = static_cast<float>(y) / static_cast<float>(h);
-    for (int x = 0; x < w; ++x) {
-      const float nx = static_cast<float>(x) / static_cast<float>(w);
+  if (!neural_ok) {
+    // Multi-cue edge-aware person & body contour segmentation (Windows / fallback):
+    // 1. Build grayscale guide & YCbCr map + locate real face/skin centroid to track body position.
+    std::vector<float> guide(pixels, 0.0f);
+    std::vector<float> y_ch(pixels), cb_ch(pixels), cr_ch(pixels);
+    float skin_sx = 0.0f, skin_sy = 0.0f, skin_w = 0.0f;
+    for (int y = 0; y < h; ++y) {
+      const float ny = static_cast<float>(y) / static_cast<float>(h);
+      for (int x = 0; x < w; ++x) {
+        const float nx = static_cast<float>(x) / static_cast<float>(w);
+        const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+        const size_t idx = p * 3;
+        float yy, cb, cr;
+        RgbToYCbCr(rgb[idx], rgb[idx + 1], rgb[idx + 2], yy, cb, cr);
+        y_ch[p] = yy; cb_ch[p] = cb; cr_ch[p] = cr;
+        guide[p] = yy / 255.0f;
+        if (ny > 0.08f && ny < 0.72f && nx > 0.14f && nx < 0.86f &&
+            yy > 48.0f && cb >= 76.0f && cb <= 128.0f && cr >= 132.0f && cr <= 176.0f) {
+          skin_sx += nx;
+          skin_sy += ny;
+          skin_w += 1.0f;
+        }
+      }
+    }
+    const float cx = (skin_w > 45.0f) ? std::clamp(skin_sx / skin_w, 0.25f, 0.75f) : 0.50f;
+    const float cy = (skin_w > 45.0f) ? std::clamp(skin_sy / skin_w, 0.22f, 0.55f) : 0.36f;
+
+    // 2. Sample 12 border color clusters around top, left, right perimeter.
+    struct BgSample { float y = 0, cb = 128, cr = 128; int n = 0; };
+    std::array<BgSample, 12> zones{};
+    auto add_zone = [&](int z, int x, int y) {
       const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
-      const size_t idx = p * 3;
-      float yy, cb, cr;
-      RgbToYCbCr(rgb[idx], rgb[idx + 1], rgb[idx + 2], yy, cb, cr);
-
-      // Distance from closest room-border color cluster
-      float min_dist = 1e9f;
-      for (const auto& z : zones) {
-        if (z.n == 0) continue;
-        const float dy = (yy - z.y) * 0.75f;
-        const float dcb = (cb - z.cb) * 1.45f;
-        const float dcr = (cr - z.cr) * 1.45f;
-        const float d = std::sqrt(dy * dy + dcb * dcb + dcr * dcr);
-        if (d < min_dist) min_dist = d;
+      zones[static_cast<size_t>(z)].y += y_ch[p];
+      zones[static_cast<size_t>(z)].cb += cb_ch[p];
+      zones[static_cast<size_t>(z)].cr += cr_ch[p];
+      zones[static_cast<size_t>(z)].n += 1;
+    };
+    for (int y = 0; y < 8 && y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        add_zone(std::min(3, (x * 4) / w), x, y);
       }
-
-      // Portrait geometric prior: head oval + torso/shoulders
-      const float hdx = (nx - 0.50f) / 0.23f;
-      const float hdy = (ny - 0.36f) / 0.27f;
-      const float head_d = std::sqrt(hdx * hdx + hdy * hdy);
-      const float head_prior = std::clamp(1.25f - head_d, 0.0f, 1.0f);
-
-      const float tdx = (nx - 0.50f) / (0.28f + std::max(0.0f, ny - 0.45f) * 0.45f);
-      const float tdy = (ny - 0.88f) / 0.42f;
-      const float torso_d = std::sqrt(tdx * tdx + tdy * tdy);
-      const float torso_prior = (ny > 0.48f) ? std::clamp(1.22f - torso_d, 0.0f, 1.0f) : 0.0f;
-
-      const float spatial = std::max(head_prior, torso_prior);
-      const bool is_skin = (yy > 50.0f && cb >= 76.0f && cb <= 128.0f && cr >= 132.0f && cr <= 176.0f);
-      const float color_fg = std::clamp((min_dist - 18.0f) / 26.0f, 0.0f, 1.0f);
-
-      float fg = 0.0f;
-      if (is_skin && spatial > 0.12f) {
-        fg = 1.0f;
-      } else if (spatial > 0.72f) {
-        fg = std::max(0.75f, color_fg);
-      } else if (spatial > 0.10f) {
-        fg = std::clamp(color_fg * 0.78f + spatial * 0.52f - 0.16f, 0.0f, 1.0f);
-      } else {
-        // Far outer corners are almost always background unless dramatically distinct + near bottom
-        fg = (ny > 0.75f && color_fg > 0.75f) ? color_fg * 0.45f : 0.0f;
-      }
-      raw_mask[p] = fg;
     }
+    for (int y = 8; y < h; ++y) {
+      const int band = std::min(3, ((y - 8) * 4) / std::max(1, h - 8));
+      for (int x = 0; x < 8 && x < w; ++x) add_zone(4 + band, x, y);
+      for (int x = std::max(0, w - 8); x < w; ++x) add_zone(8 + band, x, y);
+    }
+    for (auto& z : zones) {
+      if (z.n > 0) { z.y /= static_cast<float>(z.n); z.cb /= static_cast<float>(z.n); z.cr /= static_cast<float>(z.n); }
+    }
+
+    // 3. Geodesic edge-stopping background distance from top/left/right frame borders (Dijkstra).
+    //    Background pixels connected smoothly to the border have low cost; crossing the person's
+    //    hair/face/shoulder silhouette incurs high color-gradient cost.
+    constexpr float kInf = 1e9f;
+    std::vector<float> bg_cost(pixels, kInf);
+    using Node = std::pair<float, int>;
+    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> pq;
+    auto seed_border = [&](int x, int y) {
+      const int idx = y * w + x;
+      bg_cost[static_cast<size_t>(idx)] = 0.0f;
+      pq.push({0.0f, idx});
+    };
+    for (int x = 0; x < w; ++x) seed_border(x, 0);
+    for (int y = 1; y < (h * 78) / 100; ++y) {
+      seed_border(0, y);
+      seed_border(w - 1, y);
+    }
+    constexpr int kDx[4] = {-1, 1, 0, 0};
+    constexpr int kDy[4] = {0, 0, -1, 1};
+    while (!pq.empty()) {
+      const auto [d, cur] = pq.top();
+      pq.pop();
+      if (d > bg_cost[static_cast<size_t>(cur)]) continue;
+      if (d > 140.0f) break;
+      const int ux = cur % w;
+      const int uy = cur / w;
+      const size_t up = static_cast<size_t>(cur);
+      for (int k = 0; k < 4; ++k) {
+        const int vx = ux + kDx[k];
+        const int vy = uy + kDy[k];
+        if (vx < 0 || vx >= w || vy < 0 || vy >= h) continue;
+        const size_t vp = static_cast<size_t>(vy * w + vx);
+        const float dy = std::fabs(y_ch[vp] - y_ch[up]) * 0.65f;
+        const float dcb = std::fabs(cb_ch[vp] - cb_ch[up]) * 1.45f;
+        const float dcr = std::fabs(cr_ch[vp] - cr_ch[up]) * 1.45f;
+        const float step = 0.35f + dy + dcb + dcr;
+        const float nd = d + step;
+        if (nd < bg_cost[vp]) {
+          bg_cost[vp] = nd;
+          pq.push({nd, static_cast<int>(vp)});
+        }
+      }
+    }
+
+    // 4. Fuse geodesic border connectivity + color-cluster distance + tracked person geometry.
+    std::vector<float> raw_mask(pixels, 0.0f);
+    for (int y = 0; y < h; ++y) {
+      const float ny = static_cast<float>(y) / static_cast<float>(h);
+      for (int x = 0; x < w; ++x) {
+        const float nx = static_cast<float>(x) / static_cast<float>(w);
+        const size_t p = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+        const float yy = y_ch[p], cb = cb_ch[p], cr = cr_ch[p];
+
+        float min_dist = 1e9f;
+        for (const auto& z : zones) {
+          if (z.n == 0) continue;
+          const float dy = (yy - z.y) * 0.72f;
+          const float dcb = (cb - z.cb) * 1.50f;
+          const float dcr = (cr - z.cr) * 1.50f;
+          const float dist = std::sqrt(dy * dy + dcb * dcb + dcr * dcr);
+          if (dist < min_dist) min_dist = dist;
+        }
+        const float color_fg = std::clamp((min_dist - 16.0f) / 28.0f, 0.0f, 1.0f);
+        const float geo_fg = std::clamp((bg_cost[p] - 24.0f) / 38.0f, 0.0f, 1.0f);
+
+        // Dynamic head + shoulders/torso prior centered on detected face (cx, cy).
+        const float hdx = (nx - cx) / 0.22f;
+        const float hdy = (ny - cy) / 0.25f;
+        const float head_prior = std::clamp(1.20f - std::sqrt(hdx * hdx + hdy * hdy), 0.0f, 1.0f);
+
+        const float shoulder_y = cy + 0.16f;
+        const float torso_w = 0.26f + std::max(0.0f, ny - shoulder_y) * 0.52f;
+        const float tdx = (nx - cx) / torso_w;
+        const float tdy = (ny - (cy + 0.56f)) / 0.44f;
+        const float torso_prior = (ny > shoulder_y)
+            ? std::clamp(1.22f - std::sqrt(tdx * tdx + tdy * tdy), 0.0f, 1.0f)
+            : 0.0f;
+        const float spatial = std::max(head_prior, torso_prior);
+        const bool is_skin = (yy > 48.0f && cb >= 76.0f && cb <= 128.0f && cr >= 132.0f && cr <= 176.0f);
+
+        float fg = 0.0f;
+        if (is_skin && spatial > 0.08f) {
+          fg = 1.0f;
+        } else if (geo_fg > 0.72f && spatial > 0.05f) {
+          fg = std::max(geo_fg, color_fg);
+        } else if (spatial > 0.78f && geo_fg > 0.25f) {
+          fg = std::clamp(0.45f + 0.55f * std::max(geo_fg, color_fg), 0.0f, 1.0f);
+        } else {
+          fg = std::clamp(geo_fg * 0.62f + color_fg * 0.35f + spatial * 0.25f - 0.22f, 0.0f, 1.0f);
+        }
+        raw_mask[p] = fg;
+      }
+    }
+
+    // 5. Refine with edge-preserving Guided Filter so the mask hugs real hair/shoulders/body edges!
+    GuidedFilterMask(guide, raw_mask, smooth2, w, h, 5, 0.008f);
   }
 
-  // 3. Feather the mask smoothly (2-pass separable box blur) + temporal EMA to eliminate edge flicker.
-  std::vector<float> smooth1, smooth2;
-  BoxBlurFloat(raw_mask, smooth1, w, h, 4);
-  BoxBlurFloat(smooth1, smooth2, w, h, 3);
+  // 6. Smooth temporal EMA to eliminate edge shimmer between frames.
   {
     std::lock_guard lock(frame_mutex_);
     if (prev_fg_mask_.size() == pixels) {
+      const float alpha_cur = neural_ok ? 0.78f : 0.65f;
+      const float alpha_prev = 1.0f - alpha_cur;
       for (size_t i = 0; i < pixels; ++i) {
-        smooth2[i] = 0.62f * smooth2[i] + 0.38f * prev_fg_mask_[i];
+        smooth2[i] = alpha_cur * smooth2[i] + alpha_prev * prev_fg_mask_[i];
       }
     }
     prev_fg_mask_ = smooth2;
   }
 
-  // 4. Prepare background buffer (creamy Gaussian-like blur OR custom uploaded image).
+  // 7. Prepare background buffer (creamy Gaussian-like blur OR custom uploaded image).
   std::vector<uint8_t> bg_buf;
   if (mode == VideoBgMode::Blur) {
     std::vector<uint8_t> pass1;
@@ -653,9 +899,11 @@ void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, i
     }
   }
 
-  // 5. Alpha-composite sharp person over blurred/custom background.
+  // 8. Alpha-composite sharp person over blurred/custom background.
   for (size_t i = 0; i < pixels; ++i) {
-    const float a = std::clamp((smooth2[i] - 0.15f) / 0.70f, 0.0f, 1.0f);
+    const float a = neural_ok
+        ? std::clamp((smooth2[i] - 0.08f) / 0.80f, 0.0f, 1.0f)
+        : std::clamp((smooth2[i] - 0.18f) / 0.66f, 0.0f, 1.0f);
     const float inv = 1.0f - a;
     const size_t idx = i * 3;
     rgb[idx + 0] = static_cast<uint8_t>(std::clamp(rgb[idx + 0] * a + bg_buf[idx + 0] * inv, 0.0f, 255.0f));

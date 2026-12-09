@@ -904,6 +904,13 @@ export component MainWindow inherits Window {
     in-out property <bool> deskhub-enabled-draft: false;
     in-out property <bool> hide-wallpaper-on-connect: false;
     in-out property <int> theme-mode-index: 0;
+    in property <[string]> call-mic-options: ["Predeterminado del sistema"];
+    in-out property <int> call-mic-index: 0;
+    in property <[string]> call-speaker-options: ["Predeterminado del sistema"];
+    in-out property <int> call-speaker-index: 0;
+    in property <[string]> call-cam-options: ["Cámara predeterminada"];
+    in-out property <int> call-cam-index: 0;
+    callback refresh-media-devices;
     in property <bool> local-remote-printer-installed: false;
     in property <string> local-remote-printer-status: "";
     in property <bool> macos-uninstall-available: false;
@@ -4183,6 +4190,51 @@ export component MainWindow inherits Window {
                                         model: root.slint-backend-options;
                                         current-index <=> root.slint-backend-index;
                                     }
+                                }
+                            }
+                        }
+                        SettingsGroup {
+                            title: root.is-english ? "Camera & Microphone (Calls)" : "Cámara y micrófono (Llamadas)";
+                            rows: 4;
+                            SettingsRow {
+                                label: root.is-english ? "Microphone" : "Micrófono";
+                                divider: true;
+                                label-reserve: 210px;
+                                SettingsSelect {
+                                    x: parent.width - 204px; y: 4px; width: 192px;
+                                    model: root.call-mic-options;
+                                    current-index <=> root.call-mic-index;
+                                }
+                            }
+                            SettingsRow {
+                                label: root.is-english ? "Speaker / Output" : "Altavoz / Salida de audio";
+                                divider: true;
+                                label-reserve: 210px;
+                                SettingsSelect {
+                                    x: parent.width - 204px; y: 4px; width: 192px;
+                                    model: root.call-speaker-options;
+                                    current-index <=> root.call-speaker-index;
+                                }
+                            }
+                            SettingsRow {
+                                label: root.is-english ? "Webcam" : "Cámara web";
+                                divider: true;
+                                label-reserve: 210px;
+                                SettingsSelect {
+                                    x: parent.width - 204px; y: 4px; width: 192px;
+                                    model: root.call-cam-options;
+                                    current-index <=> root.call-cam-index;
+                                }
+                            }
+                            SettingsRow {
+                                label: root.is-english ? "Detect connected devices" : "Detectar dispositivos conectados";
+                                divider: false;
+                                label-reserve: 180px;
+                                SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px;
+                                    width: 156px; height: 28px;
+                                    text: root.is-english ? "Refresh list" : "Actualizar lista";
+                                    clicked => { root.refresh-media-devices(); }
                                 }
                             }
                         }

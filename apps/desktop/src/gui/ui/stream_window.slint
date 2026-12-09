@@ -894,6 +894,7 @@ export component StreamWindow inherits Window {
     in property <string> call-status-text: "";
     in property <string> action-feedback-text: "";
     in property <int> guest-limit-seconds-left: -1;
+    in property <string> guest-limit-time-text: "";
     in property <string> session-duration-text: "";
     in-out property <bool> win-logon-open: false;
     in-out property <string> win-logon-username: "";
@@ -2835,8 +2836,8 @@ export component StreamWindow inherits Window {
                 z: 11;
                 guest-limit-lbl := Text {
                     text: root.is-english
-                        ? "Guest session limit: " + root.guest-limit-seconds-left + "s (Sign in for unlimited)"
-                        : "Sesión sin cuenta de técnico: " + root.guest-limit-seconds-left + "s restantes";
+                        ? "Guest session limit: " + root.guest-limit-time-text + " (Sign in for unlimited)"
+                        : "Sesión sin cuenta de técnico: " + root.guest-limit-time-text + " restantes";
                     color: white;
                     font-size: 11px;
                     font-weight: 600;

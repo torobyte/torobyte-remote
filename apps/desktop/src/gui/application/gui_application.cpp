@@ -1420,6 +1420,9 @@ struct GuiApplication::SlintUi {
   bool random_password_rotation_armed = false;
   bool current_dark_mode = false;
   bool theme_initialized = false;
+  std::vector<std::string> call_mic_names;
+  std::vector<std::string> call_speaker_names;
+  std::vector<std::string> call_cam_names;
   std::atomic<bool> local_printer_installing{false};
   gallery::WindowState connection_window, gallery_window;
   gallery::FullscreenTransition gallery_transition;
@@ -2281,6 +2284,48 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_deskhub_enabled_draft(config_center_->IsDeskHubEnabled());
   main->set_hide_wallpaper_on_connect(config_center_->IsHideWallpaperOnConnect());
   main->set_theme_mode_index(config_center_->GetThemeMode());
+  {
+    const bool eng = localization_language_index_ == 1;
+    auto populate_list = [&](const std::vector<std::string>& raw_names,
+                             const std::string& saved,
+                             const char* default_en,
+                             const char* default_es,
+                             std::vector<std::string>& out_names,
+                             int& out_idx) {
+      out_names.clear();
+      out_names.push_back("");  // Index 0 = OS default
+      std::vector<slint::SharedString> labels;
+      labels.push_back(UiText(eng ? default_en : default_es));
+      out_idx = 0;
+      for (const auto& name : raw_names) {
+        if (name.empty()) continue;
+        if (name == saved) out_idx = static_cast<int>(out_names.size());
+        out_names.push_back(name);
+        labels.push_back(UiText(name));
+      }
+      if (!saved.empty() && out_idx == 0) {
+        out_idx = static_cast<int>(out_names.size());
+        out_names.push_back(saved);
+        labels.push_back(UiText(saved));
+      }
+      return std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(labels));
+    };
+    if (ui_) {
+      int mic_idx = 0, spk_idx = 0, cam_idx = 0;
+      main->set_call_mic_options(populate_list(
+          SupportCallManager::ListMicrophones(), config_center_->GetCallMicDevice(),
+          "System default", "Predeterminado del sistema", ui_->call_mic_names, mic_idx));
+      main->set_call_mic_index(mic_idx);
+      main->set_call_speaker_options(populate_list(
+          SupportCallManager::ListSpeakers(), config_center_->GetCallSpeakerDevice(),
+          "System default", "Predeterminado del sistema", ui_->call_speaker_names, spk_idx));
+      main->set_call_speaker_index(spk_idx);
+      main->set_call_cam_options(populate_list(
+          SupportCallManager::ListCameras(), config_center_->GetCallCameraDevice(),
+          "Default camera", "Cámara predeterminada", ui_->call_cam_names, cam_idx));
+      main->set_call_cam_index(cam_idx);
+    }
+  }
   main->set_local_remote_printer_installed(RemotePrintManager::IsVirtualPrinterInstalled());
 #ifdef _WIN32
   // The machine setting can also be changed by the CLI or another admin.
@@ -2565,6 +2610,51 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_send_host_chat([this](slint::SharedString value) {
     SendHostChatMessage(std::string(value));
+  });
+  main->on_refresh_media_devices([this, main] {
+    if (!ui_ || !config_center_) return;
+    const bool eng = localization_language_index_ == 1;
+    auto refresh_one = [&](const std::vector<std::string>& raw_names,
+                           const std::string& current_sel,
+                           const char* def_en,
+                           const char* def_es,
+                           std::vector<std::string>& out_names,
+                           int& out_idx) {
+      out_names.clear();
+      out_names.push_back("");
+      std::vector<slint::SharedString> labels;
+      labels.push_back(UiText(eng ? def_en : def_es));
+      out_idx = 0;
+      for (const auto& name : raw_names) {
+        if (name.empty()) continue;
+        if (name == current_sel) out_idx = static_cast<int>(out_names.size());
+        out_names.push_back(name);
+        labels.push_back(UiText(name));
+      }
+      return std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(labels));
+    };
+    auto cur_of = [](const std::vector<std::string>& vec, int idx) -> std::string {
+      return (idx >= 0 && static_cast<size_t>(idx) < vec.size()) ? vec[static_cast<size_t>(idx)] : "";
+    };
+    int mic_idx = 0, spk_idx = 0, cam_idx = 0;
+    const std::string cur_mic = cur_of(ui_->call_mic_names, main->get_call_mic_index());
+    const std::string cur_spk = cur_of(ui_->call_speaker_names, main->get_call_speaker_index());
+    const std::string cur_cam = cur_of(ui_->call_cam_names, main->get_call_cam_index());
+    main->set_call_mic_options(refresh_one(
+        SupportCallManager::ListMicrophones(),
+        cur_mic.empty() ? config_center_->GetCallMicDevice() : cur_mic,
+        "System default", "Predeterminado del sistema", ui_->call_mic_names, mic_idx));
+    main->set_call_mic_index(mic_idx);
+    main->set_call_speaker_options(refresh_one(
+        SupportCallManager::ListSpeakers(),
+        cur_spk.empty() ? config_center_->GetCallSpeakerDevice() : cur_spk,
+        "System default", "Predeterminado del sistema", ui_->call_speaker_names, spk_idx));
+    main->set_call_speaker_index(spk_idx);
+    main->set_call_cam_options(refresh_one(
+        SupportCallManager::ListCameras(),
+        cur_cam.empty() ? config_center_->GetCallCameraDevice() : cur_cam,
+        "Default camera", "Cámara predeterminada", ui_->call_cam_names, cam_idx));
+    main->set_call_cam_index(cam_idx);
   });
   main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
     OpenStandaloneChat(std::string(remote_id), std::string(display_name));
@@ -5401,6 +5491,12 @@ void GuiRuntime::SendHostCallJson(const nlohmann::json& payload) {
 void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                             bool with_video) {
   if (!props) return;
+  if (config_center_) {
+    props->support_call_.SetPreferredDevices(
+        config_center_->GetCallMicDevice(),
+        config_center_->GetCallSpeakerDevice(),
+        config_center_->GetCallCameraDevice());
+  }
   props->support_call_.Start(true, with_video);
   {
     std::lock_guard lock(props->call_ui_mutex_);
@@ -5418,6 +5514,12 @@ void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>
 void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                              bool with_video) {
   if (!props) return;
+  if (config_center_) {
+    props->support_call_.SetPreferredDevices(
+        config_center_->GetCallMicDevice(),
+        config_center_->GetCallSpeakerDevice(),
+        config_center_->GetCallCameraDevice());
+  }
   props->support_call_.Start(true, with_video);
   {
     std::lock_guard lock(props->call_ui_mutex_);
@@ -5447,6 +5549,12 @@ void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& 
 }
 
 void GuiRuntime::StartHostSupportCall(bool with_video) {
+  if (config_center_) {
+    host_support_call_.SetPreferredDevices(
+        config_center_->GetCallMicDevice(),
+        config_center_->GetCallSpeakerDevice(),
+        config_center_->GetCallCameraDevice());
+  }
   host_support_call_.Start(true, with_video);
   {
     std::lock_guard lock(host_call_mutex_);
@@ -5462,6 +5570,12 @@ void GuiRuntime::StartHostSupportCall(bool with_video) {
 }
 
 void GuiRuntime::AcceptHostSupportCall(bool with_video) {
+  if (config_center_) {
+    host_support_call_.SetPreferredDevices(
+        config_center_->GetCallMicDevice(),
+        config_center_->GetCallSpeakerDevice(),
+        config_center_->GetCallCameraDevice());
+  }
   host_support_call_.Start(true, with_video);
   {
     std::lock_guard lock(host_call_mutex_);
@@ -5796,11 +5910,36 @@ void GuiApplication::SyncMainWindow() {
     bool bring_front = false;
     std::string ar_name;
     std::string ar_id;
+    const auto active_controllers = ConnectedControllers();
     {
       std::lock_guard lock(access_request_mutex_);
       if (incoming_access_request_.active) {
         const auto age = std::chrono::steady_clock::now() - incoming_access_request_.received_at;
-        if (age > std::chrono::seconds(90)) {
+        const std::string req_digits = StripNineDigits(incoming_access_request_.from_id);
+        bool already_connected = false;
+        for (const auto& cid : active_controllers) {
+          if (cid == incoming_access_request_.from_id ||
+              (!req_digits.empty() && StripNineDigits(cid) == req_digits) ||
+              (!req_digits.empty() && cid.find(req_digits) != std::string::npos)) {
+            already_connected = true;
+            break;
+          }
+        }
+#ifdef _WIN32
+        if (!already_connected && managed_host_frontend_ &&
+            local_host_status_.values.contains("controllers") &&
+            local_host_status_.values.at("controllers").is_object()) {
+          for (const auto& [cid, _] : local_host_status_.values.at("controllers").items()) {
+            if (cid == incoming_access_request_.from_id ||
+                (!req_digits.empty() && StripNineDigits(cid) == req_digits) ||
+                (!req_digits.empty() && cid.find(req_digits) != std::string::npos)) {
+              already_connected = true;
+              break;
+            }
+          }
+        }
+#endif
+        if (age > std::chrono::seconds(90) || already_connected) {
           incoming_access_request_ = {};
         } else {
           show_ar = true;
@@ -6248,8 +6387,14 @@ void GuiApplication::SyncMainWindow() {
             GetWindowRect(hwnd, &wr);
             int w = (wr.right - wr.left) > 100 ? (wr.right - wr.left) : 348;
             int h = (wr.bottom - wr.top) > 100 ? (wr.bottom - wr.top) : 460;
+            ShowWindow(hwnd, SW_SHOWNORMAL);
             SetWindowPos(hwnd, HWND_TOPMOST, wa.right - w - 16, wa.bottom - h - 16, 0, 0,
-                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                         SWP_NOSIZE | SWP_SHOWWINDOW);
+            BringWindowToTop(hwnd);
+            if (host_call_state == 1) {
+              SetForegroundWindow(hwnd);
+              FlashWindow(hwnd, TRUE);
+            }
             ui_->remote_chat_position_attempts = 0;
           } else {
             --ui_->remote_chat_position_attempts;
@@ -7619,6 +7764,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         std::chrono::duration_cast<std::chrono::seconds>(now_tp - view.guest_connected_since).count());
     const int remaining = std::max(0, guest_limit_sec - elapsed);
     stream->set_guest_limit_seconds_left(remaining);
+    char gbuf[24]{};
+    std::snprintf(gbuf, sizeof(gbuf), "%02d:%02d", remaining / 60, remaining % 60);
+    stream->set_guest_limit_time_text(UiText(gbuf));
     if (remaining <= 0 && !view.guest_limit_triggered) {
       view.guest_limit_triggered = true;
       const std::string rid = props->remote_id_;
@@ -7642,6 +7790,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     view.guest_connected_since = {};
     view.guest_limit_triggered = false;
     stream->set_guest_limit_seconds_left(-1);
+    stream->set_guest_limit_time_text("");
   }
   SyncDisplayWindows(view);
   SyncStreamDisplayTabs(view, status == MiniRtcConnectionConnected);
@@ -9050,6 +9199,21 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   config_center_->SetDeskHubEnabled(main->get_deskhub_enabled_draft());
   config_center_->SetHideWallpaperOnConnect(main->get_hide_wallpaper_on_connect());
   config_center_->SetThemeMode(main->get_theme_mode_index());
+  if (ui_) {
+    auto pick_dev = [](const std::vector<std::string>& vec, int idx) -> std::string {
+      return (idx >= 0 && static_cast<size_t>(idx) < vec.size()) ? vec[static_cast<size_t>(idx)] : "";
+    };
+    const std::string mic_dev = pick_dev(ui_->call_mic_names, main->get_call_mic_index());
+    const std::string spk_dev = pick_dev(ui_->call_speaker_names, main->get_call_speaker_index());
+    const std::string cam_dev = pick_dev(ui_->call_cam_names, main->get_call_cam_index());
+    config_center_->SetCallMicDevice(mic_dev);
+    config_center_->SetCallSpeakerDevice(spk_dev);
+    config_center_->SetCallCameraDevice(cam_dev);
+    host_support_call_.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
+    for (auto& [_, sv] : ui_->streams) {
+      if (sv.session) sv.session->support_call_.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
+    }
+  }
   if (ui_) {
     ui_->theme_initialized = false;  // Re-apply theme immediately on next tick.
     ui_->main->set_deskhub_enabled(config_center_->IsDeskHubEnabled());

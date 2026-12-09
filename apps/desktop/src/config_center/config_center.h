@@ -118,6 +118,9 @@ class ConfigCenter {
   int SetDeskHubEnabled(bool enabled);
   int SetHideWallpaperOnConnect(bool enabled);
   int SetThemeMode(int mode);
+  int SetCallMicDevice(const std::string& name);
+  int SetCallSpeakerDevice(const std::string& name);
+  int SetCallCameraDevice(const std::string& name);
   int SetAutostartBootstrapApplied(bool applied);
   bool IsFavoriteDeviceId(const std::string& device_id) const;
   int SetFavoriteDeviceId(const std::string& device_id, bool favorite);
@@ -184,6 +187,9 @@ class ConfigCenter {
   bool IsDeskHubEnabled() const { return deskhub_enabled_.load(); }
   bool IsHideWallpaperOnConnect() const { return hide_wallpaper_on_connect_.load(); }
   int GetThemeMode() const { return theme_mode_.load(); }
+  std::string GetCallMicDevice() const;
+  std::string GetCallSpeakerDevice() const;
+  std::string GetCallCameraDevice() const;
   bool IsAutostartBootstrapApplied() const { return autostart_bootstrap_applied_.load(); }
 
   int Load(LoadMode mode = LoadMode::RepairFile);
@@ -259,6 +265,10 @@ class ConfigCenter {
   std::atomic<bool> deskhub_enabled_{false};
   std::atomic<bool> hide_wallpaper_on_connect_{true};
   std::atomic<int> theme_mode_{0};
+  mutable std::mutex media_devices_mutex_;
+  std::string call_mic_device_;
+  std::string call_speaker_device_;
+  std::string call_camera_device_;
   std::atomic<bool> autostart_bootstrap_applied_{false};
   mutable std::mutex favorites_mutex_;
   std::vector<std::string> favorite_device_ids_;

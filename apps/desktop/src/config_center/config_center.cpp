@@ -299,6 +299,12 @@ int ConfigCenter::Load(LoadMode mode) {
   }
   theme_mode_.store(static_cast<int>(
       std::clamp<long>(ini_->GetLongValue(section_, "theme_mode", 0), 0, 2)));
+  {
+    std::lock_guard<std::mutex> lock(media_devices_mutex_);
+    call_mic_device_ = ini_->GetValue(section_, "call_mic_device", "");
+    call_speaker_device_ = ini_->GetValue(section_, "call_speaker_device", "");
+    call_camera_device_ = ini_->GetValue(section_, "call_camera_device", "");
+  }
   autostart_bootstrap_applied_.store(
       ini_->GetBoolValue(section_, "autostart_bootstrap_applied", false));
   if (const char* favs = ini_->GetValue(section_, "favorite_device_ids", nullptr);
@@ -513,6 +519,12 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "deskhub_enabled", deskhub_enabled_.load());
   ini_->SetBoolValue(section_, "hide_wallpaper_on_connect", hide_wallpaper_on_connect_.load());
   ini_->SetLongValue(section_, "theme_mode", theme_mode_.load());
+  {
+    std::lock_guard<std::mutex> lock(media_devices_mutex_);
+    ini_->SetValue(section_, "call_mic_device", call_mic_device_.c_str());
+    ini_->SetValue(section_, "call_speaker_device", call_speaker_device_.c_str());
+    ini_->SetValue(section_, "call_camera_device", call_camera_device_.c_str());
+  }
   ini_->SetBoolValue(section_, "autostart_bootstrap_applied", autostart_bootstrap_applied_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
@@ -1006,6 +1018,42 @@ int ConfigCenter::SetThemeMode(int mode) {
     return -1;
   theme_mode_.store(clamped);
   return 0;
+}
+
+int ConfigCenter::SetCallMicDevice(const std::string& name) {
+  if (StoreValues({{"call_mic_device", name}}) != 0) return -1;
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  call_mic_device_ = name;
+  return 0;
+}
+
+int ConfigCenter::SetCallSpeakerDevice(const std::string& name) {
+  if (StoreValues({{"call_speaker_device", name}}) != 0) return -1;
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  call_speaker_device_ = name;
+  return 0;
+}
+
+int ConfigCenter::SetCallCameraDevice(const std::string& name) {
+  if (StoreValues({{"call_camera_device", name}}) != 0) return -1;
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  call_camera_device_ = name;
+  return 0;
+}
+
+std::string ConfigCenter::GetCallMicDevice() const {
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  return call_mic_device_;
+}
+
+std::string ConfigCenter::GetCallSpeakerDevice() const {
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  return call_speaker_device_;
+}
+
+std::string ConfigCenter::GetCallCameraDevice() const {
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  return call_camera_device_;
 }
 
 int ConfigCenter::SetAutostartBootstrapApplied(bool applied) {

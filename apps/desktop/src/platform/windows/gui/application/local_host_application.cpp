@@ -37,12 +37,18 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       stream == clipboard_label_ || stream == web_clipboard::kStream ||
       stream == kClipboardFilesStream;
   Json action;
-  if ((stream == control_data_label_ || stream == kWebControlStream) && size <= 65536)
+  if ((stream == control_data_label_ || stream == kWebControlStream) && size <= 262144)
     action = Json::parse(data, data + size, nullptr, false);
   const auto type = action.is_object() ? action.value("type", Json{}) : Json{};
   const bool host_info = type == static_cast<int>(ControlType::host_infomation);
   const bool preview = type == "deskhub_preview";
-  const bool user_control = type == "file_browser" ||
+  const bool torobyte_user_control = type.is_string() && (
+      type == "torobyte_chat" ||
+      type == "torobyte_call_ctrl" ||
+      type == "torobyte_call_audio" ||
+      type == "torobyte_call_video" ||
+      type == "torobyte_wallpaper");
+  const bool user_control = type == "file_browser" || torobyte_user_control ||
       (stream == control_data_label_ && type == static_cast<int>(ControlType::microphone_request)) ||
       type == static_cast<int>(ControlType::privacy_command);
   const bool audio = type == static_cast<int>(ControlType::audio_capture);
