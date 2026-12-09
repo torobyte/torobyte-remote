@@ -51,30 +51,29 @@ std::wstring LockName(const fs::path& app) {
   return L"Global\\CrossDeskUpdate-" + Wide(Sha256(fs::path(Normalized(app)).u8string()));
 }
 
-void StopService() {
-  SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-  if (!manager) throw std::runtime_error("Cannot query CrossDesk service");
-  SC_HANDLE service = OpenServiceW(manager, L"CrossDeskService", SERVICE_STOP | SERVICE_QUERY_STATUS);
+void StopServiceByName(SC_HANDLE manager, const wchar_t* name) {
+  SC_HANDLE service = OpenServiceW(manager, name, SERVICE_STOP | SERVICE_QUERY_STATUS);
   const DWORD error = GetLastError();
-  CloseServiceHandle(manager);
   if (!service) {
     if (error == ERROR_SERVICE_DOES_NOT_EXIST) return;
-    throw std::runtime_error("Cannot open CrossDesk service");
+    throw std::runtime_error("Cannot open Torobyte service");
   }
   SERVICE_STATUS_PROCESS status{};
   DWORD bytes = 0;
   if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
       reinterpret_cast<BYTE*>(&status), sizeof(status), &bytes)) {
     CloseServiceHandle(service);
-    throw std::runtime_error("Cannot query CrossDesk service state");
+    throw std::runtime_error("Cannot query Torobyte service state");
   }
-  service_was_running = status.dwCurrentState == SERVICE_RUNNING ||
-                        status.dwCurrentState == SERVICE_START_PENDING;
+  if (status.dwCurrentState == SERVICE_RUNNING ||
+      status.dwCurrentState == SERVICE_START_PENDING) {
+    service_was_running = true;
+  }
   SERVICE_STATUS ignored{};
   if (status.dwCurrentState != SERVICE_STOPPED && status.dwCurrentState != SERVICE_STOP_PENDING &&
       !ControlService(service, SERVICE_CONTROL_STOP, &ignored)) {
     CloseServiceHandle(service);
-    throw std::runtime_error("Cannot stop CrossDesk service");
+    throw std::runtime_error("Cannot stop Torobyte service");
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   while (std::chrono::steady_clock::now() < deadline) {
@@ -87,7 +86,20 @@ void StopService() {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
   CloseServiceHandle(service);
-  throw std::runtime_error("CrossDesk service did not stop");
+  throw std::runtime_error("Torobyte service did not stop");
+}
+
+void StopService() {
+  SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+  if (!manager) throw std::runtime_error("Cannot query Torobyte service");
+  try {
+    StopServiceByName(manager, L"TorobyteRemoteService");
+    StopServiceByName(manager, L"CrossDeskService");
+  } catch (...) {
+    CloseServiceHandle(manager);
+    throw;
+  }
+  CloseServiceHandle(manager);
 }
 }  // namespace
 
@@ -283,14 +295,39 @@ void RestoreServices() {
   if (!service_was_running) return;
   SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
   if (!manager) return;
-  SC_HANDLE service = OpenServiceW(manager, L"CrossDeskService", SERVICE_START);
+  SC_HANDLE service = OpenServiceW(manager, L"TorobyteRemoteService", SERVICE_START);
+  if (!service) service = OpenServiceW(manager, L"CrossDeskService", SERVICE_START);
   if (service) { StartServiceW(service, 0, nullptr); CloseServiceHandle(service); }
   CloseServiceHandle(manager);
 }
 
 std::vector<std::string> RestartArguments() { return {}; }
 void Restart(const fs::path& application, const std::vector<std::string>&) {
-  Launch(application, {});
+  // After upgrading from CrossDesk.exe -> TorobyteRemote.exe, resolve the new binary so
+  // the app ALWAYS reopens cleanly and visibly when the update finishes.
+  fs::path target = application.parent_path() / L"TorobyteRemote.exe";
+  std::error_code ec;
+  if (!fs::is_regular_file(target, ec)) {
+    const fs::path alt1 = L"C:\\Program Files\\Torobyte Remoto\\TorobyteRemote.exe";
+    const fs::path alt2 = L"C:\\Program Files (x86)\\Torobyte Remoto\\TorobyteRemote.exe";
+    if (fs::is_regular_file(alt1, ec)) target = alt1;
+    else if (fs::is_regular_file(alt2, ec)) target = alt2;
+    else target = application;
+  }
+  const auto cwd = target.parent_path();
+  HINSTANCE h = ShellExecuteW(nullptr, L"open", target.c_str(), L"", cwd.c_str(), SW_SHOWNORMAL);
+  if (reinterpret_cast<INT_PTR>(h) <= 32) {
+    STARTUPINFOW startup{sizeof(startup)};
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_SHOWNORMAL;
+    PROCESS_INFORMATION process{};
+    auto command = Quote(target.wstring());
+    if (CreateProcessW(target.c_str(), command.data(), nullptr, nullptr, FALSE,
+        0, nullptr, cwd.c_str(), &startup, &process)) {
+      CloseHandle(process.hThread);
+      CloseHandle(process.hProcess);
+    }
+  }
 }
 
 std::shared_ptr<void> PinHelper(const fs::path& helper) {

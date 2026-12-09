@@ -154,7 +154,8 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
 #ifdef _WIN32
   if (runtime->unattended_host_ && runtime->local_host_ &&
       (type == "presence" || type == "presence_update" ||
-       type == "announcements" || type == "announcements_changed"))
+       type == "announcements" || type == "announcements_changed" ||
+       type == "access_request" || type == "access_response"))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
   if (type == "join_delivery") {
@@ -214,6 +215,29 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
           }
         }
       }
+    }
+  } else if (type == "access_request") {
+    const std::string from_id = j.value("from_id", std::string{});
+    const std::string request_id = j.value("request_id", std::string{});
+    const std::string requester_name = j.value("requester_name", std::string{});
+    if (!from_id.empty() && !request_id.empty()) {
+      std::lock_guard<std::mutex> lock(runtime->access_request_mutex_);
+      runtime->incoming_access_request_.active = true;
+      runtime->incoming_access_request_.from_id = from_id;
+      runtime->incoming_access_request_.request_id = request_id;
+      runtime->incoming_access_request_.requester_name = requester_name;
+      runtime->incoming_access_request_.received_at = std::chrono::steady_clock::now();
+      runtime->incoming_access_request_.presented = false;
+    }
+  } else if (type == "access_response") {
+    const std::string request_id = j.value("request_id", std::string{});
+    if (!request_id.empty()) {
+      std::lock_guard<std::mutex> lock(runtime->access_request_mutex_);
+      runtime->pending_access_response_.ready = true;
+      runtime->pending_access_response_.request_id = request_id;
+      runtime->pending_access_response_.from_id = j.value("from_id", std::string{});
+      runtime->pending_access_response_.accepted = j.value("accepted", false);
+      runtime->pending_access_response_.password = j.value("password", std::string{});
     }
   } else if (type == "change_password") {
     std::lock_guard<std::mutex> lock(runtime->password_change_mutex_);

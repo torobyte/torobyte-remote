@@ -111,6 +111,58 @@ component AbButton inherits Rectangle {
     }
 }
 
+component AbIconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tooltip: "";
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <length> btn-size: 26px;
+    in property <length> icon-size: 11px;
+    callback clicked;
+
+    width: root.btn-size;
+    height: root.btn-size;
+    border-radius: 6px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: root.danger
+        ? (itouch.has-hover ? #ef4444 : AbTheme.err-border)
+        : (itouch.has-hover ? #93b8e8 : AbTheme.border-btn);
+    background: !root.enabled
+        ? (root.primary ? #8db8e8 : AbTheme.button-disabled)
+        : root.danger
+            ? (itouch.pressed ? #b91c1c : itouch.has-hover ? #ef4444 : AbTheme.err-bg)
+            : root.primary
+                ? (itouch.pressed ? #005499 : itouch.has-hover ? #006cc2 : #0284c7)
+                : (itouch.pressed ? AbTheme.pressed-soft : itouch.has-hover ? AbTheme.hover-soft : AbTheme.surface);
+    accessible-role: button;
+    accessible-label: root.tooltip;
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.icon;
+        font-family: "Font Awesome 6 Free";
+        font-weight: 900;
+        font-size: root.icon-size;
+        color: !root.enabled
+            ? #94a3b8
+            : root.primary
+                ? white
+                : root.danger
+                    ? (itouch.has-hover || itouch.pressed ? white : AbTheme.err-text)
+                    : AbTheme.text-strong;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    itouch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
 component AbInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder: "";
@@ -972,9 +1024,9 @@ export component AddressBookPanel inherits Rectangle {
                             for dev in root.devices: Rectangle {
                                 visible: !root.filter-online-only || dev.online;
                                 height: (!root.filter-online-only || dev.online)
-                                    ? (root.list-view ? 44px : 74px) : 0px;
+                                    ? (root.list-view ? 38px : 56px) : 0px;
                                 clip: true;
-                                border-radius: root.list-view ? 8px : 11px;
+                                border-radius: root.list-view ? 7px : 9px;
                                 background: AbTheme.canvas;
                                 border-width: 1px;
                                 border-color: dev-hover.has-hover ? #0284c7 : AbTheme.border-subtle;
@@ -983,20 +1035,20 @@ export component AddressBookPanel inherits Rectangle {
                                     double-clicked => { root.connect-device(dev.id); }
                                 }
 
-                                // COMPACT LIST MODE (44px single row — high density!)
+                                // ULTRA-COMPACT LIST MODE (38px single row, full name, visible ID, icon-only actions)
                                 if root.list-view: HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 8px;
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    spacing: 6px;
 
                                     Rectangle {
-                                        width: 24px; height: 24px;
+                                        width: 22px; height: 22px;
                                         y: (parent.height - self.height) / 2;
-                                        border-radius: 6px;
+                                        border-radius: 5px;
                                         background: lstar-t.has-hover ? AbTheme.hover-soft : transparent;
                                         Text {
                                             text: dev.is-favorite ? "★" : "☆";
-                                            font-size: 15px;
+                                            font-size: 14px;
                                             color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
@@ -1007,7 +1059,7 @@ export component AddressBookPanel inherits Rectangle {
                                     }
 
                                     Rectangle {
-                                        width: 8px; height: 8px;
+                                        width: 7px; height: 7px;
                                         y: (parent.height - self.height) / 2;
                                         border-radius: 4px;
                                         background: dev.online ? #16a34a : #94a3b8;
@@ -1019,54 +1071,58 @@ export component AddressBookPanel inherits Rectangle {
                                         color: AbTheme.text-primary;
                                         vertical-alignment: center;
                                         overflow: elide;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    Rectangle {
-                                        height: 18px;
-                                        y: (parent.height - self.height) / 2;
-                                        width: lftag.preferred-width + 10px;
-                                        border-radius: 9px;
-                                        background: AbTheme.accent-chip;
-                                        lftag := Text {
-                                            text: dev.folder-name;
-                                            font-size: 10px; font-weight: 600;
-                                            color: AbTheme.text-accent;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
+                                        horizontal-stretch: 2;
                                     }
 
                                     Text {
                                         width: 82px;
                                         text: dev.formatted-id;
-                                        font-size: 11px; font-weight: 500;
+                                        font-size: 11px; font-weight: 600;
                                         color: AbTheme.text-body;
                                         vertical-alignment: center;
+                                    }
+
+                                    Rectangle {
+                                        height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                        width: min(92px, lftag.preferred-width + 10px);
+                                        border-radius: 9px;
+                                        background: AbTheme.accent-chip;
+                                        lftag := Text {
+                                            width: parent.width - 8px;
+                                            x: 4px;
+                                            text: dev.folder-name;
+                                            font-size: 9.5px; font-weight: 600;
+                                            color: AbTheme.text-accent;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                            overflow: elide;
+                                        }
                                     }
 
                                     HorizontalLayout {
                                         y: (parent.height - 26px) / 2;
                                         height: 26px;
                                         spacing: 4px;
-                                        AbButton {
-                                            primary: true; height: 26px; font-size: 11px;
-                                            text: "Conectar";
+                                        AbIconButton {
+                                            primary: true;
+                                            icon: FontAwesomeIcons.arrow-right-long;
+                                            tooltip: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
                                         }
-                                        AbButton {
-                                            height: 26px; font-size: 11px;
-                                            text: "Chat";
+                                        AbIconButton {
+                                            icon: FontAwesomeIcons.comment;
+                                            tooltip: "Chat";
                                             clicked => { root.chat-device(dev.device-id, dev.name); }
                                         }
-                                        if dev.can-edit: AbButton {
-                                            height: 26px; font-size: 11px;
-                                            text: "Editar";
+                                        if dev.can-edit: AbIconButton {
+                                            icon: FontAwesomeIcons.pen;
+                                            tooltip: "Editar";
                                             enabled: !root.busy;
                                             clicked => { root.open-edit-device(dev.id); }
                                         }
-                                        if dev.can-edit: AbButton {
-                                            height: 26px; font-size: 11px;
-                                            text: "Eliminar";
+                                        if dev.can-edit: AbIconButton {
+                                            icon: FontAwesomeIcons.trash;
+                                            tooltip: "Eliminar";
                                             danger: true;
                                             enabled: !root.busy;
                                             clicked => {
@@ -1079,20 +1135,23 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
 
-                                // COMPACT CARD / GRID MODE (74px card with compact buttons!)
+                                // COMPACT CARD / GRID MODE (56px card, full device name, visible ID, icon-only actions)
                                 if !root.list-view: HorizontalLayout {
-                                    padding: 8px;
-                                    spacing: 10px;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    spacing: 8px;
 
                                     Rectangle {
-                                        width: 24px; height: 24px;
-                                        y: 4px;
-                                        border-radius: 6px;
+                                        width: 22px; height: 22px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 5px;
                                         background: star-touch.has-hover ? AbTheme.hover-soft : transparent;
                                         Text {
                                             width: parent.width; height: parent.height;
                                             text: dev.is-favorite ? "★" : "☆";
-                                            font-size: 16px;
+                                            font-size: 15px;
                                             color: dev.is-favorite ? #f59e0b : AbTheme.text-muted;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
@@ -1102,9 +1161,9 @@ export component AddressBookPanel inherits Rectangle {
                                         }
                                     }
                                     Rectangle {
-                                        width: 38px; height: 38px;
+                                        width: 32px; height: 32px;
                                         y: (parent.height - self.height) / 2;
-                                        border-radius: 9px;
+                                        border-radius: 8px;
                                         background: dev.online
                                             ? @linear-gradient(135deg, #0b224b 0%, #0284c7 100%)
                                             : AbTheme.subtle;
@@ -1112,7 +1171,7 @@ export component AddressBookPanel inherits Rectangle {
                                         border-color: dev.online ? #38bdf866 : AbTheme.border;
                                         Text {
                                             text: FontAwesomeIcons.display;
-                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 15px;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                                             color: dev.online ? white : AbTheme.text-muted;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
@@ -1121,35 +1180,33 @@ export component AddressBookPanel inherits Rectangle {
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         alignment: center;
-                                        spacing: 3px;
+                                        spacing: 2px;
 
                                         HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: 6px;
                                             alignment: start;
                                             Text {
                                                 text: dev.name;
-                                                font-size: 13px; font-weight: 700;
+                                                font-size: 12.5px; font-weight: 700;
                                                 color: AbTheme.text-primary;
                                                 overflow: elide;
+                                                horizontal-stretch: 1;
                                             }
                                             Rectangle {
-                                                height: 17px;
+                                                height: 16px;
                                                 y: (parent.height - self.height) / 2;
-                                                width: ftag.preferred-width + 10px;
+                                                width: min(96px, ftag.preferred-width + 10px);
                                                 border-radius: 8px;
                                                 background: AbTheme.accent-chip;
                                                 ftag := Text {
+                                                    width: parent.width - 8px;
+                                                    x: 4px;
                                                     text: dev.folder-name;
-                                                    font-size: 10px; font-weight: 600;
+                                                    font-size: 9.5px; font-weight: 600;
                                                     color: AbTheme.text-accent;
                                                     horizontal-alignment: center; vertical-alignment: center;
+                                                    overflow: elide;
                                                 }
-                                            }
-                                            Text {
-                                                text: "ID: " + dev.formatted-id;
-                                                font-size: 11px; font-weight: 500;
-                                                color: AbTheme.text-body;
-                                                vertical-alignment: center;
                                             }
                                         }
 
@@ -1158,19 +1215,27 @@ export component AddressBookPanel inherits Rectangle {
                                             alignment: start;
                                             Text {
                                                 text: dev.online ? "● En línea" : "○ Desconectado";
-                                                font-size: 11px; font-weight: 700;
+                                                font-size: 10.5px; font-weight: 700;
                                                 color: dev.online ? #16a34a : AbTheme.text-muted;
                                                 vertical-alignment: center;
                                             }
+                                            Text {
+                                                text: "ID: " + dev.formatted-id;
+                                                font-size: 11px; font-weight: 600;
+                                                color: AbTheme.text-body;
+                                                vertical-alignment: center;
+                                            }
                                             if dev.has-password: Text {
-                                                text: "Clave guardada";
-                                                font-size: 10px; color: #0284c7;
+                                                text: FontAwesomeIcons.key;
+                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                                                color: #0284c7;
                                                 vertical-alignment: center;
                                             }
                                             if dev.notes != "": Text {
                                                 text: "· " + dev.notes;
-                                                font-size: 11px; color: AbTheme.text-muted;
+                                                font-size: 10.5px; color: AbTheme.text-muted;
                                                 overflow: elide;
+                                                horizontal-stretch: 1;
                                                 vertical-alignment: center;
                                             }
                                         }
@@ -1179,27 +1244,36 @@ export component AddressBookPanel inherits Rectangle {
                                     HorizontalLayout {
                                         y: (parent.height - 28px) / 2;
                                         height: 28px;
-                                        spacing: 5px;
+                                        spacing: 4px;
                                         alignment: end;
-                                        AbButton {
-                                            primary: true; height: 28px; font-size: 11px;
-                                            text: "Conectar";
+                                        AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            primary: true;
+                                            icon: FontAwesomeIcons.arrow-right-long;
+                                            tooltip: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
                                         }
-                                        AbButton {
-                                            height: 28px; font-size: 11px;
-                                            text: "Chat";
+                                        AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.comment;
+                                            tooltip: "Chat";
                                             clicked => { root.chat-device(dev.device-id, dev.name); }
                                         }
-                                        if dev.can-edit: AbButton {
-                                            height: 28px; font-size: 11px;
-                                            text: "Editar";
+                                        if dev.can-edit: AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.pen;
+                                            tooltip: "Editar";
                                             enabled: !root.busy;
                                             clicked => { root.open-edit-device(dev.id); }
                                         }
-                                        if dev.can-edit: AbButton {
-                                            height: 28px; font-size: 11px;
-                                            text: "Eliminar";
+                                        if dev.can-edit: AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.trash;
+                                            tooltip: "Eliminar";
                                             danger: true;
                                             enabled: !root.busy;
                                             clicked => {

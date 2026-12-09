@@ -893,6 +893,11 @@ export component StreamWindow inherits Window {
     in property <string> call-status-text: "";
     in property <string> action-feedback-text: "";
     in property <int> guest-limit-seconds-left: -1;
+    in property <string> session-duration-text: "";
+    in-out property <bool> win-logon-open: false;
+    in-out property <string> win-logon-username: "";
+    in-out property <string> win-logon-password: "";
+    callback submit-win-logon(string, string);
     private property <bool> reboot-confirm-armed: false;
     private property <bool> shutdown-confirm-armed: false;
     callback toggle-remote-print(bool);
@@ -1008,7 +1013,7 @@ export component StreamWindow inherits Window {
     private property <length> actions-menu-x: min(max(4px, control.x + actions-button.x), video.width - root.actions-menu-width - 4px);
     private property <length> actions-menu-y: root.control-panel-y(root.actions-menu-height);
     private property <bool> control-menu-open:
-        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.actions-menu-open;
+        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.actions-menu-open || root.win-logon-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -2537,6 +2542,16 @@ export component StreamWindow inherits Window {
                             }
                         }
                         SecondaryButton {
+                            height: 30px;
+                            text: root.is-english ? "Windows Sign-In (User & Password)" : "Iniciar sesión Windows (Usuario y clave)";
+                            text-size: 11px;
+                            clicked => {
+                                root.close-control-menus();
+                                root.win-logon-password = "";
+                                root.win-logon-open = true;
+                            }
+                        }
+                        SecondaryButton {
                             height: 29px;
                             text: root.is-english ? "Task Manager / Activity Monitor" : "Administrador de tareas / Monitor";
                             text-size: 11px;
@@ -2668,6 +2683,140 @@ export component StreamWindow inherits Window {
                         if root.action-feedback-text != "": Text {
                             text: root.action-feedback-text;
                             color: UiSurface.info-text; font-size: 10px; wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.session-duration-text != "": Rectangle {
+                x: parent.width - self.width - 12px;
+                y: 10px;
+                width: dur-pill-row.preferred-width + 18px;
+                height: 26px;
+                border-radius: 13px;
+                background: #071734d8;
+                border-width: 1px;
+                border-color: #38bdf866;
+                z: 10;
+                dur-pill-row := HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 6px;
+                    alignment: center;
+                    Rectangle {
+                        width: 7px; height: 7px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: #22c55e;
+                    }
+                    Text {
+                        text: FontAwesomeIcons.clock;
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                        color: #7dd3fc;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.session-duration-text;
+                        color: white;
+                        font-size: 11px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.win-logon-open: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #07142bbb;
+                z: 14;
+                TouchArea { clicked => { root.win-logon-open = false; } }
+                Rectangle {
+                    width: min(380px, parent.width - 36px);
+                    height: 276px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: UiSurface.surface;
+                    border-width: 1px;
+                    border-color: #0284c7;
+                    TouchArea {}
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: root.is-english ? "Windows Sign-In (VPS / Lock Screen)" : "Iniciar sesión en Windows (VPS / Bloqueo)";
+                            font-size: 15px; font-weight: 700;
+                            color: UiSurface.text;
+                        }
+                        Text {
+                            text: root.is-english
+                                ? "Sends Ctrl+Alt+Del to dismiss the reception screen and enters your Windows credentials."
+                                : "Envía Ctrl+Alt+Supr para abrir la pantalla de acceso e ingresa tus credenciales de Windows.";
+                            font-size: 11px;
+                            color: UiSurface.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.is-english ? "Username (optional if already selected)" : "Usuario (opcional si ya aparece en pantalla)";
+                            font-size: 11px; font-weight: 600;
+                            color: UiSurface.text;
+                        }
+                        Rectangle {
+                            height: 32px; border-radius: 7px;
+                            background: UiSurface.surface-subtle;
+                            border-width: 1px; border-color: UiSurface.edge;
+                            TextInput {
+                                x: 10px; y: 0px; width: parent.width - 20px; height: parent.height;
+                                text <=> root.win-logon-username;
+                                font-size: 12px; color: UiSurface.text;
+                                vertical-alignment: center; single-line: true;
+                            }
+                        }
+                        Text {
+                            text: root.is-english ? "Windows Password" : "Contraseña de Windows";
+                            font-size: 11px; font-weight: 600;
+                            color: UiSurface.text;
+                        }
+                        Rectangle {
+                            height: 32px; border-radius: 7px;
+                            background: UiSurface.surface-subtle;
+                            border-width: 1px; border-color: UiSurface.edge;
+                            TextInput {
+                                x: 10px; y: 0px; width: parent.width - 20px; height: parent.height;
+                                text <=> root.win-logon-password;
+                                input-type: InputType.password;
+                                font-size: 12px; color: UiSurface.text;
+                                vertical-alignment: center; single-line: true;
+                                accepted => {
+                                    if root.win-logon-password != "" {
+                                        root.submit-win-logon(root.win-logon-username, root.win-logon-password);
+                                        root.win-logon-password = "";
+                                        root.win-logon-open = false;
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px; alignment: end;
+                            SecondaryButton {
+                                height: 32px; width: 92px;
+                                text: root.is-english ? "Cancel" : "Cancelar";
+                                clicked => {
+                                    root.win-logon-password = "";
+                                    root.win-logon-open = false;
+                                }
+                            }
+                            PrimaryButton {
+                                height: 32px; width: 130px;
+                                text: root.is-english ? "Sign In" : "Iniciar sesión";
+                                enabled: root.win-logon-password != "";
+                                clicked => {
+                                    root.submit-win-logon(root.win-logon-username, root.win-logon-password);
+                                    root.win-logon-password = "";
+                                    root.win-logon-open = false;
+                                }
+                            }
                         }
                     }
                 }

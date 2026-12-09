@@ -77,12 +77,16 @@ void InstallPackage(const fs::path& package, const fs::path&) {
 std::vector<std::string> RestartArguments() { return {}; }
 void Restart(const fs::path& application, const std::vector<std::string>&) {
   const auto bundle = application.parent_path().parent_path().parent_path();
-  std::string target = "/Applications/Torobyte Remoto.app";
-  if (fs::exists("/Applications/Torobyte Remoto.app")) {
-    target = "/Applications/Torobyte Remoto.app";
-  } else if (bundle.extension() == ".app" && fs::exists(bundle)) {
-    target = bundle.string();
+  const bool is_host = bundle.string().find("Host") != std::string::npos;
+  std::string target = is_host ? "/Applications/Torobyte Remoto Host.app"
+                               : "/Applications/Torobyte Remoto.app";
+  if (!fs::exists(target)) {
+    if (bundle.extension() == ".app" && fs::exists(bundle)) {
+      target = bundle.string();
+    } else if (fs::exists("/Applications/Torobyte Remoto.app")) {
+      target = "/Applications/Torobyte Remoto.app";
+    }
   }
-  Launch("/usr/bin/open", {target});
+  Launch("/usr/bin/open", {"-n", target});
 }
 }  // namespace crossdesk::updater

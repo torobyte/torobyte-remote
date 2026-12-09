@@ -42,6 +42,7 @@ using Json = nlohmann::json;
 constexpr char kSecureDesktopKeyboardIpcCommandPrefix[] = "secure-input-key:";
 constexpr char kSecureDesktopMouseIpcCommandPrefix[] = "secure-input-mouse:";
 constexpr char kRelativeMouseIpcCommandPrefix[] = "secure-input-relative-mouse:";
+constexpr wchar_t kTorobyteClientProcessName[] = L"TorobyteRemote.exe";
 constexpr wchar_t kCrossDeskClientProcessName[] = L"crossdesk.exe";
 constexpr DWORD kCrossDeskClientMonitorIntervalMs = 1000;
 constexpr ULONGLONG kCrossDeskClientMonitorStartupGraceMs = 5000;
@@ -215,7 +216,8 @@ bool HasRunningCrossDeskClientProcess() {
   }
 
   do {
-    if (_wcsicmp(entry.szExeFile, kCrossDeskClientProcessName) == 0) {
+    if (_wcsicmp(entry.szExeFile, kTorobyteClientProcessName) == 0 ||
+        _wcsicmp(entry.szExeFile, kCrossDeskClientProcessName) == 0) {
       CloseHandle(snapshot);
       return true;
     }

@@ -1207,6 +1207,7 @@ struct GuiApplication::StreamView {
   uint64_t remote_cam_seq = 0;
   bool printer_queried = false;
   bool authenticated_technician = false;
+  std::chrono::steady_clock::time_point session_connected_since{};
   std::chrono::steady_clock::time_point guest_connected_since{};
   bool guest_limit_triggered = false;
   WindowDragState drag;
@@ -1534,6 +1535,10 @@ struct GuiApplication::SlintUi {
   std::string connection_dialog_remote_id;
   bool connection_password_initialized = false;
   bool connection_dialog_gallery = false;
+  std::string access_request_sent_target;
+  std::string access_request_id;
+  int access_request_state = 0;  // 0 = none, 1 = waiting, 2 = rejected
+  uint64_t access_request_seq = 0;
   bool portable_service_dialog_initialized = false;
   std::string recent_model_signature;
   gallery::PreviewResolutionDebouncer recent_preview_resolution;
@@ -2583,6 +2588,43 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     if (ui_) ui_->main->set_sr_link_code_input("");
   });
+  main->on_approve_access_request([this] {
+    std::string to_id, req_id;
+    {
+      std::lock_guard lock(access_request_mutex_);
+      if (!incoming_access_request_.active) return;
+      to_id = incoming_access_request_.from_id;
+      req_id = incoming_access_request_.request_id;
+      incoming_access_request_ = {};
+    }
+    if (ui_) ui_->main->set_access_request_open(false);
+    if (to_id.empty() || req_id.empty() || password_saved_[0] == '\0') return;
+    const std::string payload = nlohmann::json{
+        {"type", "access_response"},
+        {"to_id", to_id},
+        {"request_id", req_id},
+        {"accepted", true},
+        {"password", std::string(password_saved_)}}.dump();
+    if (peer_) PeerSendSignalMessage(peer_, payload.data(), payload.size());
+  });
+  main->on_reject_access_request([this] {
+    std::string to_id, req_id;
+    {
+      std::lock_guard lock(access_request_mutex_);
+      if (!incoming_access_request_.active) return;
+      to_id = incoming_access_request_.from_id;
+      req_id = incoming_access_request_.request_id;
+      incoming_access_request_ = {};
+    }
+    if (ui_) ui_->main->set_access_request_open(false);
+    if (to_id.empty() || req_id.empty()) return;
+    const std::string payload = nlohmann::json{
+        {"type", "access_response"},
+        {"to_id", to_id},
+        {"request_id", req_id},
+        {"accepted", false}}.dump();
+    if (peer_) PeerSendSignalMessage(peer_, payload.data(), payload.size());
+  });
   main->on_toggle_recent_favorite([this](slint::SharedString remote_id, bool favorite) {
     if (config_center_) {
       config_center_->SetFavoriteDeviceId(std::string(remote_id), favorite);
@@ -3334,6 +3376,84 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_remote_system_action([this, &view](slint::SharedString action) {
     SendRemoteSystemAction(view.session, std::string(action));
+  });
+  stream->on_submit_win_logon([this, &view](slint::SharedString user,
+                                            slint::SharedString pass) {
+    const auto props = view.session;
+    const std::string username(user);
+    const std::string password(pass);
+    if (!props || password.empty()) return;
+    // If native Windows unlock offer is active and no alternate username was specified,
+    // use the native crossdesk_unlock.dll Credential Provider directly.
+    if (username.empty()) {
+      bool has_unlock_offer = false;
+      {
+        std::lock_guard lock(props->unlock_.mutex);
+        has_unlock_offer = (props->unlock_.step == unlock::Step::prompt);
+      }
+      if (has_unlock_offer) {
+        auto secret = std::make_shared<unlock::Secret>();
+        secret->text = password;
+        SubmitSessionUnlock(props, std::move(secret), false);
+        return;
+      }
+    }
+    // Otherwise: send Ctrl+Alt+Del (SAS) to lift the Windows Server reception curtain,
+    // then inject credentials directly into winsta0\Winlogon via the session helper.
+    SendRemoteSystemAction(props, "send_sas");
+    {
+      std::lock_guard lock(props->call_ui_mutex_);
+      props->action_feedback_text_ = localization_language_index_ == 1
+          ? "Sending Ctrl+Alt+Del and Windows credentials…"
+          : "Enviando Ctrl+Alt+Supr y credenciales de Windows…";
+    }
+    std::weak_ptr<RemoteSession> weak_props = props;
+    std::thread([this, weak_props, username, password] {
+      auto send_action = [&](const std::shared_ptr<RemoteSession>& s, const RemoteAction& ra) {
+        if (!s || s->closing_.load() ||
+            s->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+          return false;
+        }
+        const std::string wire = ra.to_json();
+        if (auto parsed = nlohmann::json::parse(wire, nullptr, false); !parsed.is_discarded()) {
+          SendSessionControlJson(s, parsed);
+          return true;
+        }
+        return false;
+      };
+      auto send_key = [&](const std::shared_ptr<RemoteSession>& s, int vk) {
+        RemoteAction down{};
+        down.type = ControlType::keyboard;
+        down.k.flag = KeyFlag::key_down;
+        down.k.key_value = vk;
+        send_action(s, down);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        RemoteAction up{};
+        up.type = ControlType::keyboard;
+        up.k.flag = KeyFlag::key_up;
+        up.k.key_value = vk;
+        send_action(s, up);
+      };
+      auto send_text = [&](const std::shared_ptr<RemoteSession>& s, const std::string& txt) {
+        RemoteAction ta{};
+        ta.type = ControlType::text_input;
+        ta.text = txt;
+        send_action(s, ta);
+      };
+      // Wait for Windows Server LogonUI to finish lifting the lock curtain after SAS.
+      std::this_thread::sleep_for(std::chrono::milliseconds(900));
+      auto s = weak_props.lock();
+      if (!s || s->closing_.load()) return;
+      if (!username.empty()) {
+        send_text(s, username);
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        send_key(s, 0x09);  // VK_TAB
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+      }
+      send_text(s, password);
+      std::this_thread::sleep_for(std::chrono::milliseconds(80));
+      send_key(s, 0x0D);  // VK_RETURN
+    }).detach();
   });
   stream->on_capture_screenshot([this, &view] {
     std::vector<unsigned char> nv12;
@@ -5657,6 +5777,38 @@ void GuiApplication::SyncMainWindow() {
     }
   }
   RefreshPublicBranding(false);
+  // Direct passwordless access request popup (Permitir / Rechazar on client PC)
+  {
+    bool show_ar = false;
+    bool bring_front = false;
+    std::string ar_name;
+    std::string ar_id;
+    {
+      std::lock_guard lock(access_request_mutex_);
+      if (incoming_access_request_.active) {
+        const auto age = std::chrono::steady_clock::now() - incoming_access_request_.received_at;
+        if (age > std::chrono::seconds(90)) {
+          incoming_access_request_ = {};
+        } else {
+          show_ar = true;
+          ar_name = incoming_access_request_.requester_name;
+          ar_id = incoming_access_request_.from_id;
+          if (!incoming_access_request_.presented) {
+            incoming_access_request_.presented = true;
+            bring_front = true;
+          }
+        }
+      }
+    }
+    ui_->main->set_access_request_open(show_ar);
+    if (show_ar) {
+      ui_->main->set_access_request_name(UiText(ar_name));
+      ui_->main->set_access_request_id(UiText(FormatPeerId(ar_id)));
+      if (bring_front) {
+        ShowMainWindow();
+      }
+    }
+  }
   ui_->main->set_is_english(localization_language_index_ == 1);
   if (config_center_) {
     const bool dh = config_center_->IsDeskHubEnabled();
@@ -6317,6 +6469,9 @@ void GuiApplication::SyncConnectionDialog() {
       window->set_connection_dialog_open(false);
     }
     ui_->connection_password_initialized = false;
+    ui_->access_request_sent_target.clear();
+    ui_->access_request_id.clear();
+    ui_->access_request_state = 0;
     return;
   }
 
@@ -6335,13 +6490,71 @@ void GuiApplication::SyncConnectionDialog() {
       (status == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword && auth.validating);
   const bool pending = !password_required &&
       (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting || status == MiniRtcConnectionStatus::MiniRtcConnectionGathering);
+  if (password_required && !auth.validating && !props->lan_session_) {
+    // Automatically notify the remote client so they can click "Permitir" without the technician typing a password.
+    if (ui_->access_request_sent_target != props->remote_id_ && peer_ && signal_connected_) {
+      ui_->access_request_sent_target = props->remote_id_;
+      ui_->access_request_id = "ar-" + std::to_string(++ui_->access_request_seq);
+      ui_->access_request_state = 1;
+      std::string req_name;
+      if (ui_->account_session.has_value()) {
+        const auto& u = ui_->account_session->user;
+        req_name = u.display_name.empty() ? u.username : u.display_name;
+      }
+      if (req_name.empty()) {
+        req_name = localization_language_index_ == 1
+            ? ("Device " + FormatPeerId(client_id_))
+            : ("Técnico " + FormatPeerId(client_id_));
+      }
+      const std::string payload = nlohmann::json{
+          {"type", "access_request"},
+          {"target_id", props->remote_id_},
+          {"request_id", ui_->access_request_id},
+          {"requester_name", req_name}}.dump();
+      PeerSendSignalMessage(peer_, payload.data(), payload.size());
+    }
+    // Check if the remote client clicked Permitir or Rechazar.
+    PendingAccessResponse resp{};
+    {
+      std::lock_guard lock(access_request_mutex_);
+      if (pending_access_response_.ready &&
+          pending_access_response_.request_id == ui_->access_request_id) {
+        resp = pending_access_response_;
+        pending_access_response_ = {};
+      }
+    }
+    if (resp.ready) {
+      if (resp.accepted && !resp.password.empty() && resp.password.size() <= 32) {
+        if (props->connection_auth_.Begin(resp.password)) {
+          std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
+          std::memcpy(props->remote_password_, resp.password.data(), resp.password.size());
+          props->remember_password_ = false;
+          props->rejoin_ = true;
+          need_to_rejoin_ = true;
+          ui_->access_request_state = 0;
+        }
+      } else {
+        ui_->access_request_state = 2;
+      }
+    }
+  }
   std::string text;
   if (password_required) {
-    text = auth.validating
-               ? localization::validate_password[localization_language_index_]
-           : auth.incorrect_password
-               ? localization::reinput_password[localization_language_index_]
-               : localization::input_password[localization_language_index_];
+    if (auth.validating) {
+      text = localization::validate_password[localization_language_index_];
+    } else if (auth.incorrect_password) {
+      text = localization::reinput_password[localization_language_index_];
+    } else if (!props->lan_session_ && ui_->access_request_state == 1) {
+      text = localization_language_index_ == 1
+          ? "Approval popup sent to remote PC (they can click Allow).\nOr enter the password below:"
+          : "Se envió aviso al cliente para permitir sin clave.\nTambién puedes ingresar la contraseña:";
+    } else if (!props->lan_session_ && ui_->access_request_state == 2) {
+      text = localization_language_index_ == 1
+          ? "Remote user declined the request.\nYou can still enter the password below:"
+          : "El cliente rechazó la solicitud.\nPuedes ingresar la contraseña manualmente:";
+    } else {
+      text = localization::input_password[localization_language_index_];
+    }
   } else if (auth.unresponsive) {
     text = localization::join_unresponsive[localization_language_index_];
   } else if (pending && auth.checking_delivery) {
@@ -7285,6 +7498,32 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (attached_now) stream->set_native_display_tabs(false);
 #endif
   const MiniRtcConnectionStatus status = props->connection_status_.load();
+  // Live session elapsed timer (MM:SS or HH:MM:SS) visible in the remote stream window.
+  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    const auto now_tp = std::chrono::steady_clock::now();
+    if (view.session_connected_since == std::chrono::steady_clock::time_point{}) {
+      view.session_connected_since = now_tp;
+    }
+    const int64_t total_sec = std::max<int64_t>(
+        0, std::chrono::duration_cast<std::chrono::seconds>(
+               now_tp - view.session_connected_since).count());
+    const int64_t hrs = total_sec / 3600;
+    const int64_t mins = (total_sec % 3600) / 60;
+    const int64_t secs = total_sec % 60;
+    char tbuf[32]{};
+    if (hrs > 0) {
+      std::snprintf(tbuf, sizeof(tbuf), "%02lld:%02lld:%02lld",
+                    static_cast<long long>(hrs), static_cast<long long>(mins),
+                    static_cast<long long>(secs));
+    } else {
+      std::snprintf(tbuf, sizeof(tbuf), "%02lld:%02lld",
+                    static_cast<long long>(mins), static_cast<long long>(secs));
+    }
+    stream->set_session_duration_text(UiText(tbuf));
+  } else {
+    view.session_connected_since = {};
+    stream->set_session_duration_text("");
+  }
   // Logged-in technicians ALWAYS get unlimited remote sessions (even if the remote peer is unlinked).
   // Unauthenticated guests are limited to the server-configured duration (default 60s; 0 = unlimited).
   if (ui_ && ui_->account_session.has_value()) {

@@ -211,13 +211,35 @@ installApp:
 SectionEnd
 
 Section -AdditionalIcons
-    ; Desktop shortcut
+    ; Remove legacy and duplicate shortcuts in BOTH Current User and Public/All Users contexts
+    SetShellVarContext current
+    Delete "$DESKTOP\CrossDesk.lnk"
     Delete "$DESKTOP\Torobyte Remote.lnk"
-    CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
-
-    ; Start menu shortcut
+    Delete "$DESKTOP\Torobyte Remote Host.lnk"
+    Delete "$DESKTOP\Torobyte Remoto.lnk"
+    Delete "$DESKTOP\Torobyte Remoto Host.lnk"
+    Delete "$SMPROGRAMS\CrossDesk.lnk"
     Delete "$SMPROGRAMS\Torobyte Remote.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remote Host.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remoto.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remoto Host.lnk"
+
+    SetShellVarContext all
+    Delete "$DESKTOP\CrossDesk.lnk"
+    Delete "$DESKTOP\Torobyte Remote.lnk"
+    Delete "$DESKTOP\Torobyte Remote Host.lnk"
+    Delete "$DESKTOP\Torobyte Remoto.lnk"
+    Delete "$DESKTOP\Torobyte Remoto Host.lnk"
+    Delete "$SMPROGRAMS\CrossDesk.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remote.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remote Host.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remoto.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remoto Host.lnk"
+
+    ; Create a single clean shortcut in All Users (Public Desktop & Start Menu)
+    CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
     CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
+    SetShellVarContext current
 SectionEnd
 
 Section "Uninstall"
@@ -299,9 +321,18 @@ uninstallApp:
     ; Recursively delete installation directory
     RMDir /r "$INSTDIR"
 
-    ; Delete desktop and start menu shortcuts
+    ; Delete desktop and start menu shortcuts in both contexts
+    SetShellVarContext current
     Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+    Delete "$DESKTOP\Torobyte Remote.lnk"
     Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remote.lnk"
+    SetShellVarContext all
+    Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+    Delete "$DESKTOP\Torobyte Remote.lnk"
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+    Delete "$SMPROGRAMS\Torobyte Remote.lnk"
+    SetShellVarContext current
 
     ; Delete registry uninstall entry
     DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}"

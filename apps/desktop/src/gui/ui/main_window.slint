@@ -571,6 +571,12 @@ export component MainWindow inherits Window {
     callback sr-approve-connection();
     callback sr-reject-connection();
     callback sr-link-with-code(string);
+    // Direct passwordless access approval popup (Permitir / Rechazar before entering password)
+    in-out property <bool> access-request-open: false;
+    in property <string> access-request-name: "";
+    in property <string> access-request-id: "";
+    callback approve-access-request();
+    callback reject-access-request();
     callback ab-toggle-favorite(int, bool);
     callback ab-save-folder(int, string);
     callback ab-confirm-delete(string, int);
@@ -1814,13 +1820,30 @@ export component MainWindow inherits Window {
                         }
                         Text {
                             text: root.update-available
-                                ? (root.is-english ? "Update available!" : "¡Nueva versión!")
+                                ? (root.is-english ? "Update app" : "Actualizar app")
                                 : (root.is-english ? "Check updates" : "Actualizar app");
                             color: root.update-available ? white : #dbeafe;
                             font-size: 12px; font-weight: root.update-available ? 700 : 500;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
+                        }
+                        if root.update-available: Rectangle {
+                            width: upd-badge-lbl.preferred-width + 10px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 9px;
+                            background: #ef4444;
+                            border-width: 1px;
+                            border-color: #fca5a5;
+                            upd-badge-lbl := Text {
+                                text: root.latest-version != "" ? root.latest-version : "1";
+                                color: white;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                     nav-upd-t := TouchArea {
@@ -5044,6 +5067,66 @@ export component MainWindow inherits Window {
                             clicked => { root.open-download(); }
                             update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Direct remote access approval popup (Permitir / Rechazar without typing password)
+    if root.access-request-open: Rectangle {
+        background: #07142bcc;
+        z: 62;
+        TouchArea {}
+        Rectangle {
+            width: min(420px, parent.width - 40px);
+            height: 230px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: UiSurface.surface;
+            border-width: 2px;
+            border-color: #0284c7;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Text {
+                    text: root.is-english ? "Remote Access Request" : "Solicitud de acceso remoto";
+                    font-size: 17px; font-weight: 700;
+                    color: WorkbenchStyle.text;
+                }
+                Text {
+                    text: (root.access-request-name != "" ? root.access-request-name : (root.is-english ? "A technician" : "Un técnico"))
+                        + (root.is-english
+                            ? " wants to connect to this computer without typing a password.\n(Requester ID: " + root.access-request-id + ")"
+                            : " solicita conectarse a este equipo sin contraseña.\n(ID solicitante: " + root.access-request-id + ")");
+                    font-size: 13px;
+                    color: WorkbenchStyle.muted-text;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Rectangle {
+                        height: 38px; min-width: 112px; border-radius: 9px;
+                        background: ar-rej-t.pressed ? #991b1b : ar-rej-t.has-hover ? #b91c1c : #dc2626;
+                        Text {
+                            text: root.is-english ? "Reject" : "Rechazar";
+                            color: white; font-size: 13px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        ar-rej-t := TouchArea { mouse-cursor: pointer; clicked => { root.reject-access-request(); } }
+                    }
+                    Rectangle {
+                        height: 38px; min-width: 136px; border-radius: 9px;
+                        background: ar-acc-t.pressed ? #15803d : ar-acc-t.has-hover ? #16a34a : #22c55e;
+                        Text {
+                            text: root.is-english ? "Allow Access" : "Permitir acceso";
+                            color: white; font-size: 13px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        ar-acc-t := TouchArea { mouse-cursor: pointer; clicked => { root.approve-access-request(); } }
                     }
                 }
             }

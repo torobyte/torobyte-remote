@@ -345,6 +345,26 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string sr_status_text_;
   std::atomic<bool> sr_checkin_in_flight_{false};
   bool IsSoporteRapidoControllerApproved(const std::string& remote_id) const;
+
+  // Direct passwordless access approval (Permitir / Rechazar before entering password)
+  struct IncomingAccessRequest {
+    bool active = false;
+    std::string from_id;
+    std::string request_id;
+    std::string requester_name;
+    std::chrono::steady_clock::time_point received_at{};
+    bool presented = false;
+  };
+  struct PendingAccessResponse {
+    bool ready = false;
+    std::string request_id;
+    std::string from_id;
+    bool accepted = false;
+    std::string password;
+  };
+  mutable std::mutex access_request_mutex_;
+  IncomingAccessRequest incoming_access_request_;
+  PendingAccessResponse pending_access_response_;
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;
