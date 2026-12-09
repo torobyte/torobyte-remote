@@ -630,6 +630,20 @@ bool SupportCallManager::Start(bool enable_mic, bool enable_cam) {
   return true;
 }
 
+bool SupportCallManager::StartCameraPreview() {
+  {
+    std::lock_guard lock(frame_mutex_);
+    last_error_.clear();
+  }
+  mic_enabled_.store(false);
+  CloseAudio();
+  const bool ok = OpenCamera();
+  cam_enabled_.store(ok);
+  active_.store(ok);
+  last_video_send_ = {};
+  return ok;
+}
+
 void SupportCallManager::Stop() {
   if (!active_.exchange(false)) return;
   mic_enabled_.store(false);
@@ -933,7 +947,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
           {"type", "torobyte_call_audio"},
           {"d", Base64Encode(ulaw.data(), ulaw.size())},
       };
-      send_packet(pkt.dump());
+      if (send_packet) send_packet(pkt.dump());
     }
   }
 
@@ -969,14 +983,16 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
             ++local_frame_.sequence;
           }
 
-          const auto compressed = CompressRgbFrame(scaled.data(), kCamOutWidth, kCamOutHeight);
-          nlohmann::json pkt{
-              {"type", "torobyte_call_video"},
-              {"w", kCamOutWidth},
-              {"h", kCamOutHeight},
-              {"d", Base64Encode(compressed.data(), compressed.size())},
-          };
-          send_packet(pkt.dump());
+          if (send_packet) {
+            const auto compressed = CompressRgbFrame(scaled.data(), kCamOutWidth, kCamOutHeight);
+            nlohmann::json pkt{
+                {"type", "torobyte_call_video"},
+                {"w", kCamOutWidth},
+                {"h", kCamOutHeight},
+                {"d", Base64Encode(compressed.data(), compressed.size())},
+            };
+            send_packet(pkt.dump());
+          }
         }
       }
     }

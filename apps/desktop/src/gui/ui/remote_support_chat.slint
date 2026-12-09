@@ -99,15 +99,15 @@ export component RemoteSupportChatWindow inherits Window {
             clip: true;
             HorizontalLayout {
                 width: parent.width; height: parent.height;
-                padding-left: 14px;
-                padding-right: 12px;
-                spacing: 10px;
-                alignment: start;
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 6px;
 
                 Image {
                     y: (parent.height - 32px) / 2;
                     width: 32px;
                     height: 32px;
+                    horizontal-stretch: 0;
                     source: UiSurface.dark-mode
                         ? @image-url("../../../resources/branding/torobyte-icon-white.png")
                         : @image-url("../../../resources/branding/torobyte-icon.png");
@@ -150,8 +150,9 @@ export component RemoteSupportChatWindow inherits Window {
                     }
                 }
                 if root.show-connect-button: Rectangle {
-                    y: (parent.height - 34px) / 2;
-                    height: 34px; min-width: 104px; border-radius: 10px;
+                    y: (parent.height - 32px) / 2;
+                    height: 32px; min-width: 90px; border-radius: 10px;
+                    horizontal-stretch: 0;
                     background: conn-t.pressed
                         ? #0369a1
                         : conn-t.has-hover
@@ -159,7 +160,7 @@ export component RemoteSupportChatWindow inherits Window {
                             : @linear-gradient(90deg, #0284c7 0%, #1d4ed8 100%);
                     border-width: 1px; border-color: #38bdf866;
                     HorizontalLayout {
-                        padding-left: 12px; padding-right: 12px; spacing: 6px; alignment: center;
+                        padding-left: 10px; padding-right: 10px; spacing: 5px; alignment: center;
                         Text {
                             text: FontAwesomeIcons.link;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
@@ -178,8 +179,9 @@ export component RemoteSupportChatWindow inherits Window {
                     }
                 }
                 if root.call-state == 0 && root.call-controls-enabled: Rectangle {
-                    y: (parent.height - 34px) / 2;
-                    width: 34px; height: 34px; border-radius: 17px;
+                    y: (parent.height - 32px) / 2;
+                    width: 32px; height: 32px; border-radius: 16px;
+                    horizontal-stretch: 0;
                     background: voice-touch.pressed ? #0284c7 : voice-touch.has-hover ? root.btn-tool-hover : root.btn-tool-bg;
                     border-width: 1px; border-color: root.btn-tool-border;
                     Text {
@@ -194,8 +196,9 @@ export component RemoteSupportChatWindow inherits Window {
                     }
                 }
                 if root.call-state == 0 && root.call-controls-enabled: Rectangle {
-                    y: (parent.height - 34px) / 2;
-                    width: 34px; height: 34px; border-radius: 17px;
+                    y: (parent.height - 32px) / 2;
+                    width: 32px; height: 32px; border-radius: 16px;
+                    horizontal-stretch: 0;
                     background: vid-touch.pressed ? #0284c7 : vid-touch.has-hover ? root.btn-tool-hover : root.btn-tool-bg;
                     border-width: 1px; border-color: root.btn-tool-border;
                     Text {
@@ -210,8 +213,9 @@ export component RemoteSupportChatWindow inherits Window {
                     }
                 }
                 Rectangle {
-                    y: (parent.height - 34px) / 2;
-                    width: 34px; height: 34px; border-radius: 10px;
+                    y: (parent.height - 32px) / 2;
+                    width: 32px; height: 32px; border-radius: 10px;
+                    horizontal-stretch: 0;
                     background: close-touch.pressed ? #991b1b : close-touch.has-hover ? #dc2626 : root.btn-tool-bg;
                     border-width: 1px; border-color: close-touch.has-hover ? #ef4444 : root.btn-tool-border;
                     Text {
@@ -424,24 +428,29 @@ export component RemoteSupportChatWindow inherits Window {
         remote-chat-scroll := ScrollView {
             vertical-stretch: 1;
             horizontal-scrollbar-policy: always-off;
+            viewport-width: self.visible-width;
             VerticalLayout {
+                width: remote-chat-scroll.visible-width;
                 padding: 12px;
                 spacing: 10px;
                 alignment: start;
                 if root.messages.length == 0: VerticalLayout {
+                    vertical-stretch: 0;
                     padding-top: 28px;
                     spacing: 10px;
                     alignment: center;
-                    Rectangle {
-                        x: (parent.width - 56px) / 2;
-                        width: 56px; height: 56px; border-radius: 28px;
-                        background: #0d2240; border-width: 1px; border-color: #38bdf866;
-                        clip: true;
-                        Image {
-                            width: parent.width; height: parent.height;
-                            source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
-                            image-fit: cover;
-                            image-rendering: smooth;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px; height: 56px; border-radius: 28px;
+                            background: #0d2240; border-width: 1px; border-color: #38bdf866;
+                            clip: true;
+                            Image {
+                                width: parent.width; height: parent.height;
+                                source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                image-fit: cover;
+                                image-rendering: smooth;
+                            }
                         }
                     }
                     Text {
@@ -455,47 +464,53 @@ export component RemoteSupportChatWindow inherits Window {
                     }
                 }
                 for item in root.messages: HorizontalLayout {
+                    vertical-stretch: 0;
                     spacing: 10px;
-                    alignment: start;
                     // Left avatar (blue user icon for local "Tú", Torobyte robot mascot for remote)
-                    Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: item.from-local
-                            ? @linear-gradient(135deg, #2563eb 0%, #0284c7 100%)
-                            : #09172b;
-                        border-width: 1px;
-                        border-color: item.from-local ? #60a5fa88 : #38bdf888;
-                        clip: true;
-                        if item.from-local: Text {
-                            text: FontAwesomeIcons.user;
-                            font-family: "Font Awesome 6 Free";
-                            font-weight: 900;
-                            font-size: 14px;
-                            color: white;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        if !item.from-local: Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
-                            image-fit: cover;
-                            image-rendering: smooth;
+                    VerticalLayout {
+                        horizontal-stretch: 0;
+                        alignment: start;
+                        padding-top: 2px;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: item.from-local
+                                ? @linear-gradient(135deg, #2563eb 0%, #0284c7 100%)
+                                : #09172b;
+                            border-width: 1px;
+                            border-color: item.from-local ? #60a5fa88 : #38bdf888;
+                            clip: true;
+                            if item.from-local: Text {
+                                text: FontAwesomeIcons.user;
+                                font-family: "Font Awesome 6 Free";
+                                font-weight: 900;
+                                font-size: 14px;
+                                color: white;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            if !item.from-local: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                image-fit: cover;
+                                image-rendering: smooth;
+                            }
                         }
                     }
-                    // Message bubble
+                    // Full-width auto-sized message bubble
                     Rectangle {
                         horizontal-stretch: 1;
                         border-radius: 10px;
                         background: item.from-local ? root.local-bubble-bg : root.remote-bubble-bg;
                         border-width: 1px;
                         border-color: item.from-local ? root.local-bubble-border : root.remote-bubble-border;
-                        height: rmsg.preferred-height + 16px;
-                        rmsg := VerticalLayout {
-                            x: 12px; y: 8px;
-                            width: parent.width - 24px;
+                        VerticalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 8px;
+                            padding-bottom: 9px;
                             spacing: 4px;
                             HorizontalLayout {
                                 spacing: 6px;
@@ -513,6 +528,7 @@ export component RemoteSupportChatWindow inherits Window {
                                     text: item.timestamp;
                                     font-size: 10px;
                                     color: root.muted-fg;
+                                    horizontal-stretch: 0;
                                     vertical-alignment: center;
                                 }
                                 if item.from-local: Text {
@@ -521,6 +537,7 @@ export component RemoteSupportChatWindow inherits Window {
                                     font-weight: 900;
                                     font-size: 10px;
                                     color: #38bdf8;
+                                    horizontal-stretch: 0;
                                     vertical-alignment: center;
                                 }
                             }

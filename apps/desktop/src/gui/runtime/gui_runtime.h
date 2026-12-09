@@ -301,6 +301,7 @@ class GuiRuntime : protected gui_detail::GuiState {
                                int width, int height,
                                const std::string& b64_qoi);
   void SendHostCallJson(const nlohmann::json& payload);
+  void ApplySavedCallVideoConfig(SupportCallManager& mgr);
   void StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool with_video);
   void AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool with_video);
   void EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props, bool notify_peer);

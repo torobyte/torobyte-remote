@@ -86,6 +86,7 @@
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
 #include "platform/windows/service/interactive_desktop.h"
+#include "platform/windows/service/service_host.h"
 #include "platform/windows/service/unattended_config.h"
 #elif defined(__APPLE__)
 #include "platform/macos/gui/tray/mac_tray.h"
@@ -1425,6 +1426,10 @@ struct GuiApplication::SlintUi {
   std::vector<std::string> call_mic_names;
   std::vector<std::string> call_speaker_names;
   std::vector<std::string> call_cam_names;
+  SupportCallManager settings_cam_preview;
+  uint64_t settings_preview_cam_seq = 0;
+  std::string settings_preview_last_cam;
+  std::unordered_map<std::string, bool> pending_auto_calls;
   std::atomic<bool> local_printer_installing{false};
   gallery::WindowState connection_window, gallery_window;
   gallery::FullscreenTransition gallery_transition;
@@ -1626,6 +1631,9 @@ GuiApplication::GuiApplication(std::unique_ptr<ConfigCenter> config) {
   config_center_ = std::move(config);
 }
 GuiApplication::~GuiApplication() {
+  if (ui_) {
+    ui_->settings_cam_preview.Stop();
+  }
   if (!cache_path_.empty()) {
     wallpaper_.SetHidden(false, std::filesystem::path(cache_path_));
   }
@@ -2334,6 +2342,11 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
           SupportCallManager::ListCameras(), config_center_->GetCallCameraDevice(),
           "Default camera", "Cámara predeterminada", ui_->call_cam_names, cam_idx));
       main->set_call_cam_index(cam_idx);
+      main->set_call_bg_mode(std::clamp(config_center_->GetCallBgMode(), 0, 2));
+      const std::string saved_bg = config_center_->GetCallBgImagePath();
+      main->set_call_bg_image_name(
+          UiText(saved_bg.empty() ? std::string()
+                                  : std::filesystem::path(saved_bg).filename().string()));
     }
   }
   main->set_local_remote_printer_installed(RemotePrintManager::IsVirtualPrinterInstalled());
@@ -2665,6 +2678,82 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         cur_cam.empty() ? config_center_->GetCallCameraDevice() : cur_cam,
         "Default camera", "Cámara predeterminada", ui_->call_cam_names, cam_idx));
     main->set_call_cam_index(cam_idx);
+  });
+  main->on_toggle_call_preview([this, main] {
+    if (!ui_) return;
+    if (ui_->settings_cam_preview.IsActive()) {
+      ui_->settings_cam_preview.Stop();
+      ui_->settings_preview_cam_seq = 0;
+      ui_->settings_preview_last_cam.clear();
+      main->set_call_preview_active(false);
+      main->set_call_preview_has_frame(false);
+      main->set_call_preview_frame(slint::Image{});
+      main->set_call_preview_status("");
+      return;
+    }
+    auto pick_dev = [](const std::vector<std::string>& vec, int idx) -> std::string {
+      return (idx >= 0 && static_cast<size_t>(idx) < vec.size()) ? vec[static_cast<size_t>(idx)] : "";
+    };
+    const std::string sel_cam = pick_dev(ui_->call_cam_names, main->get_call_cam_index());
+    ApplySavedCallVideoConfig(ui_->settings_cam_preview);
+    ui_->settings_cam_preview.SetPreferredDevices(
+        pick_dev(ui_->call_mic_names, main->get_call_mic_index()),
+        pick_dev(ui_->call_speaker_names, main->get_call_speaker_index()),
+        sel_cam);
+    ui_->settings_preview_cam_seq = 0;
+    ui_->settings_preview_last_cam = sel_cam;
+    const bool ok = ui_->settings_cam_preview.StartCameraPreview();
+    main->set_call_preview_active(ok);
+    main->set_call_preview_has_frame(false);
+    main->set_call_preview_status(UiText(ui_->settings_cam_preview.LastError()));
+  });
+  main->on_select_call_bg_mode([this, main](int mode) {
+    const int clamped = std::clamp(mode, 0, 2);
+    if (config_center_) config_center_->SetCallBgMode(clamped);
+    main->set_call_bg_mode(clamped);
+    const auto bg_mode = static_cast<VideoBgMode>(clamped);
+    if (ui_) {
+      ui_->settings_cam_preview.SetVideoBgMode(bg_mode);
+      for (auto& [_, sv] : ui_->streams) {
+        if (sv.session) sv.session->support_call_.SetVideoBgMode(bg_mode);
+      }
+    }
+    host_support_call_.SetVideoBgMode(bg_mode);
+  });
+  main->on_pick_call_bg_image_setting([this, main] {
+    OpenFileDialog(
+        localization_language_index_ == 1 ? "Select camera background image"
+                                          : "Seleccionar imagen de fondo para cámara",
+        [this, main](std::string path) {
+          if (path.empty() || !thumbnail_) return;
+          std::vector<unsigned char> rgba;
+          int w = 0, h = 0;
+          if (thumbnail_->DecodeImage(std::filesystem::path(path), 192, 144, &rgba, &w, &h)) {
+            if (config_center_) {
+              config_center_->SetCallBgImagePath(path);
+              config_center_->SetCallBgMode(2);
+            }
+            main->set_call_bg_mode(2);
+            main->set_call_bg_image_name(
+                UiText(std::filesystem::path(path).filename().string()));
+            main->set_call_preview_status(UiText(
+                localization_language_index_ == 1 ? "Custom camera background saved"
+                                                  : "Fondo personalizado guardado"));
+            if (ui_) {
+              ui_->settings_cam_preview.SetCustomBackgroundRgba(w, h, rgba.data());
+              for (auto& [_, sv] : ui_->streams) {
+                if (sv.session) {
+                  sv.session->support_call_.SetCustomBackgroundRgba(w, h, rgba.data());
+                }
+              }
+            }
+            host_support_call_.SetCustomBackgroundRgba(w, h, rgba.data());
+          } else {
+            main->set_call_preview_status(UiText(
+                localization_language_index_ == 1 ? "Unsupported image format (use PNG or JPG)"
+                                                  : "Formato no compatible (usa PNG o JPG)"));
+          }
+        });
   });
   main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
     OpenStandaloneChat(std::string(remote_id), std::string(display_name));
@@ -3501,9 +3590,11 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       view.session->call_status_text_ = view.session->support_call_.LastError();
     }
   });
-  stream->on_set_call_bg_mode([&view](int mode) {
-    view.session->support_call_.SetVideoBgMode(
-        static_cast<VideoBgMode>(std::clamp(mode, 0, 2)));
+  stream->on_set_call_bg_mode([this, &view](int mode) {
+    const int clamped = std::clamp(mode, 0, 2);
+    if (config_center_) config_center_->SetCallBgMode(clamped);
+    if (ui_) ui_->main->set_call_bg_mode(clamped);
+    view.session->support_call_.SetVideoBgMode(static_cast<VideoBgMode>(clamped));
   });
   stream->on_pick_call_bg_image([this, session = view.session] {
     OpenFileDialog(
@@ -3515,6 +3606,15 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
           int w = 0, h = 0;
           if (thumbnail_->DecodeImage(std::filesystem::path(path), 192, 144, &rgba, &w, &h) &&
               session->support_call_.SetCustomBackgroundRgba(w, h, rgba.data())) {
+            if (config_center_) {
+              config_center_->SetCallBgImagePath(path);
+              config_center_->SetCallBgMode(2);
+            }
+            if (ui_) {
+              ui_->main->set_call_bg_mode(2);
+              ui_->main->set_call_bg_image_name(
+                  UiText(std::filesystem::path(path).filename().string()));
+            }
             std::lock_guard lock(session->call_ui_mutex_);
             session->call_status_text_ =
                 localization_language_index_ == 1 ? "Custom camera background applied"
@@ -4941,6 +5041,22 @@ bool GuiApplication::RequestPersonalPasswordChange(
   if (managed_host_frontend_) {
     if (!SendLocalHostCommand(
             {{"op", "personal_password"}, {"password", personal_password}})) {
+      if (service_host_in_other_session_) {
+        const auto reply = nlohmann::json::parse(
+            QueryCrossDeskService("set_personal_password:" + personal_password, 3000),
+            nullptr, false);
+        if (reply.is_object() && reply.value("ok", false)) {
+          {
+            std::lock_guard<std::mutex> lock(password_change_mutex_);
+            has_personal_password_ = !personal_password.empty();
+            personal_password_pending_ = false;
+          }
+          if (config_center_) {
+            config_center_->SetHasPersonalPassword(!personal_password.empty());
+          }
+          return true;
+        }
+      }
       offline_warning_text_ = service_host_in_other_session_
           ? localization::host_other_session[localization_language_index_]
           : localization::signal_disconnected[localization_language_index_];
@@ -5536,15 +5652,28 @@ void GuiRuntime::SendHostCallJson(const nlohmann::json& payload) {
   SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
 }
 
+void GuiRuntime::ApplySavedCallVideoConfig(SupportCallManager& mgr) {
+  if (!config_center_) return;
+  mgr.SetPreferredDevices(
+      config_center_->GetCallMicDevice(),
+      config_center_->GetCallSpeakerDevice(),
+      config_center_->GetCallCameraDevice());
+  const std::string bg_path = config_center_->GetCallBgImagePath();
+  if (!bg_path.empty() && thumbnail_) {
+    std::vector<unsigned char> rgba;
+    int w = 0, h = 0;
+    if (thumbnail_->DecodeImage(std::filesystem::path(bg_path), 192, 144, &rgba, &w, &h)) {
+      mgr.SetCustomBackgroundRgba(w, h, rgba.data());
+    }
+  }
+  const int mode = std::clamp(config_center_->GetCallBgMode(), 0, 2);
+  mgr.SetVideoBgMode(static_cast<VideoBgMode>(mode));
+}
+
 void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                             bool with_video) {
   if (!props) return;
-  if (config_center_) {
-    props->support_call_.SetPreferredDevices(
-        config_center_->GetCallMicDevice(),
-        config_center_->GetCallSpeakerDevice(),
-        config_center_->GetCallCameraDevice());
-  }
+  ApplySavedCallVideoConfig(props->support_call_);
   props->support_call_.Start(true, with_video);
   {
     std::lock_guard lock(props->call_ui_mutex_);
@@ -5562,12 +5691,7 @@ void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>
 void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                              bool with_video) {
   if (!props) return;
-  if (config_center_) {
-    props->support_call_.SetPreferredDevices(
-        config_center_->GetCallMicDevice(),
-        config_center_->GetCallSpeakerDevice(),
-        config_center_->GetCallCameraDevice());
-  }
+  ApplySavedCallVideoConfig(props->support_call_);
   props->support_call_.Start(true, with_video);
   {
     std::lock_guard lock(props->call_ui_mutex_);
@@ -5601,12 +5725,7 @@ void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& 
 }
 
 void GuiRuntime::StartHostSupportCall(bool with_video) {
-  if (config_center_) {
-    host_support_call_.SetPreferredDevices(
-        config_center_->GetCallMicDevice(),
-        config_center_->GetCallSpeakerDevice(),
-        config_center_->GetCallCameraDevice());
-  }
+  ApplySavedCallVideoConfig(host_support_call_);
   host_support_call_.Start(true, with_video);
   {
     std::lock_guard lock(host_call_mutex_);
@@ -5622,12 +5741,7 @@ void GuiRuntime::StartHostSupportCall(bool with_video) {
 }
 
 void GuiRuntime::AcceptHostSupportCall(bool with_video) {
-  if (config_center_) {
-    host_support_call_.SetPreferredDevices(
-        config_center_->GetCallMicDevice(),
-        config_center_->GetCallSpeakerDevice(),
-        config_center_->GetCallCameraDevice());
-  }
+  ApplySavedCallVideoConfig(host_support_call_);
   host_support_call_.Start(true, with_video);
   {
     std::lock_guard lock(host_call_mutex_);
@@ -6312,8 +6426,53 @@ void GuiApplication::SyncMainWindow() {
         chat_win->on_send_message([this](slint::SharedString value) {
           SendHostChatMessage(std::string(value));
         });
-        chat_win->on_start_voice_call([this] { StartHostSupportCall(false); });
-        chat_win->on_start_video_call([this] { StartHostSupportCall(true); });
+        auto start_chat_call = [this](bool with_video) {
+          if (!ConnectedControllers().empty()) {
+            StartHostSupportCall(with_video);
+            return;
+          }
+          std::string peer;
+          {
+            std::lock_guard lock(host_chat_mutex_);
+            peer = StripNineDigits(host_chat_peer_id_);
+          }
+          if (peer.size() != 9 || !ui_) return;
+          if (auto sess = FindRemoteSession(peer)) {
+            if (sess->connection_status_.load() ==
+                MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+              for (auto& [_, sv] : ui_->streams) {
+                if (sv.session == sess) {
+                  sv.window->set_chat_sidebar_open(true);
+                  sv.window->show();
+                  break;
+                }
+              }
+              StartControllerSupportCall(sess, with_video);
+              return;
+            }
+          }
+          ui_->pending_auto_calls[peer] = with_video;
+          {
+            std::lock_guard lock(host_call_mutex_);
+            host_call_status_text_ =
+                localization_language_index_ == 1
+                    ? (with_video ? "Connecting to start video call..."
+                                  : "Connecting to start voice call...")
+                    : (with_video ? "Conectando para iniciar videollamada..."
+                                  : "Conectando para iniciar llamada de voz...");
+          }
+          for (const auto& folder : ui_->account_folders) {
+            for (const auto& dev : folder.devices) {
+              if (StripNineDigits(dev.device_id) == peer) {
+                ConnectFromAddressBook(dev.id);
+                return;
+              }
+            }
+          }
+          ConnectFromUi(peer);
+        };
+        chat_win->on_start_voice_call([start_chat_call] { start_chat_call(false); });
+        chat_win->on_start_video_call([start_chat_call] { start_chat_call(true); });
         chat_win->on_accept_call([this](bool with_video) { AcceptHostSupportCall(with_video); });
         chat_win->on_end_call([this] { EndHostSupportCall(true); });
         chat_win->on_toggle_mic([this] {
@@ -6326,8 +6485,10 @@ void GuiApplication::SyncMainWindow() {
           host_call_status_text_ = host_support_call_.LastError();
         });
         chat_win->on_set_call_bg_mode([this](int mode) {
-          host_support_call_.SetVideoBgMode(
-              static_cast<VideoBgMode>(std::clamp(mode, 0, 2)));
+          const int clamped = std::clamp(mode, 0, 2);
+          if (config_center_) config_center_->SetCallBgMode(clamped);
+          if (ui_) ui_->main->set_call_bg_mode(clamped);
+          host_support_call_.SetVideoBgMode(static_cast<VideoBgMode>(clamped));
         });
         chat_win->on_pick_call_bg_image([this] {
           OpenFileDialog(
@@ -6339,6 +6500,15 @@ void GuiApplication::SyncMainWindow() {
                 int w = 0, h = 0;
                 if (thumbnail_->DecodeImage(std::filesystem::path(path), 192, 144, &rgba, &w, &h) &&
                     host_support_call_.SetCustomBackgroundRgba(w, h, rgba.data())) {
+                  if (config_center_) {
+                    config_center_->SetCallBgImagePath(path);
+                    config_center_->SetCallBgMode(2);
+                  }
+                  if (ui_) {
+                    ui_->main->set_call_bg_mode(2);
+                    ui_->main->set_call_bg_image_name(
+                        UiText(std::filesystem::path(path).filename().string()));
+                  }
                   std::lock_guard lock(host_call_mutex_);
                   host_call_status_text_ =
                       localization_language_index_ == 1 ? "Custom camera background applied"
@@ -6423,7 +6593,9 @@ void GuiApplication::SyncMainWindow() {
       chat_win->set_is_english(eng);
       chat_win->set_peer_title(UiText(title_text));
       chat_win->set_peer_subtitle(UiText(subtitle_text));
-      chat_win->set_call_controls_enabled(has_host_ctrl);
+      chat_win->set_call_controls_enabled(
+          has_host_ctrl || has_outgoing_sess ||
+          (!chat_peer_id.empty() && !ui_->main->get_host_only_mode()));
       chat_win->set_show_connect_button(
           !has_host_ctrl && !has_outgoing_sess && !chat_peer_id.empty() &&
           !ui_->main->get_host_only_mode());
@@ -6519,6 +6691,47 @@ void GuiApplication::SyncMainWindow() {
 #else
         ui_->remote_chat_position_attempts = 0;
 #endif
+      }
+    }
+  }
+  if (ui_->settings_cam_preview.IsActive()) {
+    if (!ui_->main->get_settings_open()) {
+      ui_->settings_cam_preview.Stop();
+      ui_->settings_preview_cam_seq = 0;
+      ui_->settings_preview_last_cam.clear();
+      ui_->main->set_call_preview_active(false);
+      ui_->main->set_call_preview_has_frame(false);
+      ui_->main->set_call_preview_frame(slint::Image{});
+      ui_->main->set_call_preview_status("");
+    } else {
+      auto pick_dev = [](const std::vector<std::string>& vec, int idx) -> std::string {
+        return (idx >= 0 && static_cast<size_t>(idx) < vec.size()) ? vec[static_cast<size_t>(idx)] : "";
+      };
+      const std::string cur_cam = pick_dev(ui_->call_cam_names, ui_->main->get_call_cam_index());
+      if (cur_cam != ui_->settings_preview_last_cam) {
+        ui_->settings_preview_last_cam = cur_cam;
+        ui_->settings_cam_preview.SetPreferredDevices(
+            pick_dev(ui_->call_mic_names, ui_->main->get_call_mic_index()),
+            pick_dev(ui_->call_speaker_names, ui_->main->get_call_speaker_index()),
+            cur_cam);
+      }
+      ui_->settings_cam_preview.Poll({});
+      WebcamFrameRgb prev_f;
+      if (ui_->settings_cam_preview.CopyLatestLocalFrame(prev_f, ui_->settings_preview_cam_seq)) {
+        if (prev_f.width > 0 && prev_f.height > 0 &&
+            prev_f.rgb.size() >= static_cast<size_t>(prev_f.width) *
+                                     static_cast<size_t>(prev_f.height) * 3) {
+          slint::SharedPixelBuffer<slint::Rgb8Pixel> buf(
+              static_cast<uint32_t>(prev_f.width), static_cast<uint32_t>(prev_f.height));
+          std::memcpy(buf.begin(), prev_f.rgb.data(),
+                      static_cast<size_t>(prev_f.width) * static_cast<size_t>(prev_f.height) * 3);
+          ui_->main->set_call_preview_frame(slint::Image(buf));
+          ui_->main->set_call_preview_has_frame(true);
+        }
+      }
+      const std::string prev_err = ui_->settings_cam_preview.LastError();
+      if (!prev_err.empty()) {
+        ui_->main->set_call_preview_status(UiText(prev_err));
       }
     }
   }
@@ -7808,6 +8021,20 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
     view.printer_queried = true;
     SendSessionControlJson(props, {{"type", "torobyte_query_printer"}});
+  }
+  if (ui_ && props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+    const std::string peer9 = StripNineDigits(props->remote_id_);
+    auto it_call = ui_->pending_auto_calls.find(peer9);
+    if (it_call != ui_->pending_auto_calls.end()) {
+      const bool with_video = it_call->second;
+      ui_->pending_auto_calls.erase(it_call);
+      {
+        std::lock_guard lock(host_call_mutex_);
+        host_call_status_text_.clear();
+      }
+      stream->set_chat_sidebar_open(true);
+      StartControllerSupportCall(props, with_video);
+    }
   }
   {
     std::lock_guard lock(props->remote_print_mutex_);
@@ -9405,6 +9632,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     config_center_->SetCallSpeakerDevice(spk_dev);
     config_center_->SetCallCameraDevice(cam_dev);
     host_support_call_.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
+    ui_->settings_cam_preview.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
     for (auto& [_, sv] : ui_->streams) {
       if (sv.session) sv.session->support_call_.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
     }

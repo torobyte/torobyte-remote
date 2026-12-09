@@ -910,7 +910,16 @@ export component MainWindow inherits Window {
     in-out property <int> call-speaker-index: 0;
     in property <[string]> call-cam-options: ["Cámara predeterminada"];
     in-out property <int> call-cam-index: 0;
+    in-out property <int> call-bg-mode: 0;
+    in property <string> call-bg-image-name: "";
+    in property <bool> call-preview-active: false;
+    in property <bool> call-preview-has-frame: false;
+    in property <image> call-preview-frame;
+    in property <string> call-preview-status: "";
     callback refresh-media-devices;
+    callback toggle-call-preview;
+    callback select-call-bg-mode(int);
+    callback pick-call-bg-image-setting;
     in property <bool> local-remote-printer-installed: false;
     in property <string> local-remote-printer-status: "";
     in property <bool> macos-uninstall-available: false;
@@ -4227,14 +4236,132 @@ export component MainWindow inherits Window {
                                 }
                             }
                             SettingsRow {
-                                label: root.is-english ? "Detect connected devices" : "Detectar dispositivos conectados";
-                                divider: false;
-                                label-reserve: 180px;
-                                SettingsButton {
-                                    x: parent.width - self.width - 12px; y: 4px;
-                                    width: 156px; height: 28px;
-                                    text: root.is-english ? "Refresh list" : "Actualizar lista";
-                                    clicked => { root.refresh-media-devices(); }
+                                label: root.is-english ? "Default video background" : "Fondo de video";
+                                divider: true;
+                                label-reserve: 148px;
+                                HorizontalLayout {
+                                    x: parent.width - 260px; y: 6px; width: 248px; height: 26px; spacing: 6px; alignment: end;
+                                    Rectangle {
+                                        height: 26px; min-width: 68px; border-radius: 7px;
+                                        background: root.call-bg-mode == 0 ? #0284c7 : UiSurface.surface-raised;
+                                        border-width: 1px; border-color: root.call-bg-mode == 0 ? #38bdf8 : UiSurface.edge;
+                                        Text {
+                                            text: "Normal";
+                                            color: root.call-bg-mode == 0 ? white : UiSurface.text;
+                                            font-size: 11px; font-weight: 600;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.select-call-bg-mode(0); } }
+                                    }
+                                    Rectangle {
+                                        height: 26px; min-width: 82px; border-radius: 7px;
+                                        background: root.call-bg-mode == 1 ? #0284c7 : UiSurface.surface-raised;
+                                        border-width: 1px; border-color: root.call-bg-mode == 1 ? #38bdf8 : UiSurface.edge;
+                                        Text {
+                                            text: root.is-english ? "Blur BG" : "Desenfocar";
+                                            color: root.call-bg-mode == 1 ? white : UiSurface.text;
+                                            font-size: 11px; font-weight: 600;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.select-call-bg-mode(1); } }
+                                    }
+                                    Rectangle {
+                                        height: 26px; min-width: 80px; border-radius: 7px;
+                                        background: root.call-bg-mode == 2 ? #0284c7 : UiSurface.surface-raised;
+                                        border-width: 1px; border-color: root.call-bg-mode == 2 ? #38bdf8 : UiSurface.edge;
+                                        Text {
+                                            text: root.is-english ? "Image..." : "Imagen...";
+                                            color: root.call-bg-mode == 2 ? white : UiSurface.text;
+                                            font-size: 11px; font-weight: 600;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pick-call-bg-image-setting(); } }
+                                    }
+                                }
+                            }
+                            // Live Camera & Background Preview panel
+                            Rectangle {
+                                height: 186px;
+                                background: transparent;
+                                HorizontalLayout {
+                                    padding: 12px; spacing: 14px;
+                                    Rectangle {
+                                        width: 214px; height: 162px; border-radius: 10px;
+                                        background: #070e1c;
+                                        border-width: 1px;
+                                        border-color: root.call-preview-active ? #38bdf8 : UiSurface.edge;
+                                        clip: true;
+                                        if root.call-preview-active && root.call-preview-has-frame: Image {
+                                            width: parent.width; height: parent.height;
+                                            source: root.call-preview-frame;
+                                            image-fit: cover;
+                                        }
+                                        if !root.call-preview-active || !root.call-preview-has-frame: VerticalLayout {
+                                            alignment: center; spacing: 8px; padding: 12px;
+                                            Text {
+                                                text: FontAwesomeIcons.camera;
+                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 24px;
+                                                color: #475569; horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: root.call-preview-active
+                                                    ? (root.is-english ? "Starting camera..." : "Iniciando cámara...")
+                                                    : (root.is-english ? "Camera preview off" : "Vista previa desactivada");
+                                                color: #94a3b8; font-size: 11px;
+                                                horizontal-alignment: center; wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.is-english ? "Camera & background preview" : "Vista previa de cámara y fondo";
+                                            color: UiSurface.text; font-size: 12.5px; font-weight: 700;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.call-bg-mode == 2 && root.call-bg-image-name != ""
+                                                ? ((root.is-english ? "Custom background: " : "Fondo personalizado: ") + root.call-bg-image-name)
+                                                : (root.is-english
+                                                    ? "Test your webcam, blur or custom background before starting a call."
+                                                    : "Prueba tu cámara, desenfoque o fondo personalizado antes de llamar.");
+                                            color: UiSurface.text-muted; font-size: 11px; wrap: word-wrap;
+                                        }
+                                        if root.call-preview-status != "": Text {
+                                            text: root.call-preview-status;
+                                            color: #f59e0b; font-size: 10.5px; wrap: word-wrap;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px; alignment: start;
+                                            Rectangle {
+                                                height: 30px; min-width: 128px; border-radius: 8px;
+                                                background: root.call-preview-active ? #dc2626 : #0284c7;
+                                                HorizontalLayout {
+                                                    padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: center;
+                                                    Text {
+                                                        text: root.call-preview-active ? FontAwesomeIcons.video-slash : FontAwesomeIcons.video;
+                                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                                        color: white; vertical-alignment: center;
+                                                    }
+                                                    Text {
+                                                        text: root.call-preview-active
+                                                            ? (root.is-english ? "Stop preview" : "Detener cámara")
+                                                            : (root.is-english ? "Test camera" : "Probar cámara");
+                                                        color: white; font-size: 11.5px; font-weight: 600;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-preview(); } }
+                                            }
+                                            SettingsButton {
+                                                width: 114px; height: 30px;
+                                                text: root.is-english ? "Refresh list" : "Actualizar";
+                                                clicked => { root.refresh-media-devices(); }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

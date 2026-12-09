@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <iostream>
@@ -30,6 +31,7 @@
 #include "session_ui_processes.h"
 #include "secure_text_input.h"
 #include "unattended_config.h"
+#include <fstream>
 #include "shared_identity.h"
 #include "rdp_session_handoff.h"
 
@@ -2274,6 +2276,55 @@ std::string CrossDeskServiceHost::HandleIpcCommand(const std::string& command,
     if (!ParseSecureTextInputCommand(command, request))
       return BuildErrorJson("invalid_text_input");
     return SendSecureDesktopTextInput(client_session_id, request.text);
+  }
+  constexpr const char* kPersonalPasswordPrefix = "set_personal_password:";
+  if (command.rfind(kPersonalPasswordPrefix, 0) == 0) {
+    const std::string pwd = command.substr(std::strlen(kPersonalPasswordPrefix));
+    const bool valid =
+        pwd.empty() ||
+        (pwd.size() >= 6 && pwd.size() <= 32 &&
+         std::all_of(pwd.begin(), pwd.end(), [](unsigned char ch) {
+           return ch >= 0x21 && ch <= 0x7E;
+         }));
+    if (!valid) return BuildErrorJson("invalid_personal_password");
+    // Require Administrator or active console session caller.
+    bool authorized = (client_session_id == WTSGetActiveConsoleSessionId());
+    if (!authorized && client_pipe != INVALID_HANDLE_VALUE &&
+        ImpersonateNamedPipeClient(client_pipe)) {
+      SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
+      PSID admin_sid = nullptr;
+      BOOL is_admin = FALSE;
+      if (AllocateAndInitializeSid(&nt_auth, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                   DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                   &admin_sid)) {
+        CheckTokenMembership(nullptr, admin_sid, &is_admin);
+        FreeSid(admin_sid);
+      }
+      RevertToSelf();
+      authorized = (is_admin != FALSE);
+    }
+    if (!authorized) return BuildErrorJson("admin_required");
+    if (!RepairUnattendedDirectory(true)) {
+      return BuildErrorJson("unattended_dir_unavailable");
+    }
+    const auto tmp_path = UnattendedDataPath() / L"pending_personal_password.tmp";
+    const auto dst_path = UnattendedDataPath() / L"pending_personal_password.json";
+    try {
+      std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+      if (!out.is_open()) return BuildErrorJson("write_failed");
+      out << Json{{"password", pwd}}.dump();
+      out.close();
+      if (!MoveFileExW(tmp_path.c_str(), dst_path.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp_path.c_str());
+        return BuildErrorJson("move_failed", GetLastError());
+      }
+    } catch (...) {
+      DeleteFileW(tmp_path.c_str());
+      return BuildErrorJson("write_exception");
+    }
+    LOG_INFO("Queued cross-session personal password update from session {}", client_session_id);
+    return Json{{"ok", true}, {"has_personal_password", !pwd.empty()}}.dump();
   }
   std::string normalized = ToLower(Trim(command));
   if (normalized == kRdpHandoffCommand) {

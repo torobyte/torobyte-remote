@@ -3463,19 +3463,24 @@ export component StreamWindow inherits Window {
                 sb-chat-scroll := ScrollView {
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
+                    viewport-width: self.visible-width;
                     VerticalLayout {
+                        width: sb-chat-scroll.visible-width;
                         padding: 12px; spacing: 10px; alignment: start;
                         if root.chat-messages.length == 0: VerticalLayout {
+                            vertical-stretch: 0;
                             padding-top: 24px; spacing: 10px; alignment: center;
-                            Rectangle {
-                                x: (parent.width - 52px) / 2;
-                                width: 52px; height: 52px; border-radius: 26px;
-                                background: #0d2240; border-width: 1px; border-color: #38bdf866;
-                                clip: true;
-                                Image {
-                                    width: parent.width; height: parent.height;
-                                    source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
-                                    image-fit: cover; image-rendering: smooth;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 52px; height: 52px; border-radius: 26px;
+                                    background: #0d2240; border-width: 1px; border-color: #38bdf866;
+                                    clip: true;
+                                    Image {
+                                        width: parent.width; height: parent.height;
+                                        source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                        image-fit: cover; image-rendering: smooth;
+                                    }
                                 }
                             }
                             Text {
@@ -3487,25 +3492,30 @@ export component StreamWindow inherits Window {
                             }
                         }
                         for item in root.chat-messages: HorizontalLayout {
+                            vertical-stretch: 0;
                             spacing: 8px;
-                            alignment: start;
-                            Rectangle {
-                                width: 30px; height: 30px; border-radius: 15px;
-                                background: item.from-local
-                                    ? @linear-gradient(135deg, #2563eb 0%, #0284c7 100%)
-                                    : #09172b;
-                                border-width: 1px;
-                                border-color: item.from-local ? #60a5fa88 : #38bdf888;
-                                clip: true;
-                                if item.from-local: Text {
-                                    text: FontAwesomeIcons.user;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
-                                    color: white; horizontal-alignment: center; vertical-alignment: center;
-                                }
-                                if !item.from-local: Image {
-                                    width: parent.width; height: parent.height;
-                                    source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
-                                    image-fit: cover; image-rendering: smooth;
+                            VerticalLayout {
+                                horizontal-stretch: 0;
+                                alignment: start;
+                                padding-top: 2px;
+                                Rectangle {
+                                    width: 30px; height: 30px; border-radius: 15px;
+                                    background: item.from-local
+                                        ? @linear-gradient(135deg, #2563eb 0%, #0284c7 100%)
+                                        : #09172b;
+                                    border-width: 1px;
+                                    border-color: item.from-local ? #60a5fa88 : #38bdf888;
+                                    clip: true;
+                                    if item.from-local: Text {
+                                        text: FontAwesomeIcons.user;
+                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                        color: white; horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                    if !item.from-local: Image {
+                                        width: parent.width; height: parent.height;
+                                        source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                        image-fit: cover; image-rendering: smooth;
+                                    }
                                 }
                             }
                             Rectangle {
@@ -3514,9 +3524,10 @@ export component StreamWindow inherits Window {
                                 background: item.from-local ? sb-local-bg : sb-remote-bg;
                                 border-width: 1px;
                                 border-color: item.from-local ? sb-local-border : sb-remote-border;
-                                height: sb-msg.preferred-height + 14px;
-                                sb-msg := VerticalLayout {
-                                    x: 10px; y: 7px; width: parent.width - 20px; spacing: 3px;
+                                VerticalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    padding-top: 7px; padding-bottom: 8px;
+                                    spacing: 3px;
                                     HorizontalLayout {
                                         spacing: 5px;
                                         Text {
@@ -3528,12 +3539,13 @@ export component StreamWindow inherits Window {
                                         }
                                         Text {
                                             text: item.timestamp; font-size: 9px; color: sb-muted-fg;
+                                            horizontal-stretch: 0;
                                             vertical-alignment: center;
                                         }
                                         if item.from-local: Text {
                                             text: FontAwesomeIcons.check-double;
                                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
-                                            color: #38bdf8; vertical-alignment: center;
+                                            color: #38bdf8; horizontal-stretch: 0; vertical-alignment: center;
                                         }
                                     }
                                     Text {

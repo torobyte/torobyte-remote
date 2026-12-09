@@ -40,6 +40,7 @@ class SupportCallManager {
   SupportCallManager& operator=(const SupportCallManager&) = delete;
 
   bool Start(bool enable_mic, bool enable_cam);
+  bool StartCameraPreview();
   void Stop();
 
   static std::vector<std::string> ListMicrophones();

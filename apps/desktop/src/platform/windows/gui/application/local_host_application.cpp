@@ -4,11 +4,14 @@
 #include <stream_names.h>
 #include <web_clipboard_protocol.h>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <string_view>
 #include <utility>
 
 #include "interactive_desktop.h"
 #include "service_host.h"
+#include "unattended_config.h"
 #include "signal_server_settings.h"
 #include "localization.h"
 #include "rd_log.h"
@@ -176,6 +179,32 @@ void GuiApplication::PollHostPresence(uint64_t now) {
 }
 
 void GuiApplication::TickLocalHost() {
+  if (unattended_host_ && IdConnectionsAllowed() && signal_connected_.load()) {
+    static uint64_t next_pwd_poll = 0;
+    const uint64_t now_ms = GetTickCount64();
+    if (now_ms >= next_pwd_poll) {
+      next_pwd_poll = now_ms + 500;
+      const auto req_path = UnattendedDataPath() / L"pending_personal_password.json";
+      std::error_code ec;
+      if (std::filesystem::is_regular_file(req_path, ec)) {
+        std::string content;
+        {
+          std::ifstream in(req_path, std::ios::binary);
+          if (in.is_open()) {
+            content.assign(std::istreambuf_iterator<char>(in),
+                           std::istreambuf_iterator<char>());
+          }
+        }
+        DeleteFileW(req_path.c_str());
+        const auto parsed = Json::parse(content, nullptr, false);
+        if (parsed.is_object() && parsed.contains("password") &&
+            parsed["password"].is_string()) {
+          LOG_INFO("Applying cross-session personal password update in unattended host");
+          RequestPersonalPasswordChange(parsed["password"].get<std::string>());
+        }
+      }
+    }
+  }
   if (!local_host_) return;
   const auto error = [this](const std::string& message) {
     if (unattended_host_) local_host_->Send({{"op", "error"}, {"message", message}});

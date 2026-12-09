@@ -304,7 +304,10 @@ int ConfigCenter::Load(LoadMode mode) {
     call_mic_device_ = ini_->GetValue(section_, "call_mic_device", "");
     call_speaker_device_ = ini_->GetValue(section_, "call_speaker_device", "");
     call_camera_device_ = ini_->GetValue(section_, "call_camera_device", "");
+    call_bg_image_path_ = ini_->GetValue(section_, "call_bg_image_path", "");
   }
+  call_bg_mode_.store(static_cast<int>(
+      std::clamp<long>(ini_->GetLongValue(section_, "call_bg_mode", 0), 0, 2)));
   autostart_bootstrap_applied_.store(
       ini_->GetBoolValue(section_, "autostart_bootstrap_applied", false));
   if (const char* favs = ini_->GetValue(section_, "favorite_device_ids", nullptr);
@@ -524,7 +527,9 @@ int ConfigCenter::Save() {
     ini_->SetValue(section_, "call_mic_device", call_mic_device_.c_str());
     ini_->SetValue(section_, "call_speaker_device", call_speaker_device_.c_str());
     ini_->SetValue(section_, "call_camera_device", call_camera_device_.c_str());
+    ini_->SetValue(section_, "call_bg_image_path", call_bg_image_path_.c_str());
   }
+  ini_->SetLongValue(section_, "call_bg_mode", call_bg_mode_.load());
   ini_->SetBoolValue(section_, "autostart_bootstrap_applied", autostart_bootstrap_applied_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
@@ -1039,6 +1044,25 @@ int ConfigCenter::SetCallCameraDevice(const std::string& name) {
   std::lock_guard<std::mutex> lock(media_devices_mutex_);
   call_camera_device_ = name;
   return 0;
+}
+
+int ConfigCenter::SetCallBgMode(int mode) {
+  const int clamped = std::clamp(mode, 0, 2);
+  if (StoreValues({{"call_bg_mode", std::to_string(clamped)}}) != 0) return -1;
+  call_bg_mode_.store(clamped);
+  return 0;
+}
+
+int ConfigCenter::SetCallBgImagePath(const std::string& path) {
+  if (StoreValues({{"call_bg_image_path", path}}) != 0) return -1;
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  call_bg_image_path_ = path;
+  return 0;
+}
+
+std::string ConfigCenter::GetCallBgImagePath() const {
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  return call_bg_image_path_;
 }
 
 std::string ConfigCenter::GetCallMicDevice() const {
