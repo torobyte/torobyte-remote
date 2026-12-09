@@ -150,10 +150,9 @@ class Snapshot:
     def state(self, component, check=True):
         if component in CLIENT_GROUPS:
             clients = {platform: self.state(platform, check=check) for platform in CLIENTS}
-            if len({data["version"] for data in clients.values()}) != 1:
-                versions = ", ".join(f"{platform}={data['version']}" for platform, data in clients.items())
-                raise ValueError(f"Client versions differ: {versions}; use set client X.Y.Z to synchronize them")
             return {"version": clients["desktop"]["version"],
+                    "desktop": clients["desktop"]["version"],
+                    "android": clients["android"]["version"],
                     **{f"{platform}_build": clients[platform]["build"] for platform in MOBILE}}
         result = {}
         for key, group in fields(self, component).items():
@@ -240,17 +239,19 @@ def update_component(snapshot, component, version, build=None):
 
 def update(snapshot, component, version, build=None,
            android_build=None, ios_build=None, harmony_build=None):
-    if component in CLIENT_GROUPS or component in CLIENTS:
-        if build is not None and component not in MOBILE:
+    if component in CLIENT_GROUPS:
+        if build is not None:
             raise ValueError("--build requires android, ios or harmony; use platform-specific build options with client")
-        if component not in CLIENT_GROUPS and any(value is not None for value in (android_build, ios_build, harmony_build)):
-            raise ValueError("Use client with --android-build/--ios-build/--harmony-build, or --build for the selected platform")
         builds = {"android": android_build, "ios": ios_build, "harmony": harmony_build}
-        if component in MOBILE:
-            builds[component] = build
         for platform in CLIENTS:
             update_component(snapshot, platform, version, builds.get(platform))
         snapshot.state("client")
+    elif component in CLIENTS:
+        if build is not None and component not in MOBILE:
+            raise ValueError("--build requires android, ios or harmony")
+        if any(value is not None for value in (android_build, ios_build, harmony_build)):
+            raise ValueError("Use --build for a single mobile platform, or client with --android-build/--ios-build/--harmony-build")
+        update_component(snapshot, component, version, build)
     else:
         if any(value is not None for value in (android_build, ios_build, harmony_build)):
             raise ValueError("Platform-specific build options are only available for client")
@@ -350,7 +351,7 @@ def main(argv=None, root=ROOT):
         update(snapshot, args.component, version, build,
                args.android_build, args.ios_build, args.harmony_build)
     snapshot.save(args.dry_run)
-    reported = "client" if (args.component in CLIENTS or args.component in CLIENT_GROUPS) and not build_only else args.component
+    reported = "client" if args.component in CLIENT_GROUPS and not build_only else args.component
     label = "cli/mcp/dsh" if reported in TOOLS else reported
     print(f"{'Preview' if args.dry_run else 'Current'} {label}: " + json.dumps(snapshot.state(reported)))
 

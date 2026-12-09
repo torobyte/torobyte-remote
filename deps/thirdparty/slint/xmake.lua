@@ -83,6 +83,10 @@ package("slint")
         add_configs("rust_target", {default = "i686-pc-windows-msvc", type = "string", readonly = true})
         add_deps("rust 1.95.0", {host = true, private = true, system = false,
             configs = {std_target = "i686-pc-windows-msvc"}})
+    elseif is_plat("macosx") and is_arch("x86_64") and os.arch() ~= "x86_64" then
+        add_configs("rust_target", {default = "x86_64-apple-darwin", type = "string", readonly = true})
+        add_deps("rust 1.95.0", {host = true, private = true, system = false,
+            configs = {std_target = "x86_64-apple-darwin"}})
     else
         add_deps("rust 1.95.0", {host = true, private = true, system = false})
     end
@@ -174,6 +178,14 @@ package("slint")
             envs = cmake.buildenvs(package)
             envs.CARGO_PROFILE_RELEASE_STRIP = "none"
             envs.CARGO_PROFILE_DEV_STRIP = "none"
+            if package:config("rust_target") then
+                local rust = package:dep("rust")
+                table.insert(configs, "-DRust_RESOLVE_RUSTUP_TOOLCHAINS=OFF")
+                table.insert(configs, "-DRust_COMPILER=" .. rust:installdir("bin/rustc"))
+                table.insert(configs, "-DRust_CARGO=" .. rust:installdir("bin/cargo"))
+                table.insert(configs, "-DRust_CARGO_TARGET=" .. package:config("rust_target"))
+                table.insert(configs, "-DCMAKE_OSX_ARCHITECTURES=" .. package:arch())
+            end
         end
         cmake.install(package, configs, {envs = envs})
     end)

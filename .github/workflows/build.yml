@@ -6,6 +6,8 @@ on:
       - main
     tags:
       - "v*"
+      - "desktop-v*"
+      - "android-v*"
   workflow_dispatch:
     inputs:
       desktop_version:
@@ -70,9 +72,11 @@ jobs:
       has_android: ${{ steps.matrix.outputs.has_android }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Check shared client version
-        run: python3 scripts/version.py check client
+      - name: Check component versions
+        run: python3 scripts/version.py check
 
       - name: Verify localization catalog sync
         run: python3 localization/generate.py --check
@@ -89,14 +93,65 @@ jobs:
           IN_ANDROID: ${{ inputs.build_android }}
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, subprocess
 
           ref = os.environ.get("GITHUB_REF", "")
+          ref_name = ref.split("/", 2)[-1] if ref.startswith("refs/tags/") else ""
           event = os.environ.get("EVENT_NAME", "")
-          is_tag = ref.startswith("refs/tags/v")
+          is_desktop_tag = ref_name.startswith("desktop-v")
+          is_android_tag = ref_name.startswith("android-v")
+          is_v_tag = ref_name.startswith("v")
 
-          if is_tag:
-              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = want_android = True
+          def changed_files_since(base_ref):
+              if not base_ref:
+                  return []
+              try:
+                  out = subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{base_ref}..HEAD"],
+                      text=True, stderr=subprocess.DEVNULL,
+                  )
+                  return [line.strip() for line in out.splitlines() if line.strip()]
+              except Exception:
+                  return []
+
+          def previous_release_tag():
+              try:
+                  tags = subprocess.check_output(
+                      ["git", "tag", "--sort=-creatordate", "--merged", "HEAD"],
+                      text=True, stderr=subprocess.DEVNULL,
+                  ).splitlines()
+                  for t in tags:
+                      t = t.strip()
+                      if not t or t == ref_name:
+                          continue
+                      if t.startswith(("v", "desktop-v", "android-v")):
+                          return t
+              except Exception:
+                  pass
+              return ""
+
+          if is_android_tag:
+              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = False
+              want_android = True
+          elif is_desktop_tag:
+              want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = True
+              want_android = False
+          elif is_v_tag:
+              prev = previous_release_tag()
+              files = changed_files_since(prev)
+              if not files:
+                  want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = True
+                  want_android = True
+              else:
+                  android_changed = any(f.startswith("apps/android/") for f in files)
+                  desktop_changed = any(
+                      f.startswith(("apps/desktop/", "deps/", "localization/", "xmake.lua"))
+                      for f in files
+                  )
+                  if not desktop_changed and not android_changed:
+                      desktop_changed = True
+                  want_mac_arm64 = want_mac_x64 = want_win_x64 = want_win_x86 = desktop_changed
+                  want_android = android_changed
           elif event == "workflow_dispatch":
               want_mac_arm64 = os.environ.get("IN_MAC_ARM64") == "true"
               want_mac_x64 = os.environ.get("IN_MAC_X64") == "true"
@@ -104,12 +159,18 @@ jobs:
               want_win_x86 = os.environ.get("IN_WIN_X86") == "true"
               want_android = os.environ.get("IN_ANDROID") == "true"
           else:
-              # Fast branch builds: Apple Silicon + Windows 64-bit + Android arm64
-              want_mac_arm64 = True
+              # Fast branch builds: build only the platform(s) touched in the latest commit.
+              files = changed_files_since("HEAD~1")
+              android_changed = any(f.startswith("apps/android/") for f in files)
+              desktop_changed = any(
+                  f.startswith(("apps/desktop/", "deps/", "localization/", "xmake.lua"))
+                  for f in files
+              )
+              want_mac_arm64 = desktop_changed
               want_mac_x64 = False
-              want_win_x64 = True
+              want_win_x64 = desktop_changed
               want_win_x86 = False
-              want_android = True
+              want_android = android_changed
 
           mac = []
           if want_mac_arm64:
@@ -125,9 +186,9 @@ jobs:
               mac.append({
                   "arch": "x64",
                   "binary_arch": "x86_64",
-                  "runner": "macos-15-intel",
+                  "runner": "macos-15",
                   "min_version": "10.15",
-                  "cache_key": "intel-macos15-min1015",
+                  "cache_key": "x64-cross-macos15-min1015",
                   "package_script": "./apps/desktop/scripts/macos/pkg_x64.sh",
               })
 
@@ -155,6 +216,8 @@ jobs:
           PATCH_NUMBER: ${{ inputs.patch || '0' }}
         run: |
           VERSION_REF="${GITHUB_REF##*/}"
+          VERSION_REF="${VERSION_REF#desktop-}"
+          VERSION_REF="${VERSION_REF#android-}"
           if [[ "${GITHUB_REF}" == refs/heads/* ]]; then
             VERSION_REF="${CROSSDESK_DESKTOP_VERSION:-$(python3 scripts/version.py show desktop --field version)}"
             if [[ ! "${VERSION_REF}" =~ ^v?[0-9]+(\.[0-9]+){1,3}$ ]]; then
@@ -250,7 +313,7 @@ jobs:
           path: |
             ~/.xmake/packages
             ~/Library/Caches/ccache
-          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/thirdparty/**/*.lua') }}"
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/platform.lua', 'apps/desktop/xmake/targets.lua', 'deps/thirdparty/**/*.lua') }}"
           restore-keys: |
             ${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-
 
@@ -300,7 +363,7 @@ jobs:
 
       - name: Build Torobyte Remote
         run: |
-          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
+          xmake f -p macosx -a ${{ matrix.binary_arch }} --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
           xmake b -vy crossdesk
 
       - name: Import Developer ID certificates and notarization credentials
@@ -360,7 +423,7 @@ jobs:
 
       - name: Build and package Torobyte Remote Host (.pkg)
         run: |
-          xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false --TOROBYTE_HOST_ONLY=true -vyD
+          xmake f -p macosx -a ${{ matrix.binary_arch }} --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false --TOROBYTE_HOST_ONLY=true -vyD
           xmake b -vy crossdesk
           TOROBYTE_HOST_ONLY=true ${{ matrix.package_script }} ${VERSION_NUM}
 
@@ -413,7 +476,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: D:\xmake_global\.xmake\packages
-          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/**/*.lua', 'deps/thirdparty/**/*.lua') }}"
+          key: "${{ runner.os }}-xmake-deps-${{ matrix.cache }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/platform.lua', 'apps/desktop/xmake/targets.lua', 'deps/thirdparty/**/*.lua') }}"
           restore-keys: |
             ${{ runner.os }}-xmake-deps-${{ matrix.cache }}-
 
@@ -569,7 +632,7 @@ jobs:
 
       - name: Build Android Release APK
         env:
-          CROSSDESK_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && 'YES' || 'NO' }}
+          CROSSDESK_RELEASE_BUILD: ${{ (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/android-v')) && 'YES' || 'NO' }}
         working-directory: apps/android
         run: |
           chmod +x gradlew
@@ -635,7 +698,13 @@ jobs:
 
   release:
     name: Publicar Release en GitHub
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/android-v')) &&
+      needs.prepare-version.result == 'success' &&
+      !contains(fromJson('["failure","cancelled"]'), needs.build-macos.result) &&
+      !contains(fromJson('["failure","cancelled"]'), needs.build-windows.result) &&
+      !contains(fromJson('["failure","cancelled"]'), needs.build-android.result)
     needs: [prepare-version, build-macos, build-windows, build-android]
     runs-on: ubuntu-24.04
     steps:

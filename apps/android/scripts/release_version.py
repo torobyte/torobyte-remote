@@ -39,7 +39,7 @@ def resolve_version(version_name, version_code, tag="", patch="0", today=None):
     if patch != "0":
         version_name = f"{version_name}-{patch}"
     artifact_version = f"v{version_name}-{build_date}"
-    if tag.startswith("android-v") and tag.removeprefix("android-") != artifact_version:
+    if tag.startswith("android-v") and re.search(r"-[0-9]{8}$", tag) and tag.removeprefix("android-") != artifact_version:
         raise ValueError(f"Android source tag does not match the artifact version: {tag} vs {artifact_version}")
     return {"ANDROID_VERSION_NAME": version_name, "ANDROID_VERSION_CODE": str(int(version_code)),
             "ANDROID_ARTIFACT_VERSION": artifact_version}
