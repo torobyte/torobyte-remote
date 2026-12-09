@@ -35,6 +35,7 @@ enum HomeDestination: Hashable {
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: RemoteSessionModel
+    @ObservedObject var account: TorobyteAccountStore
 
     var body: some View {
         Group {
@@ -42,26 +43,33 @@ struct ContentView: View {
                 RemoteSessionView(session: session)
                     .transition(.opacity)
             } else {
-                NavigationStack {
-                    ConnectionHomeView(session: session)
-                        .navigationTitle("")
-                        .navigationBarTitleDisplayMode(.inline)
-                        // Keep inbox and detail in the same value-based stack.
-                        // Mixing an isPresented inbox with a value-based detail
-                        // can reinsert the inbox above the detail on updates.
-                        .navigationDestination(for: HomeDestination.self) { destination in
-                            switch destination {
-                            case .settings:
-                                ServerSettingsView(session: session)
-                            case .announcements:
-                                AnnouncementInboxView(session: session, inbox: session.announcements)
-                            case .announcement(let selection):
-                                AnnouncementDetailView(inbox: session.announcements, selection: selection)
-                            }
+                TabView {
+                    TorobyteDevicesView(session: session, account: account)
+                        .tabItem {
+                            Label("Equipos", systemImage: "desktopcomputer")
                         }
+                    NavigationStack {
+                        ConnectionHomeView(session: session)
+                            .navigationTitle("")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .navigationDestination(for: HomeDestination.self) { destination in
+                                switch destination {
+                                case .settings:
+                                    ServerSettingsView(session: session)
+                                case .announcements:
+                                    AnnouncementInboxView(session: session, inbox: session.announcements)
+                                case .announcement(let selection):
+                                    AnnouncementDetailView(inbox: session.announcements, selection: selection)
+                                }
+                            }
+                    }
+                    .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
+                    .toolbarBackground(.visible, for: .navigationBar)
+                    .tabItem {
+                        Label("Conexión rápida", systemImage: "link")
+                    }
                 }
-                .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
+                .tint(Color(red: 0.01, green: 0.52, blue: 0.78))
                 .transition(.opacity)
             }
         }
@@ -395,13 +403,6 @@ private struct ConnectionHomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(NSLocalizedString("打开隐私政策", comment: ""))
             }
-        }
-        ToolbarItem(placement: announcementPlacement) {
-            NavigationLink(value: HomeDestination.announcements) {
-                AnnouncementBadge(inbox: session.announcements)
-            }
-            .foregroundStyle(.primary)
-            .disabled(session.isConnecting)
         }
         ToolbarItem(placement: .navigationBarTrailing) {
             NavigationLink(value: HomeDestination.settings) {
@@ -1219,54 +1220,7 @@ private struct ServerSettingsView: View {
     @ViewBuilder private var applicationSettings: some View {
         Section {
             Toggle(NSLocalizedString("切换应用时进入画中画", comment: ""), isOn: $pictureInPicture.automaticStartEnabled)
-        }
-        Section {
-            DisclosureGroup(isExpanded: $serverConfigurationExpanded) {
-                Toggle(NSLocalizedString("使用自定义服务器", comment: ""), isOn: $usesCustomServer)
-                if usesCustomServer {
-                    LabeledContent(NSLocalizedString("地址", comment: "")) {
-                        TextField(NSLocalizedString("填写服务器地址", comment: ""), text: $customServerHost)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .multilineTextAlignment(.trailing)
-                            .focused($focusedServerField, equals: .host)
-                            .submitLabel(.next)
-                            .onSubmit { focusedServerField = .port }
-                            .accessibilityLabel(NSLocalizedString("服务器地址", comment: ""))
-                    }
-                    LabeledContent(NSLocalizedString("端口", comment: "")) {
-                        TextField(NSLocalizedString("填写端口", comment: ""), text: $customServerPort)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .focused($focusedServerField, equals: .port)
-                            .accessibilityLabel(NSLocalizedString("服务器端口", comment: ""))
-                    }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(NSLocalizedString("HTTP 代理", comment: ""))
-                    TextField(NSLocalizedString("proxy:8080（留空直连）", comment: ""), text: $proxyAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($focusedServerField, equals: .proxy)
-                        .submitLabel(.done)
-                        .onSubmit { focusedServerField = nil }
-                        .accessibilityLabel(NSLocalizedString("HTTP 代理", comment: ""))
-                }
-            } label: {
-                HStack {
-                    Text(NSLocalizedString("服务器", comment: ""))
-                    Spacer()
-                    Text(usesCustomServer ? NSLocalizedString("自定义", comment: "") : NSLocalizedString("默认", comment: ""))
-                        .foregroundStyle(.secondary)
-                }
-            }
         } footer: {
-            if let serverConfigurationError {
-                Text(serverConfigurationError)
-                    .foregroundStyle(.red)
-            }
             if let warning = session.identityStorageWarning {
                 Text(warning)
                     .foregroundStyle(.orange)
@@ -1277,7 +1231,7 @@ private struct ServerSettingsView: View {
                      : String(format: NSLocalizedString("本机 ID  %1$@", comment: ""), String(describing: session.localIdentity)))
                     .monospacedDigit()
                     .textSelection(.enabled)
-                Text(NSLocalizedString("本设备仅作为控制端使用，无访问密码", comment: ""))
+                Text("Torobyte Remoto · Conexión cifrada de extremo a extremo (DTLS-SRTP)")
             }
             .font(.caption2)
             .foregroundStyle(.secondary)

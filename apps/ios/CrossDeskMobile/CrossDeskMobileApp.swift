@@ -58,10 +58,14 @@ enum AppOrientation {
 struct CrossDeskMobileApp: App {
     @UIApplicationDelegateAdaptor(CrossDeskAppDelegate.self) private var appDelegate
     @StateObject private var session = RemoteSessionModel()
+    @StateObject private var accountStore = TorobyteAccountStore()
 
     var body: some Scene {
         WindowGroup {
-            ContentView(session: session)
+            ContentView(session: session, account: accountStore)
+                .onAppear {
+                    session.accountStore = accountStore
+                }
         }
     }
 }

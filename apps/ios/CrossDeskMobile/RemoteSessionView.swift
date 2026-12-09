@@ -536,6 +536,7 @@ struct RemoteSessionView: View {
                             columnCount: menuColumns,
                             gameActive: gameActive,
                             toggleViewOnly: {
+                                guard !session.lockedViewOnly else { return }
                                 mouseInput.releaseAll()
                                 keyboardInputVisible = false
                                 session.viewOnly.toggle()
@@ -1674,6 +1675,9 @@ private struct FloatingSessionMenu: View {
                                               selected: session.viewOnly, action: toggleViewOnly)
                     }
                     if session.isConnected && !session.viewOnly {
+                        FloatingControlButton(title: "Ctrl+Alt+Supr",
+                                              symbol: "key.fill",
+                                              action: { session.sendCtrlAltDel() })
                         FloatingControlButton(title: gameActive ? NSLocalizedString("退出游戏模式", comment: "") : NSLocalizedString("游戏模式", comment: ""),
                                               symbol: "gamecontroller", selected: gameActive, action: toggleGame)
                         if gameActive {

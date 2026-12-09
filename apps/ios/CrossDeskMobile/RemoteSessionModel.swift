@@ -384,7 +384,7 @@ struct SignalServerConfiguration: Equatable {
     var historyEndpoint: String { CrossDeskRTCBridge.historyEndpoint(host, port: signalPort) }
     var history: ConnectionHistory { ConnectionHistory(endpoint: historyEndpoint) }
 
-    static let official = Self(host: "api.crossdesk.cn", signalPort: 9099)
+    static let official = Self(host: "remoto.torobyte.com", signalPort: 9099)
     private static let customServerKey = "crossdesk.mobile.custom-signal-server"
 
     static func loadCustom() -> Self? {
@@ -500,8 +500,19 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var displaySizes: [CGSize] = []
     @Published var selectedDisplay = 0
     @Published var viewOnly = false {
-        didSet { bridge.viewOnly = viewOnly }
+        didSet {
+            if lockedViewOnly && !viewOnly {
+                viewOnly = true
+                return
+            }
+            bridge.viewOnly = viewOnly
+        }
     }
+    @Published var lockedViewOnly = false
+    private var requestedViewOnlyOnConnect = false
+    private var activeReportSessionUID: String?
+    private var activeReportStartDate: Date?
+    var accountStore: TorobyteAccountStore?
     @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
     @Published private(set) var keyboardInputStatus = ""
@@ -807,6 +818,25 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         return nil
     }
 
+    func connectFromAccount(deviceID: String, password: String,
+                            forceViewOnly: Bool = false) {
+        guard canStartConnection else { return }
+        let digits = deviceID.filter(\.isNumber)
+        guard digits.count == 9 else { return }
+        remoteID = digits
+        requestedViewOnlyOnConnect = forceViewOnly || (accountStore?.isViewerRole == true)
+        lockedViewOnly = (accountStore?.isViewerRole == true)
+        connect(password: password, rememberPassword: false, saved: !password.isEmpty)
+    }
+
+    func sendCtrlAltDel() {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        let sas = RemoteShortcut(id: "sas", name: "Ctrl + Alt + Supr",
+                                 platform: "windows", group: "system",
+                                 key: 46, modifiers: [17, 18], service: true)
+        sendShortcut(sas)
+    }
+
     func connect(password: String, rememberPassword: Bool, saved: Bool = false, replacement: String? = nil) {
         guard canStartConnection else { return }
         guard let target = connectionTarget(remoteID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
@@ -845,7 +875,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         networkStatistics = RemoteNetworkStatistics()
         resetRemoteHostInfo()
         cancelVideoRecovery()
-        viewOnly = false
+        lockedViewOnly = (accountStore?.isViewerRole == true)
+        viewOnly = lockedViewOnly || requestedViewOnlyOnConnect
+        requestedViewOnlyOnConnect = false
         let key = profileKey(for: identifier)
         let device = devicePreferences(for: key)
         activeProfileKey = device == nil ? nil : key
@@ -949,6 +981,15 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        if let uid = activeReportSessionUID {
+            let secs = activeReportStartDate.map { max(1, Int(Date().timeIntervalSince($0))) } ?? 1
+            activeReportSessionUID = nil
+            activeReportStartDate = nil
+            let store = accountStore
+            Task { @MainActor in
+                store?.reportSessionEnd(uid: uid, durationSeconds: secs)
+            }
+        }
         pictureInPicture.endSession()
         clipboardStatus = ""
         controlStatus = ""
@@ -1247,6 +1288,16 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private func recordSuccessfulConnectionIfNeeded() {
         guard activeHistory == history, !connectionRecorded, !activeRemoteID.isEmpty else { return }
         connectionRecorded = true
+        if activeReportSessionUID == nil, let store = accountStore {
+            let devId = activeRemoteID
+            let vo = viewOnly
+            activeReportStartDate = Date()
+            Task { @MainActor [weak self] in
+                if let uid = await store.reportSessionStart(deviceID: devId, viewOnly: vo) {
+                    self?.activeReportSessionUID = uid
+                }
+            }
+        }
 
         let previous = recentConnections.first { $0.remoteID == activeRemoteID }
         let oldAccount = credentialAccount(for: activeRemoteID)
