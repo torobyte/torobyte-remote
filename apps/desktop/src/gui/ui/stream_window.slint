@@ -620,7 +620,7 @@ export component StreamWindow inherits Window {
     out property <length> video-area-width: video.width;
     out property <length> video-area-height: video.height;
     in-out property <bool> chat-sidebar-open: false;
-    out property <length> chat-sidebar-inset: root.chat-sidebar-open ? min(304px, max(0px, root.width - 360px)) : 0px;
+    out property <length> chat-sidebar-inset: root.chat-sidebar-open ? min(326px, max(0px, root.width - 360px)) : 0px;
     in property <bool> window-active: true;
     in property <bool> window-maximized: false;
     out property <bool> video-input-focused: input-focus.has-focus;
@@ -3158,13 +3158,29 @@ export component StreamWindow inherits Window {
             }
         }
 
-        // Always-visible right-hand lateral sidebar for Technician Chat + Voice/Webcam Call
+        // Redesigned right-hand lateral sidebar for Technician Chat + Voice/Webcam Call
         if root.chat-sidebar-inset > 0px: Rectangle {
             x: parent.width - root.chat-sidebar-inset;
             y: 0px;
             width: root.chat-sidebar-inset;
             height: parent.height;
-            background: UiSurface.surface;
+            property <color> sb-bg: UiSurface.dark-mode ? #0b1526 : #f4f7fb;
+            property <color> sb-bar-bg: UiSurface.dark-mode ? #08101e : #ffffff;
+            property <color> sb-bar-border: UiSurface.dark-mode ? #1d314d : #dbe4f0;
+            property <color> sb-local-bg: UiSurface.dark-mode ? #0d2b5b : #e6f2ff;
+            property <color> sb-local-border: UiSurface.dark-mode ? #2563eb : #60a5fa;
+            property <color> sb-remote-bg: UiSurface.dark-mode ? #162338 : #ffffff;
+            property <color> sb-remote-border: UiSurface.dark-mode ? #2a3e5c : #d1dce9;
+            property <color> sb-btn-bg: UiSurface.dark-mode ? #122138 : #edf2f8;
+            property <color> sb-btn-hover: UiSurface.dark-mode ? #1c3152 : #e0e9f5;
+            property <color> sb-btn-border: UiSurface.dark-mode ? #263c5a : #cbd5e1;
+            property <color> sb-input-bg: UiSurface.dark-mode ? #0f1c30 : #f8fafc;
+            property <color> sb-title-fg: UiSurface.dark-mode ? #f8fafc : #0f172a;
+            property <color> sb-body-fg: UiSurface.dark-mode ? #f1f5f9 : #0f172a;
+            property <color> sb-muted-fg: UiSurface.dark-mode ? #94a3b8 : #64748b;
+            property <bool> sb-emoji-open: false;
+
+            background: sb-bg;
             clip: true;
             z: 18;
             property <int> scroll-trigger: root.chat-scroll-seq;
@@ -3183,9 +3199,9 @@ export component StreamWindow inherits Window {
                 mouse-cursor: default;
                 scroll-event(event) => { accept }
             }
-            SurfaceSeparator {
+            Rectangle {
                 x: 0px; y: 0px; width: 1px; height: parent.height;
-                vertical: true; outline-color: UiSurface.separator;
+                background: sb-bar-border;
             }
             VerticalLayout {
                 x: 1px; y: 0px;
@@ -3193,40 +3209,49 @@ export component StreamWindow inherits Window {
                 height: parent.height;
                 padding: 0px; spacing: 0px;
 
-                // Sidebar header with Voice & Video Call triggers
+                // Branded sidebar header with circular Voice, Video & Collapse buttons
                 Rectangle {
-                    height: 46px;
+                    height: 58px;
                     vertical-stretch: 0;
-                    background: UiSurface.surface-alt;
+                    background: sb-bar-bg;
                     clip: true;
                     HorizontalLayout {
                         width: parent.width; height: parent.height;
-                        padding-left: 12px; padding-right: 8px; spacing: 6px;
+                        padding-left: 14px; padding-right: 10px; spacing: 8px;
                         VerticalLayout {
-                            horizontal-stretch: 1; alignment: center; spacing: 1px;
+                            horizontal-stretch: 1; alignment: center; spacing: 3px;
                             Text {
-                                text: root.is-english ? "Support Chat" : "Chat y Asistencia";
-                                color: UiSurface.text; font-size: 13px; font-weight: 700;
+                                text: root.is-english ? "Support Chat" : "Chat y asistencia";
+                                color: sb-title-fg; font-size: 14px; font-weight: 700;
                                 overflow: elide;
                             }
-                            Text {
-                                text: root.call-state == 2
-                                    ? (root.is-english ? "Call active" : "Llamada activa")
-                                    : root.call-state == 1
-                                        ? (root.is-english ? "Incoming call..." : "Llamada entrante...")
-                                        : (root.is-english ? "Live with remote user" : "En vivo con el usuario remoto");
-                                color: root.call-state == 2 ? UiSurface.success-text : UiSurface.text-muted;
-                                font-size: 10px; overflow: elide;
+                            HorizontalLayout {
+                                spacing: 6px; alignment: start;
+                                Rectangle {
+                                    y: (parent.height - 8px) / 2;
+                                    width: 8px; height: 8px; border-radius: 4px;
+                                    background: root.call-state == 1 ? #f59e0b : #22c55e;
+                                }
+                                Text {
+                                    text: root.call-state == 2
+                                        ? (root.is-english ? "Call active" : "En llamada de asistencia")
+                                        : root.call-state == 1
+                                            ? (root.is-english ? "Incoming call..." : "Llamada entrante...")
+                                            : (root.is-english ? "Live with remote user" : "En vivo con el usuario remoto");
+                                    color: sb-muted-fg;
+                                    font-size: 11px; overflow: elide;
+                                }
                             }
                         }
                         if root.call-state == 0: Rectangle {
-                            y: (parent.height - 28px) / 2;
-                            width: 28px; height: 28px; border-radius: 14px;
-                            background: sb-v-touch.pressed ? ControlStyle.selected-pressed : sb-v-touch.has-hover ? ControlStyle.selected-hover : UiSurface.info-bg;
+                            y: (parent.height - 34px) / 2;
+                            width: 34px; height: 34px; border-radius: 17px;
+                            background: sb-v-touch.pressed ? #0284c7 : sb-v-touch.has-hover ? sb-btn-hover : sb-btn-bg;
+                            border-width: 1px; border-color: sb-btn-border;
                             Text {
                                 text: FontAwesomeIcons.phone;
-                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
-                                color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: sb-title-fg; horizontal-alignment: center; vertical-alignment: center;
                             }
                             sb-v-touch := TouchArea {
                                 width: parent.width; height: parent.height;
@@ -3235,13 +3260,14 @@ export component StreamWindow inherits Window {
                             }
                         }
                         if root.call-state == 0: Rectangle {
-                            y: (parent.height - 28px) / 2;
-                            width: 28px; height: 28px; border-radius: 14px;
-                            background: sb-c-touch.pressed ? ControlStyle.selected-pressed : sb-c-touch.has-hover ? ControlStyle.selected-hover : UiSurface.info-bg;
+                            y: (parent.height - 34px) / 2;
+                            width: 34px; height: 34px; border-radius: 17px;
+                            background: sb-c-touch.pressed ? #0284c7 : sb-c-touch.has-hover ? sb-btn-hover : sb-btn-bg;
+                            border-width: 1px; border-color: sb-btn-border;
                             Text {
                                 text: FontAwesomeIcons.video;
-                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
-                                color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: sb-title-fg; horizontal-alignment: center; vertical-alignment: center;
                             }
                             sb-c-touch := TouchArea {
                                 width: parent.width; height: parent.height;
@@ -3249,22 +3275,30 @@ export component StreamWindow inherits Window {
                                 clicked => { root.start-video-call(); }
                             }
                         }
-                        IconButton {
-                            y: (parent.height - 28px) / 2;
-                            width: 28px; height: 28px;
-                            icon: FontAwesomeIcons.angle-right; icon-size: 13px;
-                            tooltip: root.is-english ? "Hide sidebar" : "Ocultar panel lateral";
-                            clicked => { root.chat-sidebar-open = false; }
+                        Rectangle {
+                            y: (parent.height - 30px) / 2;
+                            width: 26px; height: 30px; border-radius: 7px;
+                            background: sb-hide-ta.has-hover ? sb-btn-hover : transparent;
+                            Text {
+                                text: FontAwesomeIcons.angle-right;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                color: sb-muted-fg; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-hide-ta := TouchArea {
+                                width: parent.width; height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.chat-sidebar-open = false; }
+                            }
                         }
                     }
                 }
-                SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
+                Rectangle { height: 1px; vertical-stretch: 0; background: sb-bar-border; }
 
                 // Incoming call banner (if remote user calls technician)
                 if root.call-state == 1: Rectangle {
-                    height: max(68px, sb-inc-col.preferred-height + 16px);
+                    height: max(72px, sb-inc-col.preferred-height + 16px);
                     vertical-stretch: 0;
-                    background: UiSurface.info-bg;
+                    background: UiSurface.dark-mode ? #0d264d : #e0f2fe;
                     clip: true;
                     sb-inc-col := VerticalLayout {
                         x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; spacing: 8px;
@@ -3272,26 +3306,26 @@ export component StreamWindow inherits Window {
                             text: root.call-incoming-video
                                 ? (root.is-english ? "Remote user is starting a video call" : "El usuario remoto inicia una videollamada")
                                 : (root.is-english ? "Remote user is calling (voice)" : "El usuario remoto te llama por voz");
-                            color: UiSurface.info-text; font-size: 11px; font-weight: 700;
+                            color: UiSurface.dark-mode ? #bae6fd : #0369a1; font-size: 11px; font-weight: 700;
                             horizontal-alignment: center; wrap: word-wrap;
                         }
                         HorizontalLayout {
                             height: 28px;
                             spacing: 6px; alignment: center;
                             Rectangle {
-                                height: 28px; min-width: 72px; border-radius: 6px;
+                                height: 28px; min-width: 72px; border-radius: 7px;
                                 background: #16a34a;
                                 Text { text: root.is-english ? "Voice" : "Voz"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                                 TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(false); } }
                             }
                             Rectangle {
-                                height: 28px; min-width: 84px; border-radius: 6px;
+                                height: 28px; min-width: 84px; border-radius: 7px;
                                 background: #2563eb;
                                 Text { text: root.is-english ? "Camera" : "Con cámara"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                                 TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(true); } }
                             }
                             Rectangle {
-                                height: 28px; min-width: 64px; border-radius: 6px;
+                                height: 28px; min-width: 64px; border-radius: 7px;
                                 background: #dc2626;
                                 Text { text: root.is-english ? "End" : "Colgar"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                                 TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
@@ -3304,7 +3338,7 @@ export component StreamWindow inherits Window {
                 if root.call-state == 2: Rectangle {
                     height: (root.call-has-remote-video || root.call-has-local-video ? 186px : 56px) + (root.call-cam-enabled ? 32px : 0px);
                     vertical-stretch: 0;
-                    background: #0b1220;
+                    background: #070e1c;
                     clip: true;
                     VerticalLayout {
                         x: 0px; y: 0px;
@@ -3313,8 +3347,9 @@ export component StreamWindow inherits Window {
                         padding: 8px; spacing: 6px;
                         if root.call-has-remote-video || root.call-has-local-video: Rectangle {
                             vertical-stretch: 1;
-                            border-radius: 8px;
+                            border-radius: 10px;
                             background: #020617;
+                            border-width: 1px; border-color: #1e3a5f;
                             clip: true;
                             if root.call-has-remote-video: Image {
                                 width: parent.width; height: parent.height;
@@ -3342,7 +3377,8 @@ export component StreamWindow inherits Window {
                             height: 36px; vertical-stretch: 0; spacing: 10px; alignment: center;
                             Rectangle {
                                 width: 34px; height: 34px; border-radius: 17px;
-                                background: root.call-mic-enabled ? #334155 : #dc2626;
+                                background: root.call-mic-enabled ? #1e293b : #dc2626;
+                                border-width: 1px; border-color: root.call-mic-enabled ? #334155 : #ef4444;
                                 Text {
                                     text: root.call-mic-enabled ? FontAwesomeIcons.microphone : FontAwesomeIcons.microphone-slash;
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
@@ -3352,7 +3388,8 @@ export component StreamWindow inherits Window {
                             }
                             Rectangle {
                                 width: 34px; height: 34px; border-radius: 17px;
-                                background: root.call-cam-enabled ? #2563eb : #334155;
+                                background: root.call-cam-enabled ? #2563eb : #1e293b;
+                                border-width: 1px; border-color: root.call-cam-enabled ? #60a5fa : #334155;
                                 Text {
                                     text: root.call-cam-enabled ? FontAwesomeIcons.video : FontAwesomeIcons.video-slash;
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
@@ -3378,7 +3415,7 @@ export component StreamWindow inherits Window {
                                 background: root.call-bg-mode == 0 ? #0284c7 : #1e293b;
                                 border-width: 1px; border-color: root.call-bg-mode == 0 ? #38bdf8 : #334155;
                                 Text {
-                                    text: root.is-english ? "Normal" : "Normal";
+                                    text: "Normal";
                                     color: white; font-size: 10px; font-weight: 600;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
@@ -3413,94 +3450,224 @@ export component StreamWindow inherits Window {
                 if root.call-status-text != "": Rectangle {
                     height: 22px;
                     vertical-stretch: 0;
-                    background: UiSurface.surface-subtle;
+                    background: sb-bar-bg;
                     clip: true;
                     Text {
                         x: 10px; width: parent.width - 20px; height: parent.height;
-                        text: root.call-status-text; color: UiSurface.text-muted; font-size: 10px;
+                        text: root.call-status-text; color: sb-muted-fg; font-size: 10px;
                         vertical-alignment: center; overflow: elide;
                     }
                 }
 
-                // Chat message feed
+                // Chat message feed with Torobyte avatars & double-check bubbles
                 sb-chat-scroll := ScrollView {
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
                     VerticalLayout {
-                        padding: 10px; spacing: 8px; alignment: start;
-                        if root.chat-messages.length == 0: Text {
-                            text: root.is-english
-                                ? "Write a message or start a voice/video call with the remote user."
-                                : "Escribe un mensaje o inicia una llamada de voz o cámara con el usuario remoto.";
-                            color: UiSurface.text-muted; font-size: 11px; wrap: word-wrap;
-                            horizontal-alignment: center;
-                        }
-                        for item in root.chat-messages: Rectangle {
-                            border-radius: 8px;
-                            background: item.from-local ? UiSurface.info-bg : UiSurface.surface-subtle;
-                            border-width: 1px;
-                            border-color: item.from-local ? UiSurface.info-border : UiSurface.edge;
-                            height: sb-msg.preferred-height + 12px;
-                            sb-msg := VerticalLayout {
-                                x: 10px; y: 6px; width: parent.width - 20px; spacing: 3px;
-                                HorizontalLayout {
-                                    Text {
-                                        text: item.sender; font-size: 10px; font-weight: 700;
-                                        color: item.from-local ? UiSurface.info-text : UiSurface.text-secondary;
-                                        horizontal-stretch: 1;
-                                    }
-                                    Text { text: item.timestamp; font-size: 9px; color: UiSurface.text-muted; }
+                        padding: 12px; spacing: 10px; alignment: start;
+                        if root.chat-messages.length == 0: VerticalLayout {
+                            padding-top: 24px; spacing: 10px; alignment: center;
+                            Rectangle {
+                                x: (parent.width - 52px) / 2;
+                                width: 52px; height: 52px; border-radius: 26px;
+                                background: #0d2240; border-width: 1px; border-color: #38bdf866;
+                                clip: true;
+                                Image {
+                                    width: parent.width; height: parent.height;
+                                    source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                    image-fit: cover; image-rendering: smooth;
                                 }
-                                Text {
-                                    text: item.text; font-size: 12px; color: UiSurface.text; wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.is-english
+                                    ? "Write a message or start a voice/video call with the remote user."
+                                    : "Escribe un mensaje o inicia una llamada de voz o cámara con el usuario remoto.";
+                                color: sb-muted-fg; font-size: 11px; wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        for item in root.chat-messages: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Rectangle {
+                                width: 30px; height: 30px; border-radius: 15px;
+                                background: item.from-local
+                                    ? @linear-gradient(135deg, #2563eb 0%, #0284c7 100%)
+                                    : #09172b;
+                                border-width: 1px;
+                                border-color: item.from-local ? #60a5fa88 : #38bdf888;
+                                clip: true;
+                                if item.from-local: Text {
+                                    text: FontAwesomeIcons.user;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                    color: white; horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                if !item.from-local: Image {
+                                    width: parent.width; height: parent.height;
+                                    source: @image-url("../../../resources/branding/torobyte-mascot-avatar.png");
+                                    image-fit: cover; image-rendering: smooth;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: 10px;
+                                background: item.from-local ? sb-local-bg : sb-remote-bg;
+                                border-width: 1px;
+                                border-color: item.from-local ? sb-local-border : sb-remote-border;
+                                height: sb-msg.preferred-height + 14px;
+                                sb-msg := VerticalLayout {
+                                    x: 10px; y: 7px; width: parent.width - 20px; spacing: 3px;
+                                    HorizontalLayout {
+                                        spacing: 5px;
+                                        Text {
+                                            text: item.sender; font-size: 11px; font-weight: 700;
+                                            color: item.from-local
+                                                ? (UiSurface.dark-mode ? #e0f2fe : #0369a1)
+                                                : sb-title-fg;
+                                            horizontal-stretch: 1; overflow: elide;
+                                        }
+                                        Text {
+                                            text: item.timestamp; font-size: 9px; color: sb-muted-fg;
+                                            vertical-alignment: center;
+                                        }
+                                        if item.from-local: Text {
+                                            text: FontAwesomeIcons.check-double;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
+                                            color: #38bdf8; vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: item.text; font-size: 12px; color: sb-body-fg; wrap: word-wrap;
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
-
-                // Input footer
-                Rectangle {
-                    height: 50px;
+                // Quick Emoji picker strip inside sidebar
+                if sb-emoji-open: Rectangle {
+                    height: 38px;
                     vertical-stretch: 0;
-                    background: UiSurface.surface-alt;
+                    background: sb-bar-bg;
+                    border-width: 1px; border-color: sb-bar-border;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 2px; alignment: space-between;
+                        for em in ["👍", "👋", "✅", "👌", "🙏", "💻", "🔧", "😊", "🎉"]: Rectangle {
+                            width: 28px; height: 28px; border-radius: 6px;
+                            y: (parent.height - 28px) / 2;
+                            background: sb-em-ta.has-hover ? sb-btn-hover : transparent;
+                            Text { text: em; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+                            sb-em-ta := TouchArea {
+                                width: parent.width; height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.chat-draft = root.chat-draft + em;
+                                    sb-emoji-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; vertical-stretch: 0; background: sb-bar-border; }
+
+                // Modern composer footer with Attach File (📎), Emoji (😊), input & Paper-Plane Send
+                Rectangle {
+                    height: 56px;
+                    vertical-stretch: 0;
+                    background: sb-bar-bg;
                     clip: true;
                     HorizontalLayout {
                         width: parent.width; height: parent.height;
-                        padding: 8px; spacing: 6px;
-                        FlatSurface {
-                            horizontal-stretch: 1; height: 34px; border-radius: 6px;
-                            background: ControlStyle.input-surface;
-                            outline-color: sb-chat-input.has-focus ? UiSurface.focus : UiSurface.edge;
+                        padding-left: 8px; padding-right: 8px;
+                        padding-top: 10px; padding-bottom: 10px;
+                        spacing: 6px;
+
+                        // Attach file (opens native remote file transfer)
+                        Rectangle {
+                            width: 34px; height: 36px; border-radius: 9px;
+                            background: sb-att-ta.pressed ? #0284c7 : sb-att-ta.has-hover ? sb-btn-hover : sb-btn-bg;
+                            border-width: 1px; border-color: sb-btn-border;
+                            Text {
+                                text: FontAwesomeIcons.paperclip;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: sb-muted-fg; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-att-ta := TouchArea {
+                                width: parent.width; height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.select-file(); }
+                            }
+                        }
+
+                        // Emoji picker toggle
+                        Rectangle {
+                            width: 34px; height: 36px; border-radius: 9px;
+                            background: sb-emoji-open ? #0284c7 : sb-embtn-ta.has-hover ? sb-btn-hover : sb-btn-bg;
+                            border-width: 1px; border-color: sb-emoji-open ? #38bdf8 : sb-btn-border;
+                            Text {
+                                text: FontAwesomeIcons.face-smile;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: sb-emoji-open ? white : sb-muted-fg;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-embtn-ta := TouchArea {
+                                width: parent.width; height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { sb-emoji-open = !sb-emoji-open; }
+                            }
+                        }
+
+                        // Rounded message input
+                        Rectangle {
+                            horizontal-stretch: 1; height: 36px; border-radius: 9px;
+                            background: sb-input-bg;
+                            border-width: 1px;
+                            border-color: sb-chat-input.has-focus ? #38bdf8 : sb-btn-border;
                             if root.chat-draft == "": Text {
-                                x: 8px; width: parent.width - 16px; height: parent.height;
-                                text: root.is-english ? "Message..." : "Escribir mensaje...";
-                                color: UiSurface.text-muted; font-size: 12px; vertical-alignment: center;
+                                x: 10px; width: parent.width - 20px; height: parent.height;
+                                text: root.is-english ? "Write a message..." : "Escribe un mensaje...";
+                                color: sb-muted-fg; font-size: 12px; vertical-alignment: center;
                             }
                             sb-chat-input := TextInput {
-                                x: 8px; width: parent.width - 16px; height: parent.height;
+                                x: 10px; width: parent.width - 20px; height: parent.height;
                                 text <=> root.chat-draft;
-                                font-size: 12px; color: UiSurface.text;
+                                font-size: 12px; color: sb-body-fg;
                                 vertical-alignment: center;
                                 accepted => {
                                     if root.chat-draft != "" {
                                         root.send-chat-message(root.chat-draft);
                                         root.chat-draft = "";
+                                        sb-emoji-open = false;
                                     }
                                 }
                             }
                         }
-                        PrimaryButton {
-                            height: 34px; min-width: 64px;
-                            text: root.is-english ? "Send" : "Enviar";
-                            text-size: 11px;
-                            enabled: root.chat-draft != "";
-                            clicked => {
-                                if root.chat-draft != "" {
-                                    root.send-chat-message(root.chat-draft);
-                                    root.chat-draft = "";
+
+                        // Vibrant sky-to-royal blue paper-plane Send button
+                        Rectangle {
+                            width: 38px; height: 36px; border-radius: 9px;
+                            opacity: root.chat-draft != "" ? 1.0 : 0.55;
+                            background: sb-send-ta.pressed
+                                ? #0369a1
+                                : sb-send-ta.has-hover
+                                    ? @linear-gradient(90deg, #38bdf8 0%, #2563eb 100%)
+                                    : @linear-gradient(90deg, #0ea5e9 0%, #2563eb 100%);
+                            Text {
+                                text: FontAwesomeIcons.paper-plane;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                color: white; horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            sb-send-ta := TouchArea {
+                                width: parent.width; height: parent.height;
+                                mouse-cursor: root.chat-draft != "" ? MouseCursor.pointer : MouseCursor.default;
+                                clicked => {
+                                    if root.chat-draft != "" {
+                                        root.send-chat-message(root.chat-draft);
+                                        root.chat-draft = "";
+                                        sb-emoji-open = false;
+                                    }
                                 }
                             }
                         }

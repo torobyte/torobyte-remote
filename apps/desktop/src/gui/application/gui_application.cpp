@@ -6419,7 +6419,7 @@ void GuiApplication::SyncMainWindow() {
       const std::string subtitle_text =
           (has_host_ctrl || has_outgoing_sess)
               ? (eng ? "Active session · 15-day history" : "Sesión activa · Historial 15 días")
-              : (eng ? "Pre-connection chat · 15-day history" : "Chat previo · Historial 15 días");
+              : (eng ? "Online · 15-day history" : "En línea · Historial 15 días");
       chat_win->set_is_english(eng);
       chat_win->set_peer_title(UiText(title_text));
       chat_win->set_peer_subtitle(UiText(subtitle_text));
@@ -6501,8 +6501,8 @@ void GuiApplication::SyncMainWindow() {
           if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
             RECT wr{};
             GetWindowRect(hwnd, &wr);
-            int w = (wr.right - wr.left) > 100 ? (wr.right - wr.left) : 348;
-            int h = (wr.bottom - wr.top) > 100 ? (wr.bottom - wr.top) : 460;
+            int w = (wr.right - wr.left) > 100 ? (wr.right - wr.left) : 420;
+            int h = (wr.bottom - wr.top) > 100 ? (wr.bottom - wr.top) : 500;
             ShowWindow(hwnd, SW_SHOWNORMAL);
             SetWindowPos(hwnd, HWND_TOPMOST, wa.right - w - 16, wa.bottom - h - 16, 0, 0,
                          SWP_NOSIZE | SWP_SHOWWINDOW);
