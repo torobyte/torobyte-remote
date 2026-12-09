@@ -29,7 +29,8 @@ bool IsDeveloperIdProcess() {
   SecCodeRef code = nullptr;
   SecRequirementRef requirement = nullptr;
   const auto compiled = SecRequirementCreateWithString(
-      CFSTR("anchor apple generic and identifier \"cn.crossdesk.app\" and "
+      CFSTR("anchor apple generic and "
+            "(identifier \"com.torobyte.remoto\" or identifier \"com.torobyte.remoto.host\" or identifier \"cn.crossdesk.app\") and "
             "certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
             "certificate leaf[field.1.2.840.113635.100.6.1.13] exists"),
       kSecCSDefaultFlags, &requirement);

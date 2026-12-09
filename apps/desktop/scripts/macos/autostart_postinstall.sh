@@ -80,6 +80,11 @@ done < <(/usr/bin/dscl . -list /Users UniqueID)
 
 # Launch the installed app immediately for the active GUI console user.
 app_bundle="$(dirname "$(dirname "$(dirname "$executable")")")"
+if [[ -d "$app_bundle" ]]; then
+    # Remove any inherited quarantine flag from the installed bundle so macOS
+    # does not show a second Gatekeeper block after the user approved the .pkg.
+    /usr/bin/xattr -dr com.apple.quarantine "$app_bundle" 2>/dev/null || true
+fi
 console_user="$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)"
 if [[ -n "$console_user" && "$console_user" != "root" && "$console_user" != "loginwindow" && -d "$app_bundle" ]]; then
     console_uid="$(/usr/bin/id -u "$console_user" 2>/dev/null || true)"
