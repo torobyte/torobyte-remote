@@ -324,6 +324,7 @@ void GuiApplication::TickLocalHost() {
             MiniRtcSendSignalMessage(peer_, text.data(), text.size());
         } else if (op == "password") {
           if (!IdConnectionsAllowed()) continue;
+          if (message.value("auto", false) && !ConnectedControllers().empty()) continue;
           if (!RequestPasswordChange(message.at("password").get<std::string>()))
             error("Invalid host password");
         } else if (op == "personal_password") {

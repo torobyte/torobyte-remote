@@ -12,6 +12,15 @@ struct UserInfo {
   int64_t id = 0;
   std::string username;
   std::string display_name;
+  std::string company_name;
+  std::string plan_name = "Pro";
+  int64_t max_devices = 0;
+  int64_t expires_at = 0;
+};
+
+struct PublicBranding {
+  std::string brand_name = "Torobyte Remoto";
+  int guest_session_limit_seconds = 60;  // 0 = ilimitado
 };
 
 struct ShareInfo {
@@ -120,6 +129,7 @@ void ClearSession(const std::string& cache_path);
 LoginResponse Login(const std::string& host, int port,
                     const std::string& username, const std::string& password);
 void Logout(const std::string& host, int port, const std::string& token);
+std::optional<PublicBranding> FetchPublicBranding(const std::string& host, int port);
 
 AddressBookResponse FetchAddressBook(const std::string& host, int port,
                                      const std::string& token);

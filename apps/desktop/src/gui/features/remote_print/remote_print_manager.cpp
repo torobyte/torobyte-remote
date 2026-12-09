@@ -512,12 +512,16 @@ try {
     }
 
     if (-not $driverName) {
-        Log-Step "Habilitando caracteristica Printing-PrintToPDFServices-Features..."
+        Log-Step "Habilitando caracteristica Printing-PrintToPDFServices-Features (deteniendo Spooler primero para compatibilidad Server 2025)..."
+        try { Stop-Service -Name Spooler -Force -ErrorAction SilentlyContinue } catch {}
+        Start-Sleep -Seconds 2
         try {
             Enable-WindowsOptionalFeature -Online -FeatureName 'Printing-PrintToPDFServices-Features' -All -NoRestart -ErrorAction SilentlyContinue | Out-Null
         } catch {
             & dism.exe /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /All /NoRestart 2>&1 | Out-Null
         }
+        try { Start-Service -Name Spooler -ErrorAction SilentlyContinue } catch {}
+        Start-Sleep -Seconds 2
         try { Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue } catch {}
         $driverName = Find-PdfDriver
     }
@@ -527,6 +531,10 @@ try {
         $infObj = Get-ChildItem -Path "$env:SystemRoot\System32\DriverStore\FileRepository" -Filter 'prnms009.inf' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($infObj) { $infFile = $infObj.FullName }
         elseif (Test-Path "$env:SystemRoot\inf\prnms009.inf") { $infFile = "$env:SystemRoot\inf\prnms009.inf" }
+        else {
+            $sxsObj = Get-ChildItem -Path "$env:SystemRoot\WinSxS" -Filter 'prnms009.inf' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($sxsObj) { $infFile = $sxsObj.FullName }
+        }
     } catch {}
 
     if (-not $driverName -and $infFile) {
@@ -678,11 +686,13 @@ bool RemotePrintManager::InstallVirtualPrinter(std::string* error_out) {
     driver_name = FindInstalledPdfDriverName();
   }
   if (driver_name.empty()) {
-    AppendInstallLog("Enabling Printing-PrintToPDFServices-Features via DISM /All");
+    AppendInstallLog("Stopping Spooler and enabling Printing-PrintToPDFServices-Features via DISM /All");
+    RunHiddenWindowsCommand(L"net.exe stop Spooler /y", 20000);
     RunHiddenWindowsCommand(
         L"\"" + NativeSystemTool(L"dism.exe") +
             L"\" /Online /Enable-Feature /FeatureName:Printing-PrintToPDFServices-Features /All /NoRestart",
         120000);
+    EnsureSpoolerRunning(false);
     driver_name = FindInstalledPdfDriverName();
     if (driver_name.empty()) {
       inf_path = FindPrnms009InfPath();

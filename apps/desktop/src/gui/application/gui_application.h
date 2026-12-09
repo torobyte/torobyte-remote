@@ -80,7 +80,8 @@ private:
   void ExportDiagnosticLogs();
   void PollDiagnosticExport();
   void ShareLocalCursorState();
-  bool RequestPasswordChange(const std::string &password);
+  bool RequestPasswordChange(const std::string &password,
+                             bool is_auto_rotation = false);
   void HandlePasswordChangeResult();
   bool RequestPersonalPasswordChange(const std::string &password);
   void HandlePersonalPasswordChangeResult();
@@ -175,6 +176,7 @@ private:
 #endif
   void ConnectFromUi(const std::string &remote_id);
   void InitAccountSession();
+  void RefreshPublicBranding(bool force = false);
   void OpenAddressBookWindow();
   void RefreshAddressBook();
   void RenderAddressBook();

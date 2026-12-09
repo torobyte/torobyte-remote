@@ -619,7 +619,7 @@ export component StreamWindow inherits Window {
     out property <length> video-area-top: window-surface.y + content-layer.y + video.y;
     out property <length> video-area-width: video.width;
     out property <length> video-area-height: video.height;
-    in-out property <bool> chat-sidebar-open: true;
+    in-out property <bool> chat-sidebar-open: false;
     out property <length> chat-sidebar-inset: root.chat-sidebar-open ? min(304px, max(0px, root.width - 360px)) : 0px;
     in property <bool> window-active: true;
     in property <bool> window-maximized: false;

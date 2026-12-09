@@ -119,6 +119,11 @@ UserInfo ParseUser(const nlohmann::json& j) {
   u.id = j.value("id", int64_t{0});
   u.username = j.value("username", "");
   u.display_name = j.value("display_name", "");
+  u.company_name = j.value("company_name", "");
+  u.plan_name = j.value("plan_name", "Pro");
+  if (u.plan_name.empty()) u.plan_name = "Pro";
+  u.max_devices = j.value("max_devices", int64_t{0});
+  u.expires_at = j.value("expires_at", int64_t{0});
   return u;
 }
 
@@ -176,7 +181,11 @@ bool SaveSession(const std::string& cache_path, const SavedSession& session) {
       {"user",
        {{"id", session.user.id},
         {"username", session.user.username},
-        {"display_name", session.user.display_name}}}};
+        {"display_name", session.user.display_name},
+        {"company_name", session.user.company_name},
+        {"plan_name", session.user.plan_name},
+        {"max_devices", session.user.max_devices},
+        {"expires_at", session.user.expires_at}}}};
   std::ofstream out(file_path, std::ios::binary | std::ios::trunc);
   if (!out) return false;
   out << doc.dump(2);
@@ -226,6 +235,22 @@ void Logout(const std::string& host, int port, const std::string& token) {
   auto cli = MakeClient(host, port);
   (void)cli.Post("/api/account/logout", AuthHeaders(token), "{}",
                  "application/json; charset=utf-8");
+}
+
+std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
+                                                  int port) {
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get("/api/account/branding");
+  if (!res || res->status != 200) return std::nullopt;
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
+  PublicBranding b;
+  b.brand_name = parsed.value("brand_name", std::string("Torobyte Remoto"));
+  int limit = parsed.value("guest_session_limit_seconds", 60);
+  if (limit < 0) limit = 0;
+  if (limit > 86400) limit = 86400;
+  b.guest_session_limit_seconds = limit;
+  return b;
 }
 
 AddressBookResponse FetchAddressBook(const std::string& host, int port,
@@ -672,8 +697,8 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
     bin.seekg(total - tail_len, std::ios::beg);
     std::string tail(static_cast<size_t>(tail_len), '\0');
     bin.read(tail.data(), tail_len);
-    constexpr std::string_view kBegin = "TOROBYTE_SR_CFG_BEGIN:";
-    constexpr std::string_view kEnd = ":TOROBYTE_SR_CFG_END";
+    const std::string kBegin = std::string("TOROBYTE_SR_") + "CFG_BEGIN:";
+    const std::string kEnd = std::string(":TOROBYTE_SR_") + "CFG_END";
     const auto bpos = tail.rfind(kBegin);
     if (bpos != std::string::npos) {
       const auto epos = tail.find(kEnd, bpos + kBegin.size());

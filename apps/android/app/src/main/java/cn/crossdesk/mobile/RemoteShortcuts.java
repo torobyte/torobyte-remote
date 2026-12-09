@@ -53,7 +53,7 @@ final class RemoteShortcuts {
             result.add(preset(key==27?"esc":key==9?"tab":"key-"+key,keyName(key,os),os,"keys",key));
         if(os.equals("windows")){
             result.add(preset("switch","切换窗口",os,"system",9,18));result.add(preset("desktop","显示桌面",os,"system",68,91));result.add(preset("task","任务管理器",os,"system",27,17,16));
-            result.add(new Item("sas","安全选项",os,"system",46,new int[]{17,18},true,false));
+            result.add(new Item("sas",L10n.isEnglish()?"Ctrl + Alt + Del":"Ctrl + Alt + Supr",os,"system",46,new int[]{17,18},true,false));
         }else if(os.equals("macos")){
             result.add(preset("switch","切换应用",os,"system",9,91));result.add(preset("search","聚焦搜索",os,"system",32,91));result.add(preset("forcequit","强制退出面板",os,"system",27,18,91));
         }else if(os.equals("linux")&&!desktop().isEmpty()){
@@ -77,7 +77,7 @@ final class RemoteShortcuts {
     }
     List<String> pins(String os){
         List<String> result=new ArrayList<>();String stored=preferences.getString("pins_"+platform(os),null);
-        if(stored==null)stored="[\"esc\",\"tab\",\"copy\",\"paste\"]";
+        if(stored==null)stored=platform(os).equals("windows")?"[\"sas\",\"esc\",\"tab\",\"copy\",\"paste\"]":"[\"esc\",\"tab\",\"copy\",\"paste\"]";
         try{JSONArray array=new JSONArray(stored);for(int i=0;i<array.length()&&result.size()<MAX_PINNED;i++){String id=array.optString(i);if(!id.isEmpty()&&!result.contains(id))result.add(id);}}catch(Exception ignored){result.addAll(Arrays.asList("esc","tab","copy","paste"));}
         List<Item> available=items(os);result.removeIf(id->available.stream().noneMatch(item->item.id.equals(id)));
         return result;

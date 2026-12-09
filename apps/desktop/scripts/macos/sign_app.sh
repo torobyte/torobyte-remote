@@ -30,12 +30,18 @@ if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" ]]; then
     SIGN_ARGS+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
 fi
 
-for executable in CrossDesk crossdesk_updater; do
-    if [[ ! -x "$APP_BUNDLE/Contents/MacOS/$executable" ]]; then
-        echo "Missing app executable: $APP_BUNDLE/Contents/MacOS/$executable" >&2
-        exit 1
-    fi
-done
+APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/TorobyteRemote"
+if [[ ! -x "$APP_EXECUTABLE" && -x "$APP_BUNDLE/Contents/MacOS/CrossDesk" ]]; then
+    APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
+fi
+if [[ ! -x "$APP_EXECUTABLE" ]]; then
+    echo "Missing app executable: $APP_EXECUTABLE" >&2
+    exit 1
+fi
+if [[ ! -x "$APP_BUNDLE/Contents/MacOS/crossdesk_updater" ]]; then
+    echo "Missing app executable: $APP_BUNDLE/Contents/MacOS/crossdesk_updater" >&2
+    exit 1
+fi
 
 if [[ ! -d "$APP_BUNDLE/Contents/Frameworks" ]]; then
     echo "Missing bundled frameworks: $APP_BUNDLE/Contents/Frameworks" >&2

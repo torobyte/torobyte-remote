@@ -1206,6 +1206,7 @@ struct GuiApplication::StreamView {
   uint64_t local_cam_seq = 0;
   uint64_t remote_cam_seq = 0;
   bool printer_queried = false;
+  bool authenticated_technician = false;
   std::chrono::steady_clock::time_point guest_connected_since{};
   bool guest_limit_triggered = false;
   WindowDragState drag;
@@ -1476,6 +1477,9 @@ struct GuiApplication::SlintUi {
       std::make_shared<std::atomic<bool>>(true);
   bool ab_callbacks_bound = false;
   std::optional<account::SavedSession> account_session;
+  int guest_session_limit_seconds = 60;
+  std::chrono::steady_clock::time_point last_branding_poll{};
+  std::atomic<bool> branding_poll_in_flight{false};
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
   std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>> ab_owned_model =
@@ -4464,14 +4468,27 @@ void GuiApplication::ShareLocalCursorState() {
   }
 }
 
-bool GuiApplication::RequestPasswordChange(const std::string &password) {
+bool GuiApplication::RequestPasswordChange(const std::string &password,
+                                           bool is_auto_rotation) {
   if (!IdConnectionsAllowed()) return false;
+  if (is_auto_rotation) {
+    if (!ConnectedControllers().empty()) return false;
+    if (ui_ && !ui_->controller_ids.empty()) return false;
+    {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [id, sess] : remote_sessions_) {
+        if (sess && !sess->closing_.load()) return false;
+      }
+    }
+  }
 #ifdef _WIN32
   if (managed_host_frontend_) {
     if (password.size() < 6 || password.size() > 32 || password.find_first_not_of(
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != std::string::npos)
       return false;
-    if (!SendLocalHostCommand({{"op", "password"}, {"password", password}})) {
+    if (!SendLocalHostCommand({{"op", "password"},
+                               {"password", password},
+                               {"auto", is_auto_rotation}})) {
       offline_warning_text_ = service_host_in_other_session_
           ? localization::host_other_session[localization_language_index_]
           : localization::signal_disconnected[localization_language_index_];
@@ -5605,10 +5622,21 @@ void GuiApplication::SyncMainWindow() {
   ui_->main->set_local_id(UiText(FormatPeerId(client_id_)));
   ui_->main->set_local_password(password_saved_);
   ui_->main->set_password_visible(show_password_);
-  // Automatically rotate random password every 5 minutes (personal password is untouched).
+  // Automatically rotate random password every 5 minutes ONLY when idle (no active
+  // incoming or outgoing remote sessions, since password change re-authenticates the peer).
   {
     const auto now_pw = std::chrono::steady_clock::now();
-    if (password_saved_[0] != '\0' && signal_connected_ && IdConnectionsAllowed()) {
+    bool has_active_session = !ConnectedControllers().empty() || !ui_->controller_ids.empty();
+    if (!has_active_session) {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [id, sess] : remote_sessions_) {
+        if (sess && !sess->closing_.load()) {
+          has_active_session = true;
+          break;
+        }
+      }
+    }
+    if (password_saved_[0] != '\0' && signal_connected_ && IdConnectionsAllowed() && !has_active_session) {
       if (!ui_->random_password_rotation_armed) {
         ui_->last_random_password_rotation = now_pw;
         ui_->random_password_rotation_armed = true;
@@ -5621,13 +5649,14 @@ void GuiApplication::SyncMainWindow() {
         if (!pending) {
           if (const auto next_pw = GenerateRandomPassword(password_saved_)) {
             ui_->last_random_password_rotation = now_pw;
-            LOG_INFO("Auto-rotating random access password (5-minute interval)");
-            RequestPasswordChange(*next_pw);
+            LOG_INFO("Auto-rotating random access password (5-minute interval, idle)");
+            RequestPasswordChange(*next_pw, true);
           }
         }
       }
     }
   }
+  RefreshPublicBranding(false);
   ui_->main->set_is_english(localization_language_index_ == 1);
   if (config_center_) {
     const bool dh = config_center_->IsDeskHubEnabled();
@@ -6735,7 +6764,10 @@ void GuiApplication::SyncStreamWindows() {
   }
   for (const auto& [id, session] : open) {
     auto [it, created] = ui_->streams.try_emplace(id, session);
-    if (created) InitializeStreamWindow(it->second);
+    if (created) {
+      it->second.authenticated_technician = ui_->account_session.has_value();
+      InitializeStreamWindow(it->second);
+    }
     SyncStreamWindow(it->second);
   }
 }
@@ -7253,24 +7285,37 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (attached_now) stream->set_native_display_tabs(false);
 #endif
   const MiniRtcConnectionStatus status = props->connection_status_.load();
-  // Enforce 1-minute remote session limit when user is not signed into a technician account.
+  // Logged-in technicians ALWAYS get unlimited remote sessions (even if the remote peer is unlinked).
+  // Unauthenticated guests are limited to the server-configured duration (default 60s; 0 = unlimited).
+  if (ui_ && ui_->account_session.has_value()) {
+    view.authenticated_technician = true;
+  }
+  const int guest_limit_sec = ui_ ? ui_->guest_session_limit_seconds : 60;
   if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-      ui_ && !ui_->account_session.has_value()) {
+      ui_ && !view.authenticated_technician && guest_limit_sec > 0) {
     const auto now_tp = std::chrono::steady_clock::now();
     if (view.guest_connected_since == std::chrono::steady_clock::time_point{}) {
       view.guest_connected_since = now_tp;
     }
     const int elapsed = static_cast<int>(
         std::chrono::duration_cast<std::chrono::seconds>(now_tp - view.guest_connected_since).count());
-    const int remaining = std::max(0, 60 - elapsed);
+    const int remaining = std::max(0, guest_limit_sec - elapsed);
     stream->set_guest_limit_seconds_left(remaining);
     if (remaining <= 0 && !view.guest_limit_triggered) {
       view.guest_limit_triggered = true;
       const std::string rid = props->remote_id_;
+      const std::string dur_es = (guest_limit_sec % 60 == 0)
+          ? (guest_limit_sec == 60 ? "1 minuto" : (std::to_string(guest_limit_sec / 60) + " minutos"))
+          : (std::to_string(guest_limit_sec) + " segundos");
+      const std::string dur_en = (guest_limit_sec % 60 == 0)
+          ? (guest_limit_sec == 60 ? "1 minute" : (std::to_string(guest_limit_sec / 60) + " minutes"))
+          : (std::to_string(guest_limit_sec) + " seconds");
       ui_->main->set_guest_limit_notice(UiText(
           localization_language_index_ == 1
-              ? "Sessions without a technician account are limited to 1 minute. Sign in to Devices for unlimited remote sessions."
-              : "Las sesiones sin cuenta de técnico tienen una duración máxima de 1 minuto. Inicia sesión en Equipos para sesiones ilimitadas."));
+              ? ("Sessions without a technician account are limited to " + dur_en +
+                 ". Sign in to Devices for unlimited remote sessions.")
+              : ("Las sesiones sin cuenta de técnico tienen una duración máxima de " + dur_es +
+                 ". Inicia sesión en Equipos para sesiones ilimitadas.")));
       slint::invoke_from_event_loop([this, rid] {
         if (FindRemoteSession(rid)) DisconnectSession(rid);
       });
@@ -8956,9 +9001,37 @@ void GuiApplication::SyncAccountMainBadge() {
     const std::string label =
         u.display_name.empty() ? u.username : u.display_name;
     ui_->main->set_account_user_label(UiText(label));
+    const std::string plan = u.plan_name.empty() ? "Pro" : u.plan_name;
+    const bool lifetime = (plan == "De por vida" || plan == "de por vida");
+    ui_->main->set_account_plan_label(
+        UiText((lifetime ? "★ Plan " : "Plan ") + plan));
   } else {
     ui_->main->set_account_user_label("");
+    ui_->main->set_account_plan_label("");
   }
+}
+
+void GuiApplication::RefreshPublicBranding(bool force) {
+  if (!ui_) return;
+  const auto now = std::chrono::steady_clock::now();
+  if (!force && ui_->last_branding_poll != std::chrono::steady_clock::time_point{} &&
+      now - ui_->last_branding_poll < std::chrono::minutes(5)) {
+    return;
+  }
+  if (ui_->branding_poll_in_flight.exchange(true)) return;
+  ui_->last_branding_poll = now;
+  const auto [host, port] = ActiveAccountServer();
+  auto alive = ui_->account_alive;
+  std::thread([this, alive, host, port] {
+    auto b = account::FetchPublicBranding(host, port);
+    slint::invoke_from_event_loop([this, alive, b = std::move(b)] {
+      if (!alive->load() || !ui_) return;
+      ui_->branding_poll_in_flight.store(false);
+      if (b.has_value()) {
+        ui_->guest_session_limit_seconds = b->guest_session_limit_seconds;
+      }
+    });
+  }).detach();
 }
 
 void GuiApplication::InitAccountSession() {
@@ -8979,6 +9052,7 @@ void GuiApplication::InitAccountSession() {
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
   SyncAccountMainBadge();
+  RefreshPublicBranding(true);
   // Bind models & callbacks directly to ui_->main (integrated inside MainWindow).
   if (!ui_->ab_callbacks_bound) {
     ui_->ab_callbacks_bound = true;
@@ -9787,7 +9861,11 @@ void GuiApplication::RefreshAddressBook() {
           if (!alive->load() || !ui_) return;
           ui_->main->set_ab_busy(false);
           if (!ab_res.ok) {
-            if (ab_res.error.http_status == 401) {
+            const bool explicit_auth_revoked =
+                (ab_res.error.http_status == 401 && ab_res.error.code == "unauthorized") ||
+                (ab_res.error.http_status == 403 &&
+                 (ab_res.error.code == "account_disabled" || ab_res.error.code == "plan_expired"));
+            if (explicit_auth_revoked) {
               account::ClearSession(cache_path_);
               ui_->account_session.reset();
               ui_->account_folders.clear();

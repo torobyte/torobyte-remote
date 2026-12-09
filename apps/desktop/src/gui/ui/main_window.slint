@@ -504,6 +504,7 @@ export component MainWindow inherits Window {
     in-out property <bool> address-book-open: false;
     in property <bool> account-logged-in: false;
     in property <string> account-user-label: "";
+    in property <string> account-plan-label: "";
     callback open-address-book();
 
     // Integrated Address Book state & callbacks (embedded inside MainWindow)
@@ -1967,6 +1968,23 @@ export component MainWindow inherits Window {
                             font-weight: 600;
                             vertical-alignment: center;
                         }
+                        if root.account-logged-in && root.account-plan-label != "": Rectangle {
+                            height: 19px;
+                            y: (parent.height - self.height) / 2;
+                            width: hdr-plan-lbl.preferred-width + 12px;
+                            border-radius: 9px;
+                            background: root.address-book-open ? #ffffff28 : (UiSurface.dark-mode ? #1e3a5f : #e0f2fe);
+                            border-width: 1px;
+                            border-color: root.address-book-open ? #ffffff55 : #38bdf866;
+                            hdr-plan-lbl := Text {
+                                text: root.account-plan-label;
+                                color: root.address-book-open ? white : (UiSurface.dark-mode ? #7dd3fc : #0369a1);
+                                font-size: 10px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
                     }
                     ab-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -1989,6 +2007,7 @@ export component MainWindow inherits Window {
             busy: root.ab-busy;
             account-username: root.ab-account-username;
             account-display-name: root.ab-account-display-name;
+            account-plan-label: root.account-plan-label;
             login-username <=> root.ab-login-username;
             login-password <=> root.ab-login-password;
             login-error: root.ab-login-error;

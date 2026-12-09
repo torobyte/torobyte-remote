@@ -24,13 +24,22 @@ final class AddressBookClient {
         final long id;
         final String username;
         final String displayName;
+        final String planName;
         User(long id, String username, String displayName) {
+            this(id, username, displayName, "Pro");
+        }
+        User(long id, String username, String displayName, String planName) {
             this.id = id;
             this.username = username == null ? "" : username;
             this.displayName = displayName == null ? "" : displayName;
+            this.planName = (planName == null || planName.trim().isEmpty()) ? "Pro" : planName.trim();
         }
         String label() {
             return displayName.isEmpty() ? username : displayName + " (@" + username + ")";
+        }
+        String planLabel() {
+            boolean lifetime = planName.equalsIgnoreCase("De por vida");
+            return (lifetime ? "★ Plan " : "Plan ") + planName;
         }
     }
 
@@ -158,8 +167,9 @@ final class AddressBookClient {
         } else {
             String username = prefs.getString("user:" + serverScope(), "");
             String display = prefs.getString("display:" + serverScope(), "");
+            String plan = prefs.getString("plan:" + serverScope(), "Pro");
             long uid = prefs.getLong("uid:" + serverScope(), 0);
-            this.currentUser = username.isEmpty() ? null : new User(uid, username, display);
+            this.currentUser = username.isEmpty() ? null : new User(uid, username, display, plan);
         }
     }
 
@@ -171,6 +181,7 @@ final class AddressBookClient {
             prefs.edit()
                     .remove("user:" + serverScope())
                     .remove("display:" + serverScope())
+                    .remove("plan:" + serverScope())
                     .remove("uid:" + serverScope())
                     .apply();
             return;
@@ -182,6 +193,7 @@ final class AddressBookClient {
             prefs.edit()
                     .putString("user:" + serverScope(), user.username)
                     .putString("display:" + serverScope(), user.displayName)
+                    .putString("plan:" + serverScope(), user.planName)
                     .putLong("uid:" + serverScope(), user.id)
                     .apply();
         }
@@ -203,9 +215,9 @@ final class AddressBookClient {
                 }
                 String tok = res.json.optString("token", "");
                 JSONObject u = res.json.optJSONObject("user");
-                User user = u == null ? new User(0, username.trim(), "")
+                User user = u == null ? new User(0, username.trim(), "", "Pro")
                         : new User(u.optLong("id", 0), u.optString("username", username.trim()),
-                                u.optString("display_name", ""));
+                                u.optString("display_name", ""), u.optString("plan_name", "Pro"));
                 if (tok.isEmpty()) {
                     postError(cb, translateError("invalid_credentials"), false);
                     return;
@@ -236,15 +248,17 @@ final class AddressBookClient {
             try {
                 ApiResult ab = request("GET", "/api/account/addressbook", null, true);
                 if (!ab.ok) {
-                    if (ab.status == 401) saveSession("", null);
-                    postError(cb, translateError(ab.errorCode), ab.status == 401);
+                    boolean revoked = (ab.status == 401 && "unauthorized".equals(ab.errorCode))
+                            || (ab.status == 403 && ("account_disabled".equals(ab.errorCode) || "plan_expired".equals(ab.errorCode)));
+                    if (revoked) saveSession("", null);
+                    postError(cb, translateError(ab.errorCode), revoked);
                     return;
                 }
                 User user = currentUser;
                 JSONObject u = ab.json.optJSONObject("user");
                 if (u != null) {
                     user = new User(u.optLong("id", 0), u.optString("username", ""),
-                            u.optString("display_name", ""));
+                            u.optString("display_name", ""), u.optString("plan_name", "Pro"));
                     saveSession(this.token, user);
                 }
                 List<Folder> folders = parseFolders(ab.json.optJSONArray("folders"));

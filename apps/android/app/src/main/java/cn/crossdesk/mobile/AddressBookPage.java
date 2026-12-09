@@ -210,6 +210,7 @@ final class AddressBookPage {
             totalOnline += f.onlineCount();
         }
         TextView userSub = ui.text(
+                (user != null ? user.planLabel() + " · " : "") +
                 tr(totalOnline + " en línea de " + totalDevs + " equipos",
                    totalOnline + " online of " + totalDevs + " devices"),
                 12, false);
