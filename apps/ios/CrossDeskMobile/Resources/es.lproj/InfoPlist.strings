@@ -1,2 +1,1 @@
-"CFBundleDisplayName" = "Torobyte Remoto";
-"NSLocalNetworkUsageDescription" = "Torobyte Remoto utiliza la red local para conectar con equipos dentro de tu red y realizar control remoto.";
+"NSLocalNetworkUsageDescription" = "Torobyte Remote utiliza la red local para descubrir y establecer conexiones nativas de control remoto P2P.";

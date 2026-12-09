@@ -1,2 +1,1 @@
-"CFBundleDisplayName" = "Torobyte Remoto";
-"NSLocalNetworkUsageDescription" = "Torobyte Remoto uses the local network to discover and connect to computers on your local network.";
+"NSLocalNetworkUsageDescription" = "Torobyte Remote uses the local network to discover and establish native P2P remote control connections.";
