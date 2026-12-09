@@ -186,9 +186,9 @@ jobs:
               mac.append({
                   "arch": "x64",
                   "binary_arch": "x86_64",
-                  "runner": "macos-15",
+                  "runner": "macos-15-intel",
                   "min_version": "10.15",
-                  "cache_key": "x64-cross-macos15-min1015",
+                  "cache_key": "x64-macos15-min1015",
                   "package_script": "./apps/desktop/scripts/macos/pkg_x64.sh",
               })
 
