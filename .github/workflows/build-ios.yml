@@ -37,18 +37,23 @@ jobs:
       - name: Verify component versions
         run: python3 scripts/version.py check
 
+      - name: Setup Python 3 with build tools
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python build tools and pkg-config
+        run: |
+          xcodebuild -version
+          python3 -m pip install --upgrade pip setuptools wheel
+          brew install pkg-config
+
       - name: Run iOS unit tests (Python)
         run: |
           for test_file in apps/ios/tests/*_test.py; do
             echo "Running ${test_file}..."
             python3 "${test_file}"
           done
-
-      - name: Select Xcode and setup Python build tools
-        run: |
-          xcodebuild -version
-          python3 -m pip install --upgrade pip setuptools wheel
-          brew install pkg-config
 
       - name: Install xmake
         uses: xmake-io/github-action-setup-xmake@v1
