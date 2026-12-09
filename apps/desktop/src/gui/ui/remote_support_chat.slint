@@ -28,7 +28,19 @@ export component RemoteSupportChatWindow inherits Window {
     in property <bool> show-connect-button: false;
     in property <bool> call-controls-enabled: true;
     in property <[SupportChatEntry]> messages;
+    in property <int> chat-scroll-seq: 0;
     in-out property <string> draft: "";
+    changed chat-scroll-seq => {
+        remote-chat-scroll-timer.restart();
+    }
+    remote-chat-scroll-timer := Timer {
+        interval: 28ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            remote-chat-scroll.viewport-y = min(0px, remote-chat-scroll.visible-height - remote-chat-scroll.viewport-height);
+        }
+    }
 
     // Support call state: 0 = idle, 1 = incoming_ringing, 2 = active
     in property <int> call-state: 0;
@@ -63,8 +75,11 @@ export component RemoteSupportChatWindow inherits Window {
         // Branded header bar with quick voice/video call buttons
         Rectangle {
             height: 48px;
+            vertical-stretch: 0;
             background: UiSurface.dark-mode ? #141d2c : #0066b3;
+            clip: true;
             HorizontalLayout {
+                width: parent.width; height: parent.height;
                 padding-left: 12px;
                 padding-right: 10px;
                 spacing: 6px;
@@ -166,10 +181,12 @@ export component RemoteSupportChatWindow inherits Window {
 
         // Incoming call banner
         if root.call-state == 1: Rectangle {
-            height: incoming-col.preferred-height + 20px;
+            height: max(72px, incoming-col.preferred-height + 20px);
+            vertical-stretch: 0;
             background: UiSurface.info-bg;
+            clip: true;
             incoming-col := VerticalLayout {
-                x: 12px; y: 10px; width: parent.width - 24px;
+                x: 12px; y: 10px; width: parent.width - 24px; height: parent.height - 20px;
                 spacing: 8px;
                 Text {
                     text: root.call-incoming-video
@@ -182,6 +199,7 @@ export component RemoteSupportChatWindow inherits Window {
                     wrap: word-wrap;
                 }
                 HorizontalLayout {
+                    height: 30px;
                     spacing: 6px;
                     alignment: center;
                     Rectangle {
@@ -192,7 +210,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 11px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        ans-v := TouchArea { mouse-cursor: pointer; clicked => { root.accept-call(false); } }
+                        ans-v := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.accept-call(false); } }
                     }
                     Rectangle {
                         height: 30px; min-width: 96px; border-radius: 6px;
@@ -202,7 +220,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 11px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        ans-c := TouchArea { mouse-cursor: pointer; clicked => { root.accept-call(true); } }
+                        ans-c := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.accept-call(true); } }
                     }
                     Rectangle {
                         height: 30px; min-width: 74px; border-radius: 6px;
@@ -212,7 +230,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 11px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        rej := TouchArea { mouse-cursor: pointer; clicked => { root.end-call(); } }
+                        rej := TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.end-call(); } }
                     }
                 }
             }
@@ -221,8 +239,13 @@ export component RemoteSupportChatWindow inherits Window {
         // Active call panel (webcam video + voice controls)
         if root.call-state == 2: Rectangle {
             height: (root.call-has-remote-video || root.call-has-local-video ? 176px : 58px) + (root.call-cam-enabled ? 32px : 0px);
+            vertical-stretch: 0;
             background: UiSurface.dark-mode ? #0b1220 : #111827;
+            clip: true;
             VerticalLayout {
+                x: 0px; y: 0px;
+                width: parent.width;
+                height: parent.height;
                 padding: 8px;
                 spacing: 6px;
                 if root.call-has-remote-video || root.call-has-local-video: Rectangle {
@@ -254,6 +277,7 @@ export component RemoteSupportChatWindow inherits Window {
                 }
                 HorizontalLayout {
                     height: 36px;
+                    vertical-stretch: 0;
                     spacing: 10px;
                     alignment: center;
                     Rectangle {
@@ -264,7 +288,7 @@ export component RemoteSupportChatWindow inherits Window {
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                             color: white; horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.toggle-mic(); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.toggle-mic(); } }
                     }
                     Rectangle {
                         width: 34px; height: 34px; border-radius: 17px;
@@ -274,7 +298,7 @@ export component RemoteSupportChatWindow inherits Window {
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                             color: white; horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.toggle-cam(); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.toggle-cam(); } }
                     }
                     Rectangle {
                         width: 44px; height: 34px; border-radius: 17px;
@@ -284,11 +308,11 @@ export component RemoteSupportChatWindow inherits Window {
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                             color: white; horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.end-call(); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.end-call(); } }
                     }
                 }
                 if root.call-cam-enabled: HorizontalLayout {
-                    height: 26px; spacing: 6px; alignment: center;
+                    height: 26px; vertical-stretch: 0; spacing: 6px; alignment: center;
                     Rectangle {
                         height: 24px; min-width: 62px; border-radius: 12px;
                         background: root.call-bg-mode == 0 ? #0284c7 : #1e293b;
@@ -298,7 +322,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 10px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.set-call-bg-mode(0); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.set-call-bg-mode(0); } }
                     }
                     Rectangle {
                         height: 24px; min-width: 78px; border-radius: 12px;
@@ -309,7 +333,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 10px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.set-call-bg-mode(1); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.set-call-bg-mode(1); } }
                     }
                     Rectangle {
                         height: 24px; min-width: 76px; border-radius: 12px;
@@ -320,7 +344,7 @@ export component RemoteSupportChatWindow inherits Window {
                             color: white; font-size: 10px; font-weight: 600;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
-                        TouchArea { mouse-cursor: pointer; clicked => { root.pick-call-bg-image(); } }
+                        TouchArea { width: parent.width; height: parent.height; mouse-cursor: pointer; clicked => { root.pick-call-bg-image(); } }
                     }
                 }
             }
@@ -328,7 +352,9 @@ export component RemoteSupportChatWindow inherits Window {
 
         if root.call-status-text != "": Rectangle {
             height: 22px;
+            vertical-stretch: 0;
             background: UiSurface.surface-subtle;
+            clip: true;
             Text {
                 x: 10px; width: parent.width - 20px; height: parent.height;
                 text: root.call-status-text;
@@ -339,10 +365,10 @@ export component RemoteSupportChatWindow inherits Window {
             }
         }
 
-        SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+        SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
 
         // Chat message list
-        ScrollView {
+        remote-chat-scroll := ScrollView {
             vertical-stretch: 1;
             horizontal-scrollbar-policy: always-off;
             VerticalLayout {
@@ -382,13 +408,16 @@ export component RemoteSupportChatWindow inherits Window {
             }
         }
 
-        SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+        SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
 
         // Input footer
         Rectangle {
             height: 48px;
+            vertical-stretch: 0;
             background: UiSurface.surface-alt;
+            clip: true;
             HorizontalLayout {
+                width: parent.width; height: parent.height;
                 padding: 8px;
                 spacing: 6px;
                 FlatSurface {

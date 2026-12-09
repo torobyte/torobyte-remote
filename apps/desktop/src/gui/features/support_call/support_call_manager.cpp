@@ -690,33 +690,37 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
   }
 
   // 2. Capture & send webcam frame at ~10 fps if camera is active.
+  //    Rate-limit BEFORE color conversion, downscaling, and background blur so the UI thread never stalls.
   if (camera_ && cam_enabled_.load()) {
     Uint64 ts = 0;
     SDL_Surface* raw = SDL_AcquireCameraFrame(camera_, &ts);
     if (raw) {
-      SDL_Surface* rgb = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGB24);
-      SDL_ReleaseCameraFrame(camera_, raw);
-      if (rgb) {
-        std::vector<uint8_t> scaled(static_cast<size_t>(kCamOutWidth) *
-                                    static_cast<size_t>(kCamOutHeight) * 3);
-        DownscaleRgb24(static_cast<const uint8_t*>(rgb->pixels), rgb->w, rgb->h,
-                       rgb->pitch, scaled.data(), kCamOutWidth, kCamOutHeight);
-        SDL_DestroySurface(rgb);
+      const auto now = std::chrono::steady_clock::now();
+      const bool due = (last_video_send_.time_since_epoch().count() == 0 ||
+                        now - last_video_send_ >= std::chrono::milliseconds(100));
+      if (!due) {
+        SDL_ReleaseCameraFrame(camera_, raw);
+      } else {
+        last_video_send_ = now;
+        SDL_Surface* rgb = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGB24);
+        SDL_ReleaseCameraFrame(camera_, raw);
+        if (rgb) {
+          std::vector<uint8_t> scaled(static_cast<size_t>(kCamOutWidth) *
+                                      static_cast<size_t>(kCamOutHeight) * 3);
+          DownscaleRgb24(static_cast<const uint8_t*>(rgb->pixels), rgb->w, rgb->h,
+                         rgb->pitch, scaled.data(), kCamOutWidth, kCamOutHeight);
+          SDL_DestroySurface(rgb);
 
-        ApplyVideoBackgroundEffect(scaled, kCamOutWidth, kCamOutHeight);
+          ApplyVideoBackgroundEffect(scaled, kCamOutWidth, kCamOutHeight);
 
-        {
-          std::lock_guard lock(frame_mutex_);
-          local_frame_.width = kCamOutWidth;
-          local_frame_.height = kCamOutHeight;
-          local_frame_.rgb = scaled;
-          ++local_frame_.sequence;
-        }
+          {
+            std::lock_guard lock(frame_mutex_);
+            local_frame_.width = kCamOutWidth;
+            local_frame_.height = kCamOutHeight;
+            local_frame_.rgb = scaled;
+            ++local_frame_.sequence;
+          }
 
-        const auto now = std::chrono::steady_clock::now();
-        if (last_video_send_.time_since_epoch().count() == 0 ||
-            now - last_video_send_ >= std::chrono::milliseconds(100)) {
-          last_video_send_ = now;
           const auto compressed = CompressRgbFrame(scaled.data(), kCamOutWidth, kCamOutHeight);
           nlohmann::json pkt{
               {"type", "torobyte_call_video"},

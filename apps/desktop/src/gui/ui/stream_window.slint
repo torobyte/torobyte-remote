@@ -878,6 +878,7 @@ export component StreamWindow inherits Window {
     in property <bool> remote-printer-installing: false;
     in-out property <bool> remote-wallpaper-hidden: true;
     in property <[ChatEntry]> chat-messages;
+    in property <int> chat-scroll-seq: 0;
     in property <int> chat-unread-count: 0;
     in-out property <string> chat-draft: "";
     // Support call state: 0 = idle, 1 = incoming_ringing, 2 = active
@@ -3074,8 +3075,21 @@ export component StreamWindow inherits Window {
             width: root.chat-sidebar-inset;
             height: parent.height;
             background: UiSurface.surface;
+            clip: true;
             z: 18;
+            property <int> scroll-trigger: root.chat-scroll-seq;
+            changed scroll-trigger => { sb-chat-scroll-timer.restart(); }
+            sb-chat-scroll-timer := Timer {
+                interval: 28ms;
+                running: true;
+                triggered => {
+                    self.running = false;
+                    sb-chat-scroll.viewport-y = min(0px, sb-chat-scroll.visible-height - sb-chat-scroll.viewport-height);
+                }
+            }
             TouchArea {
+                width: parent.width;
+                height: parent.height;
                 mouse-cursor: default;
                 scroll-event(event) => { accept }
             }
@@ -3092,8 +3106,11 @@ export component StreamWindow inherits Window {
                 // Sidebar header with Voice & Video Call triggers
                 Rectangle {
                     height: 46px;
+                    vertical-stretch: 0;
                     background: UiSurface.surface-alt;
+                    clip: true;
                     HorizontalLayout {
+                        width: parent.width; height: parent.height;
                         padding-left: 12px; padding-right: 8px; spacing: 6px;
                         VerticalLayout {
                             horizontal-stretch: 1; alignment: center; spacing: 1px;
@@ -3122,6 +3139,7 @@ export component StreamWindow inherits Window {
                                 color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
                             }
                             sb-v-touch := TouchArea {
+                                width: parent.width; height: parent.height;
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => { root.start-voice-call(); }
                             }
@@ -3136,6 +3154,7 @@ export component StreamWindow inherits Window {
                                 color: UiSurface.info-text; horizontal-alignment: center; vertical-alignment: center;
                             }
                             sb-c-touch := TouchArea {
+                                width: parent.width; height: parent.height;
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => { root.start-video-call(); }
                             }
@@ -3149,14 +3168,16 @@ export component StreamWindow inherits Window {
                         }
                     }
                 }
-                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+                SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
 
                 // Incoming call banner (if remote user calls technician)
                 if root.call-state == 1: Rectangle {
-                    height: sb-inc-col.preferred-height + 16px;
+                    height: max(68px, sb-inc-col.preferred-height + 16px);
+                    vertical-stretch: 0;
                     background: UiSurface.info-bg;
+                    clip: true;
                     sb-inc-col := VerticalLayout {
-                        x: 10px; y: 8px; width: parent.width - 20px; spacing: 8px;
+                        x: 10px; y: 8px; width: parent.width - 20px; height: parent.height - 16px; spacing: 8px;
                         Text {
                             text: root.call-incoming-video
                                 ? (root.is-english ? "Remote user is starting a video call" : "El usuario remoto inicia una videollamada")
@@ -3165,24 +3186,25 @@ export component StreamWindow inherits Window {
                             horizontal-alignment: center; wrap: word-wrap;
                         }
                         HorizontalLayout {
+                            height: 28px;
                             spacing: 6px; alignment: center;
                             Rectangle {
                                 height: 28px; min-width: 72px; border-radius: 6px;
                                 background: #16a34a;
                                 Text { text: root.is-english ? "Voice" : "Voz"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(false); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(false); } }
                             }
                             Rectangle {
                                 height: 28px; min-width: 84px; border-radius: 6px;
                                 background: #2563eb;
                                 Text { text: root.is-english ? "Camera" : "Con cámara"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(true); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.accept-call(true); } }
                             }
                             Rectangle {
                                 height: 28px; min-width: 64px; border-radius: 6px;
                                 background: #dc2626;
                                 Text { text: root.is-english ? "End" : "Colgar"; color: white; font-size: 11px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
                             }
                         }
                     }
@@ -3191,8 +3213,13 @@ export component StreamWindow inherits Window {
                 // Active Voice / Webcam Call panel
                 if root.call-state == 2: Rectangle {
                     height: (root.call-has-remote-video || root.call-has-local-video ? 186px : 56px) + (root.call-cam-enabled ? 32px : 0px);
+                    vertical-stretch: 0;
                     background: #0b1220;
+                    clip: true;
                     VerticalLayout {
+                        x: 0px; y: 0px;
+                        width: parent.width;
+                        height: parent.height;
                         padding: 8px; spacing: 6px;
                         if root.call-has-remote-video || root.call-has-local-video: Rectangle {
                             vertical-stretch: 1;
@@ -3222,7 +3249,7 @@ export component StreamWindow inherits Window {
                             }
                         }
                         HorizontalLayout {
-                            height: 36px; spacing: 10px; alignment: center;
+                            height: 36px; vertical-stretch: 0; spacing: 10px; alignment: center;
                             Rectangle {
                                 width: 34px; height: 34px; border-radius: 17px;
                                 background: root.call-mic-enabled ? #334155 : #dc2626;
@@ -3231,7 +3258,7 @@ export component StreamWindow inherits Window {
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                                     color: white; horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-mic(); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-mic(); } }
                             }
                             Rectangle {
                                 width: 34px; height: 34px; border-radius: 17px;
@@ -3241,7 +3268,7 @@ export component StreamWindow inherits Window {
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                                     color: white; horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-cam(); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-call-cam(); } }
                             }
                             Rectangle {
                                 width: 44px; height: 34px; border-radius: 17px;
@@ -3251,11 +3278,11 @@ export component StreamWindow inherits Window {
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                                     color: white; horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.end-call(); } }
                             }
                         }
                         if root.call-cam-enabled: HorizontalLayout {
-                            height: 26px; spacing: 6px; alignment: center;
+                            height: 26px; vertical-stretch: 0; spacing: 6px; alignment: center;
                             Rectangle {
                                 height: 24px; min-width: 62px; border-radius: 12px;
                                 background: root.call-bg-mode == 0 ? #0284c7 : #1e293b;
@@ -3265,7 +3292,7 @@ export component StreamWindow inherits Window {
                                     color: white; font-size: 10px; font-weight: 600;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(0); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(0); } }
                             }
                             Rectangle {
                                 height: 24px; min-width: 78px; border-radius: 12px;
@@ -3276,7 +3303,7 @@ export component StreamWindow inherits Window {
                                     color: white; font-size: 10px; font-weight: 600;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(1); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.set-call-bg-mode(1); } }
                             }
                             Rectangle {
                                 height: 24px; min-width: 76px; border-radius: 12px;
@@ -3287,7 +3314,7 @@ export component StreamWindow inherits Window {
                                     color: white; font-size: 10px; font-weight: 600;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.pick-call-bg-image(); } }
+                                TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { root.pick-call-bg-image(); } }
                             }
                         }
                     }
@@ -3295,7 +3322,9 @@ export component StreamWindow inherits Window {
 
                 if root.call-status-text != "": Rectangle {
                     height: 22px;
+                    vertical-stretch: 0;
                     background: UiSurface.surface-subtle;
+                    clip: true;
                     Text {
                         x: 10px; width: parent.width - 20px; height: parent.height;
                         text: root.call-status-text; color: UiSurface.text-muted; font-size: 10px;
@@ -3304,7 +3333,7 @@ export component StreamWindow inherits Window {
                 }
 
                 // Chat message feed
-                ScrollView {
+                sb-chat-scroll := ScrollView {
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
                     VerticalLayout {
@@ -3340,13 +3369,16 @@ export component StreamWindow inherits Window {
                     }
                 }
 
-                SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+                SurfaceSeparator { height: 1px; vertical-stretch: 0; outline-color: UiSurface.separator; }
 
                 // Input footer
                 Rectangle {
                     height: 50px;
+                    vertical-stretch: 0;
                     background: UiSurface.surface-alt;
+                    clip: true;
                     HorizontalLayout {
+                        width: parent.width; height: parent.height;
                         padding: 8px; spacing: 6px;
                         FlatSurface {
                             horizontal-stretch: 1; height: 34px; border-radius: 6px;

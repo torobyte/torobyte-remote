@@ -1202,7 +1202,10 @@ struct GuiApplication::StreamView {
       std::make_shared<slint::VectorModel<ui::NetworkStatsRow>>();
   std::shared_ptr<slint::VectorModel<ui::ChatEntry>> chat_model =
       std::make_shared<slint::VectorModel<ui::ChatEntry>>();
+  bool chat_model_bound = false;
   uint64_t chat_revision = 0;
+  int applied_dark_mode = -1;
+  float last_chat_sidebar_inset = -1.0f;
   uint64_t local_cam_seq = 0;
   uint64_t remote_cam_seq = 0;
   bool printer_queried = false;
@@ -1405,6 +1408,8 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<ui::SupportChatEntry>>();
   std::optional<slint::ComponentHandle<ui::RemoteSupportChatWindow>> remote_chat;
   bool remote_chat_visible = false;
+  bool host_chat_model_bound = false;
+  int last_host_call_state = 0;
   int remote_chat_position_attempts = 0;
   uint64_t host_local_cam_seq = 0;
   uint64_t host_remote_cam_seq = 0;
@@ -1539,6 +1544,14 @@ struct GuiApplication::SlintUi {
   std::string access_request_id;
   int access_request_state = 0;  // 0 = none, 1 = waiting, 2 = rejected
   uint64_t access_request_seq = 0;
+  struct AutoReconnectEntry {
+    std::string password;
+    bool remember = false;
+    int attempts_left = 10;
+    std::chrono::steady_clock::time_point next_attempt{};
+    std::chrono::steady_clock::time_point original_connected_since{};
+  };
+  std::unordered_map<std::string, AutoReconnectEntry> auto_reconnects;
   bool portable_service_dialog_initialized = false;
   std::string recent_model_signature;
   gallery::PreviewResolutionDebouncer recent_preview_resolution;
@@ -1983,9 +1996,13 @@ void GuiApplication::InitializeUi() {
     LOG_WARN("Could not install the window keyboard message hook");
   }
 #endif
+  // Never pop up the post-update release notes dialog automatically; silently record current version.
   const auto last_presented = config_center_->GetLastPresentedRelease();
-  ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+  if (last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION)) {
+    config_center_->SetLastPresentedRelease(CROSSDESK_VERSION);
+  }
+  ui_->main->set_release_welcome_pending(false);
+  ui_->main->set_release_welcome_open(false);
 #if defined(__APPLE__)
   SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
@@ -4282,17 +4299,10 @@ void GuiApplication::Tick() {
   SyncGallery();
   SyncConnectionDialog();
   SyncPlatformDialogs();
-  // A background or obstructed launch must not consume the first presentation.
-  if (ui_->main->get_release_welcome_pending() &&
-      ui_->main->window().is_visible() &&
-      !ui_->main->window().is_minimized() &&
-      ui_->main->get_can_show_release_welcome() &&
-      !ui_->file_dialog_open && !HasActiveSession()) {
-    ui_->main->set_release_welcome_open(true);
+  // Suppress automatic release-notes modal after updates.
+  if (ui_->main->get_release_welcome_pending()) {
     ui_->main->set_release_welcome_pending(false);
-    if (config_center_->SetLastPresentedRelease(CROSSDESK_VERSION) != 0) {
-      LOG_WARN("Could not persist the displayed release version");
-    }
+    config_center_->SetLastPresentedRelease(CROSSDESK_VERSION);
   }
   SyncStreamWindows();
   SyncSessionVideoStats();
@@ -5067,6 +5077,8 @@ void GuiRuntime::PersistChatHistoryEntry(const std::string& raw_peer_id,
                                          const std::string& text,
                                          int64_t created_at,
                                          int64_t server_id) {
+  static std::mutex history_io_mutex;
+  std::lock_guard io_lock(history_io_mutex);
   const std::string peer_id = StripNineDigits(raw_peer_id);
   if (peer_id.size() != 9 || text.empty() || cache_path_.empty()) return;
   auto history = account::LoadLocalChatHistory(cache_path_, peer_id);
@@ -5180,13 +5192,14 @@ void GuiRuntime::SendControllerChatMessage(
     ++props->chat_revision_;
   }
   if (peer_digits.size() == 9) {
-    PersistChatHistoryEntry(peer_digits, my_digits, peer_digits, sender, text, now_epoch, 0);
-    if (my_digits.size() == 9) {
-      const auto [host, port] = ChatRelayEndpoint(config_center_.get());
-      std::thread([host, port, my_digits, peer_digits, sender, text]() {
+    const auto [host, port] = ChatRelayEndpoint(config_center_.get());
+    const std::string cache_dir = cache_path_;
+    std::thread([this, cache_dir, host, port, my_digits, peer_digits, sender, text, now_epoch]() {
+      PersistChatHistoryEntry(peer_digits, my_digits, peer_digits, sender, text, now_epoch, 0);
+      if (my_digits.size() == 9) {
         account::SendChatRelay(host, port, my_digits, peer_digits, sender, text);
-      }).detach();
-    }
+      }
+    }).detach();
   }
   SendSessionControlJson(props, {{"type", "torobyte_chat"},
                                  {"sender", sender},
@@ -5220,9 +5233,6 @@ void GuiRuntime::SendHostChatMessage(const std::string& text) {
       active_controller ? (english ? "Remote user" : "Usuario remoto")
                         : (my_digits.size() == 9 ? FormatPeerId(my_digits)
                                                  : (english ? "Support" : "Soporte"));
-  if (target_digits.size() == 9) {
-    PersistChatHistoryEntry(target_digits, my_digits, target_digits, sender_label, text, now_epoch, 0);
-  }
   if (active_controller) {
     const std::string dumped = nlohmann::json{
         {"type", "torobyte_chat"},
@@ -5231,11 +5241,14 @@ void GuiRuntime::SendHostChatMessage(const std::string& text) {
         {"ts", ts}}.dump();
     SendControllerData(target, dumped.data(), dumped.size(), control_data_label_.c_str());
   }
-  // Always relay through server so pre-connection chat works & 15-day history stays synced!
-  if (my_digits.size() == 9 && target_digits.size() == 9 && my_digits != target_digits) {
+  // Persist locally & relay through server off the UI thread so typing/sending is instant!
+  if (target_digits.size() == 9) {
     const auto [host, port] = ChatRelayEndpoint(config_center_.get());
-    std::thread([host, port, my_digits, target_digits, sender_label, text]() {
-      account::SendChatRelay(host, port, my_digits, target_digits, sender_label, text);
+    std::thread([this, host, port, my_digits, target_digits, sender_label, text, now_epoch]() {
+      PersistChatHistoryEntry(target_digits, my_digits, target_digits, sender_label, text, now_epoch, 0);
+      if (my_digits.size() == 9 && my_digits != target_digits) {
+        account::SendChatRelay(host, port, my_digits, target_digits, sender_label, text);
+      }
     }).detach();
   }
 }
@@ -5992,21 +6005,48 @@ void GuiApplication::SyncMainWindow() {
       }
       if (ui_->host_chat_revision != host_chat_revision_) {
         ui_->host_chat_revision = host_chat_revision_;
-        std::vector<ui::HostChatEntry> entries;
-        std::vector<ui::SupportChatEntry> support_entries;
-        entries.reserve(host_chat_messages_.size());
-        support_entries.reserve(host_chat_messages_.size());
-        for (const auto& m : host_chat_messages_) {
-          entries.push_back(ui::HostChatEntry{
-              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
-          support_entries.push_back(ui::SupportChatEntry{
-              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+        const size_t prev_count = ui_->support_chat_model->row_count();
+        const size_t next_count = host_chat_messages_.size();
+        bool append_only = ui_->host_chat_model_bound && next_count >= prev_count && prev_count > 0;
+        if (append_only) {
+          const auto first_existing = ui_->support_chat_model->row_data(0);
+          const auto last_existing = ui_->support_chat_model->row_data(prev_count - 1);
+          if (!first_existing || !last_existing ||
+              std::string(first_existing->text) != host_chat_messages_.front().text ||
+              std::string(last_existing->text) != host_chat_messages_[prev_count - 1].text) {
+            append_only = false;
+          }
         }
-        ui_->host_chat_model->set_vector(std::move(entries));
-        ui_->main->set_host_chat_messages(ui_->host_chat_model);
-        ui_->support_chat_model->set_vector(std::move(support_entries));
+        if (append_only) {
+          for (size_t i = prev_count; i < next_count; ++i) {
+            const auto& m = host_chat_messages_[i];
+            ui_->host_chat_model->push_back(ui::HostChatEntry{
+                UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+            ui_->support_chat_model->push_back(ui::SupportChatEntry{
+                UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+          }
+        } else {
+          std::vector<ui::HostChatEntry> entries;
+          std::vector<ui::SupportChatEntry> support_entries;
+          entries.reserve(next_count);
+          support_entries.reserve(next_count);
+          for (const auto& m : host_chat_messages_) {
+            entries.push_back(ui::HostChatEntry{
+                UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+            support_entries.push_back(ui::SupportChatEntry{
+                UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+          }
+          ui_->host_chat_model->set_vector(std::move(entries));
+          ui_->support_chat_model->set_vector(std::move(support_entries));
+        }
+        if (!ui_->host_chat_model_bound) {
+          ui_->host_chat_model_bound = true;
+          ui_->main->set_host_chat_messages(ui_->host_chat_model);
+        }
+        ui_->main->set_host_chat_scroll_seq(ui_->main->get_host_chat_scroll_seq() + 1);
         if (ui_->remote_chat) {
-          (*ui_->remote_chat)->set_messages(ui_->support_chat_model);
+          (*ui_->remote_chat)->set_chat_scroll_seq(
+              (*ui_->remote_chat)->get_chat_scroll_seq() + 1);
         }
       }
     }
@@ -6025,7 +6065,9 @@ void GuiApplication::SyncMainWindow() {
       host_call_incoming_video = false;
       host_call_status.clear();
     }
-    if (open_remote_chat || host_call_state != 0) {
+    const bool call_just_started = (host_call_state != 0 && ui_->last_host_call_state == 0);
+    ui_->last_host_call_state = host_call_state;
+    if (open_remote_chat || call_just_started) {
       if (!ui_->remote_chat) {
         auto chat_win = ui::RemoteSupportChatWindow::create();
         chat_win->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
@@ -6103,8 +6145,10 @@ void GuiApplication::SyncMainWindow() {
         });
         ui_->remote_chat = std::move(chat_win);
       }
-      if (!ui_->remote_chat_visible || open_remote_chat) {
+      if (!ui_->remote_chat_visible || open_remote_chat || call_just_started) {
         (*ui_->remote_chat)->show();
+        (*ui_->remote_chat)->set_chat_scroll_seq(
+            (*ui_->remote_chat)->get_chat_scroll_seq() + 1);
         ui_->remote_chat_visible = true;
         ui_->remote_chat_position_attempts = 6;
       }
@@ -7359,15 +7403,19 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_session_title(UiText(title));
   stream->set_is_english(localization_language_index_ == 1);
   if (ui_) {
-    stream->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
+    const int want_dark = ui_->current_dark_mode ? 1 : 0;
+    if (view.applied_dark_mode != want_dark) {
+      view.applied_dark_mode = want_dark;
+      stream->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
 #ifdef _WIN32
-    if (HWND hwnd = stream->window().win32_hwnd()) {
-      BOOL dark_val = ui_->current_dark_mode ? TRUE : FALSE;
-      if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark_val, sizeof(dark_val)))) {
-        DwmSetWindowAttribute(hwnd, 19, &dark_val, sizeof(dark_val));
+      if (HWND hwnd = stream->window().win32_hwnd()) {
+        BOOL dark_val = ui_->current_dark_mode ? TRUE : FALSE;
+        if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark_val, sizeof(dark_val)))) {
+          DwmSetWindowAttribute(hwnd, 19, &dark_val, sizeof(dark_val));
+        }
       }
-    }
 #endif
+    }
   }
   {
     int call_state = 0;
@@ -7455,18 +7503,49 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   {
     std::lock_guard lock(props->chat_mutex_);
     stream->set_chat_unread_count(props->chat_unread_count_);
-    if (view.chat_revision != props->chat_revision_) {
-      view.chat_revision = props->chat_revision_;
-      std::vector<ui::ChatEntry> entries;
-      entries.reserve(props->chat_messages_.size());
-      for (const auto& m : props->chat_messages_) {
-        entries.push_back(ui::ChatEntry{
-            UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
-      }
-      view.chat_model->set_vector(std::move(entries));
+    if (!view.chat_model_bound) {
+      view.chat_model_bound = true;
       stream->set_chat_messages(view.chat_model);
     }
+    if (view.chat_revision != props->chat_revision_) {
+      view.chat_revision = props->chat_revision_;
+      const size_t prev_count = view.chat_model->row_count();
+      const size_t next_count = props->chat_messages_.size();
+      bool append_only = next_count >= prev_count && prev_count > 0;
+      if (append_only) {
+        const auto first_existing = view.chat_model->row_data(0);
+        const auto last_existing = view.chat_model->row_data(prev_count - 1);
+        if (!first_existing || !last_existing ||
+            std::string(first_existing->text) != props->chat_messages_.front().text ||
+            std::string(last_existing->text) != props->chat_messages_[prev_count - 1].text) {
+          append_only = false;
+        }
+      }
+      if (append_only) {
+        for (size_t i = prev_count; i < next_count; ++i) {
+          const auto& m = props->chat_messages_[i];
+          view.chat_model->push_back(ui::ChatEntry{
+              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+        }
+      } else {
+        std::vector<ui::ChatEntry> entries;
+        entries.reserve(next_count);
+        for (const auto& m : props->chat_messages_) {
+          entries.push_back(ui::ChatEntry{
+              UiText(m.sender), UiText(m.text), UiText(m.timestamp), m.from_local});
+        }
+        view.chat_model->set_vector(std::move(entries));
+      }
+      stream->set_chat_scroll_seq(stream->get_chat_scroll_seq() + 1);
+    }
   }
+  const float current_sidebar_inset = stream->get_chat_sidebar_inset();
+  if (view.last_chat_sidebar_inset >= 0.0f &&
+      std::abs(current_sidebar_inset - view.last_chat_sidebar_inset) > 0.5f) {
+    view.presenter.Invalidate();
+    NotifyVideoFrameReady(*props);
+  }
+  view.last_chat_sidebar_inset = current_sidebar_inset;
 #if _WIN32
   ConfigureWindowsStreamTaskbar(stream->window().win32_hwnd());
   ConfigureWindowsWindowIcons(stream->window().win32_hwnd());
@@ -9733,8 +9812,17 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
   const std::string my_id = StripNineDigits(std::string(client_id_));
   if (my_id.size() != 9) return;
   const auto now = std::chrono::steady_clock::now();
-  const auto interval = ui_->remote_chat_visible ? std::chrono::milliseconds(2500)
-                                                 : std::chrono::milliseconds(4500);
+  bool any_chat_open = ui_->remote_chat_visible || ui_->main->get_host_chat_open();
+  if (!any_chat_open) {
+    for (const auto& [_, sv] : ui_->streams) {
+      if (sv.Visible() && sv.window->get_chat_sidebar_open()) {
+        any_chat_open = true;
+        break;
+      }
+    }
+  }
+  const auto interval = any_chat_open ? std::chrono::milliseconds(1000)
+                                      : std::chrono::milliseconds(3500);
   if (!force && last_chat_relay_poll_.time_since_epoch().count() != 0 &&
       now - last_chat_relay_poll_ < interval) {
     return;
@@ -10196,7 +10284,15 @@ void GuiApplication::CloseDisconnectedSessions() {
   {
     std::shared_lock lock(remote_sessions_mutex_);
     for (const auto& [id, props] : remote_sessions_) {
-      if (props && props->remote_close_pending_.exchange(false)) {
+      if (!props) continue;
+      const bool explicit_close = props->remote_close_pending_.exchange(false);
+      const auto st = props->connection_status_.load();
+      const bool established_drop =
+          props->connection_established_ && !props->closing_ &&
+          !props->lan_session_ && !props->wall_managed_ &&
+          (st == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+           st == MiniRtcConnectionStatus::MiniRtcConnectionFailed);
+      if (explicit_close || established_drop) {
         closed.push_back(props);
       }
     }
@@ -10210,13 +10306,106 @@ void GuiApplication::CloseDisconnectedSessions() {
           : FormatPeerId(props->remote_id_.c_str());
       ui_->Window(props->wall_managed_)->set_untrusted_target(UiText(target));
     }
-    DisconnectSession(props->remote_id_);
+    // Seamless auto-reconnect when an established cloud session drops on the remote side
+    // (for example, Windows Server switching WTS console sessions when Administrator signs in).
+    std::optional<SlintUi::AutoReconnectEntry> reconnect_entry;
+    const std::string rid = props->remote_id_;
+    const auto* existing_view = FindStreamView(rid);
+    const bool guest_expired = existing_view && existing_view->guest_limit_triggered;
+    if (props->connection_established_ && !props->remote_trust_rejected_ &&
+        !props->closing_ && !props->lan_session_ && !props->wall_managed_ &&
+        !guest_expired && !rid.empty()) {
+      std::string pwd(props->remote_password_);
+      if (pwd.empty() && thumbnail_) {
+        pwd = thumbnail_->LoadConnectionPassword(rid, Thumbnail::ConnectionOrigin::Foreground);
+      }
+      if (pwd.empty() && ui_) {
+        const std::string rid_digits = StripNineDigits(rid);
+        for (const auto& folder : ui_->account_folders) {
+          for (const auto& dev : folder.devices) {
+            if (StripNineDigits(dev.device_id) == rid_digits && !dev.password.empty()) {
+              pwd = dev.password;
+              break;
+            }
+          }
+          if (!pwd.empty()) break;
+        }
+      }
+      if (!pwd.empty()) {
+        SlintUi::AutoReconnectEntry entry;
+        entry.password = std::move(pwd);
+        entry.remember = props->remember_password_;
+        entry.attempts_left = 10;
+        entry.next_attempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+        if (existing_view) entry.original_connected_since = existing_view->session_connected_since;
+        reconnect_entry = std::move(entry);
+      }
+    }
+    DisconnectSession(rid);
+    if (reconnect_entry && ui_) {
+      LOG_INFO("Scheduling seamless auto-reconnect for {} after remote session handoff", rid);
+      ui_->auto_reconnects[rid] = std::move(*reconnect_entry);
+    }
+  }
+
+  // Drive any pending seamless auto-reconnects (e.g. Windows Server logon session switch).
+  if (ui_ && !ui_->auto_reconnects.empty()) {
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::string> done_ids;
+    std::vector<std::pair<std::string, SlintUi::AutoReconnectEntry>> to_try;
+    for (auto& [rid, entry] : ui_->auto_reconnects) {
+      if (auto props = FindRemoteSession(rid)) {
+        const auto st = props->connection_status_.load();
+        if (st == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+          if (auto* sv = FindStreamView(rid);
+              sv && entry.original_connected_since != std::chrono::steady_clock::time_point{}) {
+            sv->session_connected_since = entry.original_connected_since;
+          }
+          done_ids.push_back(rid);
+          continue;
+        }
+        if (st == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword ||
+            st == MiniRtcConnectionStatus::MiniRtcConnectionNoSuchTransmissionId) {
+          done_ids.push_back(rid);
+          continue;
+        }
+        if (st == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
+            st == MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
+          continue;
+        }
+      }
+      if (now < entry.next_attempt) continue;
+      if (entry.attempts_left <= 0) {
+        done_ids.push_back(rid);
+        continue;
+      }
+      --entry.attempts_left;
+      entry.next_attempt = now + std::chrono::milliseconds(2000);
+      to_try.emplace_back(rid, entry);
+    }
+    for (const auto& rid : done_ids) {
+      ui_->auto_reconnects.erase(rid);
+    }
+    for (const auto& [rid, entry] : to_try) {
+      if (auto stale = FindRemoteSession(rid)) {
+        CloseRemoteSession(stale);
+        ResetRemoteSessionResources(stale);
+        std::unique_lock lock(remote_sessions_mutex_);
+        remote_sessions_.erase(rid);
+      }
+      LOG_INFO("Auto-reconnecting session {} ({} attempts remaining)", rid, entry.attempts_left);
+      ConnectTo(rid, entry.password.c_str(), entry.remember, true, false);
+    }
   }
 }
 
 void GuiApplication::DisconnectSession(const std::string& id) {
   const auto props = FindRemoteSession(id);
   const std::string remote_id = props ? props->remote_id_ : id;
+  if (ui_) {
+    ui_->auto_reconnects.erase(id);
+    ui_->auto_reconnects.erase(remote_id);
+  }
   // A user disconnect also cancels work that could reconnect this device.
   // Mark in place: this can run while SyncGallery is iterating the queue.
   for (auto& operation : ui_->batch_operations) {

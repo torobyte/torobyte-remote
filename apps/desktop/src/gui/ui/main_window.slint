@@ -909,6 +909,7 @@ export component MainWindow inherits Window {
     in property <bool> macos-uninstall-available: false;
     in-out property <bool> host-chat-open: false;
     in property <[HostChatEntry]> host-chat-messages;
+    in property <int> host-chat-scroll-seq: 0;
     in-out property <string> host-chat-draft: "";
     callback install-local-remote-printer;
     callback uninstall-macos-app;
@@ -2487,50 +2488,24 @@ export component MainWindow inherits Window {
 
             recent-heading := Text {
                 x: 20px; y: 0px; height: 32px;
-                width: min(self.preferred-width, recent-group-filter.x - history-switch.width - self.x - 24px);
+                width: min(self.preferred-width, recent-group-filter.x - salientes-badge.width - self.x - 24px);
                 text: UiStrings.recent-connections; font-size: 15px; font-weight: 600;
                 color: WorkbenchStyle.text; vertical-alignment: center; overflow: elide;
             }
-            history-switch := ModeSwitch {
-                x: recent-heading.x + recent-heading.width + 12px;
-                y: (recent-heading.height - self.height) / 2;
-                width: 174px;
-                checked: root.recent-incoming;
-                left-label: GalleryStrings.texts[245];
-                right-label: GalleryStrings.texts[242];
-                tooltip: self.checked ? self.left-label : self.right-label;
-                z: 1;
-                toggled(incoming) => {
-                    root.recent-favorites-only = false;
-                    root.select-history-direction(incoming);
-                }
-            }
-            Rectangle {
-                x: history-switch.x + history-switch.width + 8px;
-                y: (recent-heading.height - 28px) / 2;
-                width: fav-pill-txt.preferred-width + 22px;
-                height: 28px;
-                border-radius: 14px;
-                background: root.recent-favorites-only
-                    ? (UiSurface.dark-mode ? #3b2a0e : #fef3c7)
-                    : fav-pill-t.has-hover ? UiSurface.surface-subtle : UiSurface.surface;
-                border-width: 1px;
-                border-color: root.recent-favorites-only ? #f59e0b : UiSurface.edge;
-                z: 1;
-                fav-pill-txt := Text {
-                    text: "★ " + (root.is-english ? "Favorites" : "Favoritos");
-                    color: root.recent-favorites-only ? #d97706 : UiSurface.text-secondary;
-                    font-size: 11px; font-weight: 600;
-                    horizontal-alignment: center; vertical-alignment: center;
-                }
-                fav-pill-t := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.recent-favorites-only = !root.recent-favorites-only;
-                        if root.recent-favorites-only && root.recent-incoming {
-                            root.select-history-direction(false);
-                        }
-                    }
+            salientes-badge := Rectangle {
+                x: recent-heading.x + recent-heading.width + 10px;
+                y: (recent-heading.height - 24px) / 2;
+                width: salientes-lbl.preferred-width + 20px;
+                height: 24px;
+                border-radius: 12px;
+                background: WorkbenchStyle.accent;
+                salientes-lbl := Text {
+                    text: GalleryStrings.texts[245];
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
             recent-group-filter := GroupFilter {
@@ -4587,6 +4562,16 @@ export component MainWindow inherits Window {
     if root.host-chat-open: Rectangle {
         background: #00000042;
         z: 42;
+        property <int> scroll-trigger: root.host-chat-scroll-seq;
+        changed scroll-trigger => { host-chat-scroll-timer.restart(); }
+        host-chat-scroll-timer := Timer {
+            interval: 28ms;
+            running: true;
+            triggered => {
+                self.running = false;
+                host-chat-scroll.viewport-y = min(0px, host-chat-scroll.visible-height - host-chat-scroll.viewport-height);
+            }
+        }
         TouchArea { clicked => { focus-sink.focus(); } }
         DialogSurface {
             x: (parent.width - self.width) / 2;
@@ -4608,7 +4593,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
-                ScrollView {
+                host-chat-scroll := ScrollView {
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
                     VerticalLayout {
