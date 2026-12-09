@@ -314,6 +314,7 @@ struct RemoteSession {
   std::mutex call_ui_mutex_;
   int call_state_ = 0;  // 0 = idle, 1 = incoming_ringing, 2 = active
   bool call_incoming_video_ = false;
+  std::atomic<bool> call_stop_pending_{false};
   std::string call_status_text_;
   std::string action_feedback_text_;
 

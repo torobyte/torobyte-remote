@@ -251,10 +251,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
         return;
       }
       if (msg_type == "torobyte_call_ctrl") {
-        if (auto props = runtime->FindRemoteSession(remote_id);
-            props && source_id == props->control_data_label_) {
+        if (viewer && (source_id == viewer->control_data_label_ ||
+                       source_id == kWebControlStream)) {
           runtime->HandleIncomingCallControl(remote_id, true, msg);
-        } else if (source_id == runtime->control_data_label_ &&
+        } else if ((source_id == runtime->control_data_label_ ||
+                    source_id == kWebControlStream) &&
                    runtime->IsAuthorizedController(remote_id)) {
           runtime->HandleIncomingCallControl(remote_id, false, msg);
         }
@@ -262,10 +263,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
       }
       if (msg_type == "torobyte_call_audio") {
         const std::string data = msg.value("d", std::string{});
-        if (auto props = runtime->FindRemoteSession(remote_id);
-            props && source_id == props->control_data_label_) {
+        if (viewer && (source_id == viewer->control_data_label_ ||
+                       source_id == kWebControlStream)) {
           runtime->HandleIncomingCallAudio(remote_id, true, data);
-        } else if (source_id == runtime->control_data_label_ &&
+        } else if ((source_id == runtime->control_data_label_ ||
+                    source_id == kWebControlStream) &&
                    runtime->IsAuthorizedController(remote_id)) {
           runtime->HandleIncomingCallAudio(remote_id, false, data);
         }
@@ -275,10 +277,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
         const int w = msg.value("w", 0);
         const int h = msg.value("h", 0);
         const std::string data = msg.value("d", std::string{});
-        if (auto props = runtime->FindRemoteSession(remote_id);
-            props && source_id == props->control_data_label_) {
+        if (viewer && (source_id == viewer->control_data_label_ ||
+                       source_id == kWebControlStream)) {
           runtime->HandleIncomingCallVideo(remote_id, true, w, h, data);
-        } else if (source_id == runtime->control_data_label_ &&
+        } else if ((source_id == runtime->control_data_label_ ||
+                    source_id == kWebControlStream) &&
                    runtime->IsAuthorizedController(remote_id)) {
           runtime->HandleIncomingCallVideo(remote_id, false, w, h, data);
         }

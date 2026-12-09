@@ -10,6 +10,7 @@
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 #pragma comment(linker, "/subsystem:windows /entry:mainCRTStartup")
 #endif
@@ -176,13 +177,20 @@ int Coordinate(const fs::path& job) {
     try {
       Restart(application, restart_arguments);
       if (success) {
+        bool retried_restart = false;
+        const auto retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-        while (!fs::exists(job / "started") && std::chrono::steady_clock::now() < deadline)
+        while (!fs::exists(job / "started") && std::chrono::steady_clock::now() < deadline) {
+          if (!retried_restart && std::chrono::steady_clock::now() >= retry_at) {
+            retried_restart = true;
+            try { Restart(application, restart_arguments); } catch (const std::exception&) {}
+          }
           std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         if (!fs::exists(job / "started")) {
           success = false;
           WriteText(job / "result.json", nlohmann::json{{"success", false},
-              {"error", "Installation finished but the new application did not confirm startup. Open CrossDesk or run the installer manually."}}.dump(2));
+              {"error", "Installation finished but the new application did not confirm startup. Open Torobyte Remoto or run the installer manually."}}.dump(2));
         }
       }
     }
@@ -208,6 +216,13 @@ int Coordinate(const fs::path& job) {
 
 int main(int argc, char** argv) {
   using namespace crossdesk::updater;
+#ifdef _WIN32
+  const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  struct ComGuard {
+    bool ok;
+    ~ComGuard() { if (ok) CoUninitialize(); }
+  } com_guard{SUCCEEDED(com_hr)};
+#endif
   try {
     std::vector<std::string> args;
 #ifdef _WIN32

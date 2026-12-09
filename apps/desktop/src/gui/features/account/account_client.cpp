@@ -442,6 +442,9 @@ std::string TranslateErrorSpanish(const ApiError& error) {
   if (error.code == "device_limit_reached") {
     return "Alcanzaste el límite de equipos de tu plan actual.";
   }
+  if (error.code == "duplicate_device_id") {
+    return "Ya existe un equipo registrado con ese mismo ID en tu cuenta.";
+  }
   if (error.code == "too_many_attempts") {
     return "Demasiados intentos fallidos. Espera unos minutos.";
   }

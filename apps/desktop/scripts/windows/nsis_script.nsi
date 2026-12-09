@@ -240,6 +240,13 @@ Section -AdditionalIcons
     CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
     CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
     SetShellVarContext current
+
+    ; If the user ran the installer silently without the built-in updater,
+    ; reopen Torobyte Remoto automatically once installation completes.
+    ${If} $UpdateMode = 0
+        IfSilent 0 +2
+        Exec "$INSTDIR\TorobyteRemote.exe"
+    ${EndIf}
 SectionEnd
 
 Section "Uninstall"

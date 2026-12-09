@@ -896,6 +896,9 @@ export component StreamWindow inherits Window {
     in property <int> guest-limit-seconds-left: -1;
     in property <string> guest-limit-time-text: "";
     in property <string> session-duration-text: "";
+    in property <bool> reconnecting-active: false;
+    in property <string> reconnecting-title: "";
+    in property <string> reconnecting-detail: "";
     in-out property <bool> win-logon-open: false;
     in-out property <string> win-logon-username: "";
     in-out property <string> win-logon-password: "";
@@ -3014,6 +3017,92 @@ export component StreamWindow inherits Window {
                     text: StreamStrings.remote-update-dismiss;
                     text-size: 14px;
                     clicked => { root.dismiss-remote-update(); }
+                }
+            }
+
+            // Seamless auto-reconnect overlay (Windows Server logon handoff / network interruption)
+            if root.reconnecting-active: Rectangle {
+                x: 0px; y: 0px;
+                width: parent.width; height: parent.height;
+                background: #060d1acc;
+                z: 14;
+                TouchArea {
+                    width: parent.width; height: parent.height;
+                    mouse-cursor: default;
+                    scroll-event(event) => { accept }
+                }
+                Rectangle {
+                    width: min(420px, parent.width - 40px);
+                    height: 176px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: #0f172af2;
+                    border-width: 1px;
+                    border-color: #38bdf866;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000080;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 10px;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 32px; height: 32px; border-radius: 16px;
+                                background: #0284c733;
+                                Text {
+                                    text: FontAwesomeIcons.rotate;
+                                    font-family: "Font Awesome 6 Free";
+                                    font-weight: 900;
+                                    font-size: 14px;
+                                    color: #38bdf8;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Text {
+                                text: root.reconnecting-title != "" ? root.reconnecting-title
+                                    : (root.is-english ? "Reconnecting to remote device..." : "Reconectando con el equipo remoto...");
+                                color: white;
+                                font-size: 14px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: root.reconnecting-detail != "" ? root.reconnecting-detail
+                                : (root.is-english
+                                    ? "Waiting for Windows sign-in or network recovery..."
+                                    : "Esperando inicio de sesión de Windows o restablecimiento de red...");
+                            color: #cbd5e1;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            padding-top: 4px;
+                            Rectangle {
+                                width: 128px; height: 32px; border-radius: 8px;
+                                background: rc-disc-ta.pressed ? #991b1b : rc-disc-ta.has-hover ? #b91c1c : #dc2626;
+                                Text {
+                                    text: root.is-english ? "Disconnect" : "Desconectar";
+                                    color: white;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                rc-disc-ta := TouchArea {
+                                    width: parent.width; height: parent.height;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.disconnect(); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -313,6 +313,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::mutex host_call_mutex_;
   int host_call_state_ = 0;  // 0 = idle, 1 = incoming_ringing, 2 = active
   bool host_call_incoming_video_ = false;
+  std::atomic<bool> host_call_stop_pending_{false};
   std::string host_call_status_text_;
   std::string host_call_peer_id_;
   std::mutex host_wallpaper_mutex_;

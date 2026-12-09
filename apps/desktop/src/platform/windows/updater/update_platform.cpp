@@ -303,10 +303,32 @@ void RestoreServices() {
 
 std::vector<std::string> RestartArguments() { return {}; }
 void Restart(const fs::path& application, const std::vector<std::string>&) {
-  // After upgrading from CrossDesk.exe -> TorobyteRemote.exe, resolve the new binary so
-  // the app ALWAYS reopens cleanly and visibly when the update finishes.
+  // Give Windows Defender / filesystem a brief moment after NSIS exits so the
+  // newly written TorobyteRemote.exe is not transiently locked.
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  // Resolve the updated binary (including upgrades from CrossDesk.exe -> TorobyteRemote.exe).
   fs::path target = application.parent_path() / L"TorobyteRemote.exe";
   std::error_code ec;
+  if (!fs::is_regular_file(target, ec)) {
+    const wchar_t* keys[] = {
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TorobyteRemote",
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TorobyteRemoteHost",
+    };
+    const DWORD views[] = {RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+                           RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY};
+    for (const auto* key : keys) {
+      for (DWORD view : views) {
+        wchar_t dir[32768]{};
+        DWORD bytes = sizeof(dir);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation", view, nullptr,
+                         dir, &bytes) == ERROR_SUCCESS) {
+          fs::path cand = fs::path(dir) / L"TorobyteRemote.exe";
+          if (fs::is_regular_file(cand, ec)) { target = cand; break; }
+        }
+      }
+      if (fs::is_regular_file(target, ec)) break;
+    }
+  }
   if (!fs::is_regular_file(target, ec)) {
     const fs::path alt1 = L"C:\\Program Files\\Torobyte Remoto\\TorobyteRemote.exe";
     const fs::path alt2 = L"C:\\Program Files (x86)\\Torobyte Remoto\\TorobyteRemote.exe";
@@ -315,19 +337,26 @@ void Restart(const fs::path& application, const std::vector<std::string>&) {
     else target = application;
   }
   const auto cwd = target.parent_path();
-  HINSTANCE h = ShellExecuteW(nullptr, L"open", target.c_str(), L"", cwd.c_str(), SW_SHOWNORMAL);
-  if (reinterpret_cast<INT_PTR>(h) <= 32) {
+  // Prefer deterministic CreateProcessW (no CREATE_NO_WINDOW!) with retries so
+  // transient AV locks never prevent TorobyteRemote.exe from reopening visibly.
+  for (int attempt = 0; attempt < 10; ++attempt) {
     STARTUPINFOW startup{sizeof(startup)};
     startup.dwFlags = STARTF_USESHOWWINDOW;
     startup.wShowWindow = SW_SHOWNORMAL;
     PROCESS_INFORMATION process{};
     auto command = Quote(target.wstring());
     if (CreateProcessW(target.c_str(), command.data(), nullptr, nullptr, FALSE,
-        0, nullptr, cwd.c_str(), &startup, &process)) {
+                       NORMAL_PRIORITY_CLASS | CREATE_NEW_PROCESS_GROUP, nullptr,
+                       cwd.c_str(), &startup, &process)) {
+      AllowSetForegroundWindow(process.dwProcessId);
       CloseHandle(process.hThread);
       CloseHandle(process.hProcess);
+      return;
     }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
   }
+  // Fallback to ShellExecuteW if CreateProcessW failed all retries.
+  ShellExecuteW(nullptr, L"open", target.c_str(), L"", cwd.c_str(), SW_SHOWNORMAL);
 }
 
 std::shared_ptr<void> PinHelper(const fs::path& helper) {

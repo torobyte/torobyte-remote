@@ -645,7 +645,7 @@ function setup_targets()
             {defines = {version_define, "CROSSDESK_UPDATE_PUBLIC_KEY=\"" .. update_key .. "\""}})
         if is_os("windows") then
             add_files("apps/desktop/src/platform/windows/updater/*.cpp")
-            add_syslinks("Advapi32", "Shell32", "Ole32", {public = true})
+            add_syslinks("Advapi32", "Shell32", "Ole32", "User32", {public = true})
         else
             add_files("apps/desktop/src/platform/common/updater_posix.cpp")
             if is_os("macosx") then

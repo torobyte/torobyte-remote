@@ -554,6 +554,8 @@ std::optional<int> ParsePort(const slint::SharedString& text) {
   return port;
 }
 
+std::string StripNineDigits(const std::string& raw);
+
 std::string ConnectionStatusText(MiniRtcConnectionStatus status, int language) {
   switch (status) {
     case MiniRtcConnectionStatus::MiniRtcConnectionConnected:
@@ -1550,9 +1552,16 @@ struct GuiApplication::SlintUi {
   struct AutoReconnectEntry {
     std::string password;
     bool remember = false;
-    int attempts_left = 10;
+    int attempts_left = 40;
+    int attempts_made = 0;
     std::chrono::steady_clock::time_point next_attempt{};
+    std::chrono::steady_clock::time_point attempt_started_at{};
     std::chrono::steady_clock::time_point original_connected_since{};
+    bool saved_authenticated_technician = false;
+    bool has_saved_size = false;
+    int saved_width = 0;
+    int saved_height = 0;
+    bool handoff_ready = false;
   };
   std::unordered_map<std::string, AutoReconnectEntry> auto_reconnects;
   bool portable_service_dialog_initialized = false;
@@ -2157,6 +2166,7 @@ void GuiApplication::ShowMainWindow(const std::string& activation_token) {
   const HWND window = ui_->main->window().win32_hwnd();
   ConfigureWindowsWindowIcons(window);
   ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  BringWindowToTop(window);
   SetForegroundWindow(window);
 #endif
 #if defined(__APPLE__)
@@ -2744,15 +2754,51 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     OpenAddressBookWindow();
     if (ui_->account_session && ui_->ab_edit_folder_ids->row_count() > 0) {
       const std::string rid(remote_id);
+      const std::string rid_digits = StripNineDigits(rid);
       const std::string name_str(display_name);
-      ui_->main->set_ab_device_modal_id(0);
-      ui_->main->set_ab_device_modal_folder_index(0);
-      ui_->main->set_ab_device_modal_name(UiText(name_str.empty() ? FormatPeerId(rid.c_str()) : name_str));
-      ui_->main->set_ab_device_modal_device_id(UiText(FormatPeerId(rid.c_str())));
-      ui_->main->set_ab_device_modal_password("");
-      ui_->main->set_ab_device_modal_has_existing_password(false);
-      ui_->main->set_ab_device_modal_notes("");
-      ui_->main->set_ab_device_modal_open(true);
+      // If this ID already exists in Equipos, open it for editing instead of duplicating!
+      const account::DeviceInfo* existing_dev = nullptr;
+      std::string existing_folder;
+      for (const auto& f : ui_->account_folders) {
+        for (const auto& d : f.devices) {
+          if (StripNineDigits(d.device_id) == rid_digits) {
+            existing_dev = &d;
+            existing_folder = f.name;
+            break;
+          }
+        }
+        if (existing_dev) break;
+      }
+      if (existing_dev) {
+        int folder_idx = 0;
+        for (size_t i = 0; i < ui_->ab_edit_folder_ids->row_count(); ++i) {
+          if (auto val = ui_->ab_edit_folder_ids->row_data(i);
+              val && *val == existing_dev->folder_id) {
+            folder_idx = static_cast<int>(i);
+            break;
+          }
+        }
+        ui_->main->set_ab_device_modal_id(static_cast<int>(existing_dev->id));
+        ui_->main->set_ab_device_modal_folder_index(folder_idx);
+        ui_->main->set_ab_device_modal_name(UiText(existing_dev->name));
+        ui_->main->set_ab_device_modal_device_id(UiText(FormatPeerId(existing_dev->device_id.c_str())));
+        ui_->main->set_ab_device_modal_password("");
+        ui_->main->set_ab_device_modal_has_existing_password(existing_dev->has_password);
+        ui_->main->set_ab_device_modal_notes(UiText(existing_dev->notes));
+        ui_->main->set_ab_error_text(UiText(
+            "Este equipo ya está registrado en «" + existing_folder + "». Puedes editarlo aquí."));
+        ui_->main->set_ab_device_modal_open(true);
+      } else {
+        ui_->main->set_ab_error_text("");
+        ui_->main->set_ab_device_modal_id(0);
+        ui_->main->set_ab_device_modal_folder_index(0);
+        ui_->main->set_ab_device_modal_name(UiText(name_str.empty() ? FormatPeerId(rid.c_str()) : name_str));
+        ui_->main->set_ab_device_modal_device_id(UiText(FormatPeerId(rid.c_str())));
+        ui_->main->set_ab_device_modal_password("");
+        ui_->main->set_ab_device_modal_has_existing_password(false);
+        ui_->main->set_ab_device_modal_notes("");
+        ui_->main->set_ab_device_modal_open(true);
+      }
     }
   });
   main->on_install_local_remote_printer([this] {
@@ -3706,7 +3752,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         ReleaseControl();
       if (microphone_target_ == props) StopMicrophone();
       props->stream_window_open_ = false;
-    } else if (FindRemoteSession(props->remote_id_) == props) {
+    } else if (FindRemoteSession(props->remote_id_) == props ||
+               (ui_ && ui_->auto_reconnects.contains(props->remote_id_))) {
       DisconnectSession(props->remote_id_);
     }
   };
@@ -3997,7 +4044,8 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #endif
   });
   stream->on_disconnect([this, &view] {
-    if (FindRemoteSession(view.session->remote_id_) == view.session)
+    if (FindRemoteSession(view.session->remote_id_) == view.session ||
+        (ui_ && ui_->auto_reconnects.contains(view.session->remote_id_)))
       DisconnectSession(view.session->remote_id_);
   });
   stream->on_pointer_input([this, &view](slint::PointerEventButton button,
@@ -5536,15 +5584,19 @@ void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession
 void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                           bool notify_peer) {
   if (!props) return;
+  // Notify the remote peer FIRST while the reliable data channel is active,
+  // before spending time tearing down local SDL camera/audio handles.
+  if (notify_peer) {
+    SendSessionControlJson(props, {{"type", "torobyte_call_ctrl"}, {"action", "end"}});
+    LOG_INFO("SupportCall: controller sent call end to {}", props->remote_id_);
+  }
+  props->call_stop_pending_.store(false);
   props->support_call_.Stop();
   {
     std::lock_guard lock(props->call_ui_mutex_);
     props->call_state_ = 0;
     props->call_incoming_video_ = false;
     props->call_status_text_.clear();
-  }
-  if (notify_peer) {
-    SendSessionControlJson(props, {{"type", "torobyte_call_ctrl"}, {"action", "end"}});
   }
 }
 
@@ -5590,15 +5642,41 @@ void GuiRuntime::AcceptHostSupportCall(bool with_video) {
 }
 
 void GuiRuntime::EndHostSupportCall(bool notify_peer) {
+  // Notify connected controller(s) FIRST before tearing down local SDL media.
+  if (notify_peer) {
+    const nlohmann::json end_msg = {{"type", "torobyte_call_ctrl"}, {"action", "end"}};
+    const std::string dumped = end_msg.dump();
+    std::string target;
+    {
+      std::lock_guard lock(host_call_mutex_);
+      target = host_call_peer_id_;
+    }
+    const auto controllers = ConnectedControllers();
+    bool sent_to_target = false;
+    if (!target.empty()) {
+      for (const auto& cid : controllers) {
+        if (cid == target) {
+          SendControllerData(cid, dumped.data(), dumped.size(), control_data_label_.c_str());
+          sent_to_target = true;
+          break;
+        }
+      }
+    }
+    if (!sent_to_target) {
+      for (const auto& cid : controllers) {
+        SendControllerData(cid, dumped.data(), dumped.size(), control_data_label_.c_str());
+      }
+    }
+    LOG_INFO("SupportCall: host sent call end (controllers={})", controllers.size());
+  }
+  host_call_stop_pending_.store(false);
   host_support_call_.Stop();
   {
     std::lock_guard lock(host_call_mutex_);
     host_call_state_ = 0;
     host_call_incoming_video_ = false;
     host_call_status_text_.clear();
-  }
-  if (notify_peer) {
-    SendHostCallJson({{"type", "torobyte_call_ctrl"}, {"action", "end"}});
+    host_call_peer_id_.clear();
   }
 }
 
@@ -5616,12 +5694,22 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
         props->call_incoming_video_ = (action == "start_video");
       }
     } else if (action == "end") {
-      EndControllerSupportCall(props, false);
+      // Never close SDL camera/audio off the UI thread (MiniRTC callback thread).
+      // Mark state idle immediately and let the UI thread call support_call_.Stop().
+      {
+        std::lock_guard lock(props->call_ui_mutex_);
+        props->call_state_ = 0;
+        props->call_incoming_video_ = false;
+        props->call_status_text_.clear();
+      }
+      props->call_stop_pending_.store(true);
+      LOG_INFO("SupportCall: controller received call end from {}", remote_id);
     }
     return;
   }
   // Host side: auto-deploy bottom-right support chat window on incoming call!
   if (action == "start_voice" || action == "start_video") {
+    host_call_stop_pending_.store(false);
     {
       std::lock_guard lock(host_call_mutex_);
       host_call_peer_id_ = remote_id;
@@ -5636,7 +5724,15 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
       host_chat_open_requested_ = true;
     }
   } else if (action == "end") {
-    EndHostSupportCall(false);
+    {
+      std::lock_guard lock(host_call_mutex_);
+      host_call_state_ = 0;
+      host_call_incoming_video_ = false;
+      host_call_status_text_.clear();
+      host_call_peer_id_.clear();
+    }
+    host_call_stop_pending_.store(true);
+    LOG_INFO("SupportCall: host received call end from {}", remote_id);
   }
 }
 
@@ -6198,7 +6294,9 @@ void GuiApplication::SyncMainWindow() {
       host_call_incoming_video = host_call_incoming_video_;
       host_call_status = host_call_status_text_;
     }
-    if (host_call_state != 0 && ConnectedControllers().empty()) {
+    if (host_call_stop_pending_.exchange(false) ||
+        (host_call_state == 0 && host_support_call_.IsActive()) ||
+        (host_call_state != 0 && ConnectedControllers().empty())) {
       EndHostSupportCall(false);
       host_call_state = 0;
       host_call_incoming_video = false;
@@ -6273,12 +6371,28 @@ void GuiApplication::SyncMainWindow() {
           ConnectFromUi(peer);
         });
         chat_win->on_close_chat([this] {
+          int st = 0;
+          {
+            std::lock_guard lock(host_call_mutex_);
+            st = host_call_state_;
+          }
+          if (st != 0 || host_support_call_.IsActive()) {
+            EndHostSupportCall(true);
+          }
           if (ui_ && ui_->remote_chat) {
             (*ui_->remote_chat)->hide();
             ui_->remote_chat_visible = false;
           }
         });
         chat_win->window().on_close_requested([this] {
+          int st = 0;
+          {
+            std::lock_guard lock(host_call_mutex_);
+            st = host_call_state_;
+          }
+          if (st != 0 || host_support_call_.IsActive()) {
+            EndHostSupportCall(true);
+          }
           if (ui_) ui_->remote_chat_visible = false;
           return slint::CloseRequestResponse::HideWindow;
         });
@@ -6364,6 +6478,8 @@ void GuiApplication::SyncMainWindow() {
       } else {
         chat_win->set_call_has_local_video(false);
         chat_win->set_call_has_remote_video(false);
+        chat_win->set_call_local_frame(slint::Image{});
+        chat_win->set_call_remote_frame(slint::Image{});
         ui_->host_local_cam_seq = 0;
         ui_->host_remote_cam_seq = 0;
       }
@@ -6650,8 +6766,12 @@ void GuiApplication::SyncConnectionDialog() {
   const auto props = show_connection_status_window_
       ? FindRemoteSession(gallery_dialog ? ui_->gallery_auth_id : connection_dialog_target_)
       : nullptr;
-  if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-    if (props) ui_->gallery_auth_id.clear();
+  if (!props || props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+      (ui_->auto_reconnects.contains(props->remote_id_) &&
+       props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword)) {
+    if (props && props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      ui_->gallery_auth_id.clear();
+    }
     show_connection_status_window_ = false;
     for (const auto& window : {ui_->main, ui_->wall}) {
       window->set_connection_pending(false);
@@ -7155,6 +7275,20 @@ void GuiApplication::SyncStreamWindows() {
       ++it;
       continue;
     }
+    // Keep the stream window open while seamless auto-reconnect is running
+    // (Windows Server logon session handoff or temporary internet drop).
+    if (ui_->auto_reconnects.contains(it->first)) {
+      const bool replacement_connected =
+          session != open.end() &&
+          session->second != it->second.session &&
+          session->second->connection_status_.load() ==
+              MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+      if (!replacement_connected) {
+        SyncStreamWindow(it->second);
+        ++it;
+        continue;
+      }
+    }
     if (ui_->gallery_control_id.empty() && controlled_remote_id_ == it->first)
       ReleaseControl();
     if (!it->second.display_windows.empty()) {
@@ -7165,10 +7299,42 @@ void GuiApplication::SyncStreamWindows() {
     it = ui_->streams.erase(it);
   }
   for (const auto& [id, session] : open) {
+    if (auto rc_it = ui_->auto_reconnects.find(id); rc_it != ui_->auto_reconnects.end()) {
+      // Wait until the replacement session is actually connected before swapping
+      // the existing stream window so the reconnecting overlay never flickers.
+      if (auto existing = ui_->streams.find(id);
+          existing != ui_->streams.end() && existing->second.session != session &&
+          session->connection_status_.load() !=
+              MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+        continue;
+      }
+    }
     auto [it, created] = ui_->streams.try_emplace(id, session);
     if (created) {
       it->second.authenticated_technician = ui_->account_session.has_value();
+      if (auto rc_it = ui_->auto_reconnects.find(id); rc_it != ui_->auto_reconnects.end()) {
+        if (rc_it->second.original_connected_since != std::chrono::steady_clock::time_point{}) {
+          it->second.session_connected_since = rc_it->second.original_connected_since;
+        }
+        if (rc_it->second.saved_authenticated_technician) {
+          it->second.authenticated_technician = true;
+        }
+        if (rc_it->second.has_saved_size && rc_it->second.saved_width >= 480 &&
+            rc_it->second.saved_height >= 360) {
+          it->second.normal_size = {rc_it->second.saved_width, rc_it->second.saved_height};
+        }
+        if (session->connection_status_.load() ==
+                MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
+            rc_it->second.handoff_ready) {
+          ui_->auto_reconnects.erase(rc_it);
+        }
+      }
       InitializeStreamWindow(it->second);
+    } else if (auto rc_it = ui_->auto_reconnects.find(id);
+               rc_it != ui_->auto_reconnects.end() &&
+               session->connection_status_.load() ==
+                   MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      ui_->auto_reconnects.erase(rc_it);
     }
     SyncStreamWindow(it->second);
   }
@@ -7574,6 +7740,10 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       call_status = props->call_status_text_;
       action_feedback = props->action_feedback_text_;
     }
+    if (props->call_stop_pending_.exchange(false) ||
+        (call_state == 0 && props->support_call_.IsActive())) {
+      props->support_call_.Stop();
+    }
     stream->set_call_state(call_state);
     stream->set_call_incoming_video(call_incoming_video);
     stream->set_call_mic_enabled(props->support_call_.IsMicEnabled());
@@ -7628,6 +7798,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     } else {
       stream->set_call_has_local_video(false);
       stream->set_call_has_remote_video(false);
+      stream->set_call_local_frame(slint::Image{});
+      stream->set_call_remote_frame(slint::Image{});
       view.local_cam_seq = 0;
       view.remote_cam_seq = 0;
     }
@@ -7722,8 +7894,31 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   if (attached_now) stream->set_native_display_tabs(false);
 #endif
   const MiniRtcConnectionStatus status = props->connection_status_.load();
+  // Seamless auto-reconnect banner inside the open StreamWindow.
+  const auto rc_it = ui_ ? ui_->auto_reconnects.find(props->remote_id_)
+                         : std::unordered_map<std::string, SlintUi::AutoReconnectEntry>::iterator{};
+  const bool is_reconnecting = (ui_ && rc_it != ui_->auto_reconnects.end());
+  stream->set_reconnecting_active(is_reconnecting);
+  if (is_reconnecting) {
+    const bool eng = (localization_language_index_ == 1);
+    const bool net_down = !signal_connected_.load();
+    stream->set_reconnecting_title(UiText(
+        net_down
+            ? (eng ? "Internet connection lost..." : "Sin conexión a internet...")
+            : (eng ? "Reconnecting to remote device..." : "Reconectando con el equipo remoto...")));
+    const int attempt_num = std::max(1, rc_it->second.attempts_made);
+    const int total_attempts = rc_it->second.attempts_made + rc_it->second.attempts_left;
+    const std::string detail = net_down
+        ? (eng ? "Waiting for internet connection to recover automatically..."
+               : "Esperando a que vuelva la conexión a internet para reconectar automáticamente...")
+        : (eng ? ("Waiting for Windows sign-in or network recovery... (attempt " +
+                  std::to_string(attempt_num) + "/" + std::to_string(std::max(attempt_num, total_attempts)) + ")")
+               : ("Esperando inicio de sesión de Windows o restablecimiento de red... (intento " +
+                  std::to_string(attempt_num) + "/" + std::to_string(std::max(attempt_num, total_attempts)) + ")"));
+    stream->set_reconnecting_detail(UiText(detail));
+  }
   // Live session elapsed timer (MM:SS or HH:MM:SS) visible in the remote stream window.
-  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+  if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected || is_reconnecting) {
     const auto now_tp = std::chrono::steady_clock::now();
     if (view.session_connected_since == std::chrono::steady_clock::time_point{}) {
       view.session_connected_since = now_tp;
@@ -9779,6 +9974,19 @@ void GuiApplication::InitAccountSession() {
       const std::string token = ui_->account_session->token;
       const std::string name_str(name);
       const std::string dev_id_str(device_id);
+      const std::string dev_id_digits = StripNineDigits(dev_id_str);
+      if (dev_id_digits.size() == 9) {
+        for (const auto& f : ui_->account_folders) {
+          for (const auto& d : f.devices) {
+            if (d.id != row_id && StripNineDigits(d.device_id) == dev_id_digits) {
+              ui_->main->set_ab_error_text(UiText(
+                  "Ya existe un equipo con el ID " + FormatPeerId(dev_id_digits.c_str()) +
+                  " («" + d.name + "» en " + f.name + "). No se permiten equipos duplicados."));
+              return;
+            }
+          }
+        }
+      }
       const std::string pw_str(password);
       const std::string notes_str(notes);
       const bool keep_pw =
@@ -10451,11 +10659,17 @@ void GuiApplication::CloseDisconnectedSessions() {
       if (!props) continue;
       const bool explicit_close = props->remote_close_pending_.exchange(false);
       const auto st = props->connection_status_.load();
+      // IMPORTANT: peer_event_handler clears connection_established_ immediately
+      // on disconnect/fail/close, BEFORE this UI tick runs! Check was_connected_
+      // so established sessions that drop on Windows Server logon handoff or
+      // internet hiccups reliably trigger seamless auto-reconnect.
       const bool established_drop =
-          props->connection_established_ && !props->closing_ &&
+          props->was_connected_ && !props->closing_ &&
           !props->lan_session_ && !props->wall_managed_ &&
           (st == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
-           st == MiniRtcConnectionStatus::MiniRtcConnectionFailed);
+           st == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
+           st == MiniRtcConnectionStatus::MiniRtcConnectionClosed ||
+           st == MiniRtcConnectionStatus::MiniRtcConnectionRemoteUnavailable);
       if (explicit_close || established_drop) {
         closed.push_back(props);
       }
@@ -10470,20 +10684,22 @@ void GuiApplication::CloseDisconnectedSessions() {
           : FormatPeerId(props->remote_id_.c_str());
       ui_->Window(props->wall_managed_)->set_untrusted_target(UiText(target));
     }
-    // Seamless auto-reconnect when an established cloud session drops on the remote side
-    // (for example, Windows Server switching WTS console sessions when Administrator signs in).
-    std::optional<SlintUi::AutoReconnectEntry> reconnect_entry;
+    // Seamless auto-reconnect when a previously connected cloud session drops
+    // (Windows Server WTS logon session switch, host restart, or internet blip).
     const std::string rid = props->remote_id_;
     const auto* existing_view = FindStreamView(rid);
     const bool guest_expired = existing_view && existing_view->guest_limit_triggered;
-    if (props->connection_established_ && !props->remote_trust_rejected_ &&
+    const bool should_auto_reconnect =
+        ui_ && props->was_connected_ && !props->remote_trust_rejected_ &&
         !props->closing_ && !props->lan_session_ && !props->wall_managed_ &&
-        !guest_expired && !rid.empty()) {
+        !guest_expired && !rid.empty();
+
+    if (should_auto_reconnect) {
       std::string pwd(props->remote_password_);
       if (pwd.empty() && thumbnail_) {
         pwd = thumbnail_->LoadConnectionPassword(rid, Thumbnail::ConnectionOrigin::Foreground);
       }
-      if (pwd.empty() && ui_) {
+      if (pwd.empty()) {
         const std::string rid_digits = StripNineDigits(rid);
         for (const auto& folder : ui_->account_folders) {
           for (const auto& dev : folder.devices) {
@@ -10495,56 +10711,95 @@ void GuiApplication::CloseDisconnectedSessions() {
           if (!pwd.empty()) break;
         }
       }
-      if (!pwd.empty()) {
-        SlintUi::AutoReconnectEntry entry;
+
+      SlintUi::AutoReconnectEntry entry;
+      if (auto prev = ui_->auto_reconnects.find(rid); prev != ui_->auto_reconnects.end()) {
+        entry = prev->second;
+        if (!pwd.empty()) entry.password = std::move(pwd);
+      } else {
         entry.password = std::move(pwd);
         entry.remember = props->remember_password_;
-        entry.attempts_left = 10;
-        entry.next_attempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
-        if (existing_view) entry.original_connected_since = existing_view->session_connected_since;
-        reconnect_entry = std::move(entry);
+        entry.attempts_left = 40;
+        entry.attempts_made = 0;
+        if (existing_view) {
+          entry.original_connected_since = existing_view->session_connected_since;
+          entry.saved_authenticated_technician = existing_view->authenticated_technician;
+          entry.has_saved_size = true;
+          entry.saved_width = existing_view->normal_size.width;
+          entry.saved_height = existing_view->normal_size.height;
+        }
       }
-    }
-    DisconnectSession(rid);
-    if (reconnect_entry && ui_) {
-      LOG_INFO("Scheduling seamless auto-reconnect for {} after remote session handoff", rid);
-      ui_->auto_reconnects[rid] = std::move(*reconnect_entry);
+      entry.next_attempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+      entry.attempt_started_at = {};
+
+      // Tear down ONLY the stale transport peer while keeping the StreamWindow
+      // open so the technician stays in the same window with a Reconnecting banner.
+      if (controlled_remote_id_ == rid) ReleaseControl();
+      keyboard_.ReleaseRemotePressedKeys(rid, "auto_reconnect");
+      CloseRemoteSession(props);
+      ResetRemoteSessionResources(props);
+      {
+        std::unique_lock lock(remote_sessions_mutex_);
+        auto it = remote_sessions_.find(rid);
+        if (it != remote_sessions_.end() && it->second == props) {
+          remote_sessions_.erase(it);
+        }
+      }
+      LOG_INFO("Keeping window open and scheduling seamless auto-reconnect for {} (attempts left={})",
+               rid, entry.attempts_left);
+      ui_->auto_reconnects[rid] = std::move(entry);
+    } else {
+      DisconnectSession(rid);
     }
   }
 
-  // Drive any pending seamless auto-reconnects (e.g. Windows Server logon session switch).
+  // Drive any pending seamless auto-reconnects (Windows Server logon handoff / network interruption).
   if (ui_ && !ui_->auto_reconnects.empty()) {
     const auto now = std::chrono::steady_clock::now();
+    const bool signal_online = IdConnectionsAllowed() && signal_connected_.load();
     std::vector<std::string> done_ids;
     std::vector<std::pair<std::string, SlintUi::AutoReconnectEntry>> to_try;
     for (auto& [rid, entry] : ui_->auto_reconnects) {
       if (auto props = FindRemoteSession(rid)) {
         const auto st = props->connection_status_.load();
         if (st == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
-          if (auto* sv = FindStreamView(rid);
-              sv && entry.original_connected_since != std::chrono::steady_clock::time_point{}) {
-            sv->session_connected_since = entry.original_connected_since;
+          if (!entry.handoff_ready) {
+            LOG_INFO("Seamless auto-reconnect succeeded for {}", rid);
+            entry.handoff_ready = true;
           }
-          done_ids.push_back(rid);
           continue;
         }
-        if (st == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword ||
-            st == MiniRtcConnectionStatus::MiniRtcConnectionNoSuchTransmissionId) {
+        if (st == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword) {
+          LOG_WARN("Auto-reconnect stopped for {}: password changed or rejected", rid);
           done_ids.push_back(rid);
           continue;
         }
         if (st == MiniRtcConnectionStatus::MiniRtcConnectionConnecting ||
             st == MiniRtcConnectionStatus::MiniRtcConnectionGathering) {
-          continue;
+          // Give each attempt up to 8s before recycling a stuck ICE/signaling attempt.
+          if (entry.attempt_started_at != std::chrono::steady_clock::time_point{} &&
+              now < entry.attempt_started_at + std::chrono::seconds(8)) {
+            continue;
+          }
         }
+      }
+      // Pause burning attempts while local internet / signaling server is offline;
+      // reconnect immediately once signal comes back!
+      if (!signal_online) {
+        entry.next_attempt = now + std::chrono::milliseconds(500);
+        continue;
       }
       if (now < entry.next_attempt) continue;
       if (entry.attempts_left <= 0) {
+        LOG_WARN("Auto-reconnect exhausted for {}", rid);
         done_ids.push_back(rid);
         continue;
       }
       --entry.attempts_left;
-      entry.next_attempt = now + std::chrono::milliseconds(2000);
+      ++entry.attempts_made;
+      entry.attempt_started_at = now;
+      const int delay_ms = entry.attempts_made <= 5 ? 1500 : 2500;
+      entry.next_attempt = now + std::chrono::milliseconds(delay_ms);
       to_try.emplace_back(rid, entry);
     }
     for (const auto& rid : done_ids) {
@@ -10557,7 +10812,8 @@ void GuiApplication::CloseDisconnectedSessions() {
         std::unique_lock lock(remote_sessions_mutex_);
         remote_sessions_.erase(rid);
       }
-      LOG_INFO("Auto-reconnecting session {} ({} attempts remaining)", rid, entry.attempts_left);
+      LOG_INFO("Auto-reconnecting session {} (attempt {}, {} remaining)",
+               rid, entry.attempts_made, entry.attempts_left);
       ConnectTo(rid, entry.password.c_str(), entry.remember, true, false);
     }
   }
@@ -10593,7 +10849,18 @@ void GuiApplication::DisconnectSession(const std::string& id) {
   else if (!gallery_group_control_id_.empty())
     ReleasePressedInput();
   keyboard_.ReleaseRemotePressedKeys(remote_id, "stream_window_closed");
-  props->support_call_.Stop();
+  {
+    int cst = 0;
+    {
+      std::lock_guard lock(props->call_ui_mutex_);
+      cst = props->call_state_;
+    }
+    if (cst != 0 || props->support_call_.IsActive()) {
+      EndControllerSupportCall(props, true);
+    } else {
+      props->support_call_.Stop();
+    }
+  }
   CloseRemoteSession(props);
   ResetRemoteSessionResources(props);
   {
