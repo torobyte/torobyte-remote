@@ -411,6 +411,12 @@ std::string TranslateErrorSpanish(const ApiError& error) {
   if (error.code == "account_disabled") {
     return "Esta cuenta está deshabilitada. Contacta al administrador.";
   }
+  if (error.code == "plan_expired") {
+    return "Tu licencia venció. Contacta al administrador para renovarla.";
+  }
+  if (error.code == "device_limit_reached") {
+    return "Alcanzaste el límite de equipos de tu plan actual.";
+  }
   if (error.code == "too_many_attempts") {
     return "Demasiados intentos fallidos. Espera unos minutos.";
   }
@@ -629,6 +635,103 @@ void PruneAllExpiredChatHistory(const std::string& cache_path) {
     if (stem.size() == 9) {
       (void)LoadLocalChatHistory(cache_path, stem);
     }
+  }
+}
+
+namespace {
+bool ParseSrConfigJson(const std::string& json_text, SoporteRapidoRuntimeConfig* out) {
+  auto j = nlohmann::json::parse(json_text, nullptr, false);
+  if (j.is_discarded() || !j.is_object()) return false;
+  const std::string tok = j.value("token", std::string{});
+  if (tok.size() < 16) return false;
+  out->active = true;
+  out->token = tok;
+  out->slug = j.value("slug", std::string{});
+  out->title = j.value("title", std::string{});
+  out->welcome = j.value("welcome", std::string{});
+  out->technician = j.value("technician", std::string{});
+  return true;
+}
+}  // namespace
+
+SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) {
+  SoporteRapidoRuntimeConfig cfg;
+  if (const char* env_tok = std::getenv("TOROBYTE_SR_TOKEN");
+      env_tok && std::strlen(env_tok) >= 16) {
+    cfg.active = true;
+    cfg.token = env_tok;
+    return cfg;
+  }
+  auto read_overlay = [&](const std::filesystem::path& bin_path) -> bool {
+    std::ifstream bin(bin_path, std::ios::binary | std::ios::ate);
+    if (!bin) return false;
+    const auto total = bin.tellg();
+    if (total <= 64) return false;
+    const std::streamoff tail_len =
+        std::min<std::streamoff>(static_cast<std::streamoff>(total), 32768);
+    bin.seekg(total - tail_len, std::ios::beg);
+    std::string tail(static_cast<size_t>(tail_len), '\0');
+    bin.read(tail.data(), tail_len);
+    constexpr std::string_view kBegin = "TOROBYTE_SR_CFG_BEGIN:";
+    constexpr std::string_view kEnd = ":TOROBYTE_SR_CFG_END";
+    const auto bpos = tail.rfind(kBegin);
+    if (bpos != std::string::npos) {
+      const auto epos = tail.find(kEnd, bpos + kBegin.size());
+      if (epos != std::string::npos && epos > bpos + kBegin.size()) {
+        return ParseSrConfigJson(
+            tail.substr(bpos + kBegin.size(), epos - (bpos + kBegin.size())), &cfg);
+      }
+    }
+    return false;
+  };
+  if (const char* parent_exe = std::getenv("TOROBYTE_SR_PARENT_EXE");
+      parent_exe && *parent_exe) {
+    if (read_overlay(std::filesystem::path(parent_exe))) return cfg;
+  }
+  if (exe_path.empty()) return cfg;
+  std::error_code ec;
+  const std::filesystem::path exe(exe_path);
+  const std::vector<std::filesystem::path> sidecars = {
+      exe.parent_path() / "soporte_rapido.json",
+      exe.parent_path().parent_path() / "Resources" / "soporte_rapido.json",
+  };
+  for (const auto& sc : sidecars) {
+    std::ifstream in(sc, std::ios::binary);
+    if (!in) continue;
+    std::string text((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    if (ParseSrConfigJson(text, &cfg)) return cfg;
+  }
+  read_overlay(exe);
+  return cfg;
+}
+
+bool CheckinSoporteRapido(const std::string& host, int port,
+                          const std::string& token,
+                          const std::string& device_id,
+                          const std::string& device_name,
+                          const std::string& password,
+                          const std::string& platform,
+                          std::string* technician_name_out) {
+  if (token.size() < 16) return false;
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"token", token},
+      {"device_id", NormalizeDigits9(device_id)},
+      {"device_name", device_name},
+      {"password", password},
+      {"platform", platform},
+  };
+  auto res = cli.Post("/api/account/sr/checkin", body.dump(), "application/json");
+  if (!res || res->status != 200) return false;
+  try {
+    const auto j = nlohmann::json::parse(res->body);
+    if (technician_name_out) {
+      *technician_name_out = j.value("technician_name", std::string{});
+    }
+    return j.value("ok", false);
+  } catch (...) {
+    return false;
   }
 }
 

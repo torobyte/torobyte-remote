@@ -163,6 +163,24 @@ MutationResponse SetDeviceFavorite(const std::string& host, int port,
 
 std::string TranslateErrorSpanish(const ApiError& error);
 
+struct SoporteRapidoRuntimeConfig {
+  bool active = false;
+  std::string token;
+  std::string slug;
+  std::string title;
+  std::string welcome;
+  std::string technician;
+};
+
+SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path);
+bool CheckinSoporteRapido(const std::string& host, int port,
+                          const std::string& token,
+                          const std::string& device_id,
+                          const std::string& device_name,
+                          const std::string& password,
+                          const std::string& platform,
+                          std::string* technician_name_out = nullptr);
+
 }  // namespace crossdesk::account
 
 #endif  // CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_

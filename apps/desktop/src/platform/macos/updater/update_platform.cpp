@@ -32,6 +32,8 @@ fs::path ExecutablePath() {
 }
 bool SupportedInstallation(const fs::path& application) {
   const bool known_app =
+      application == fs::path("/Applications/Torobyte Remoto.app/Contents/MacOS/TorobyteRemote") ||
+      application == fs::path("/Applications/Torobyte Remoto Host.app/Contents/MacOS/TorobyteRemote") ||
       application == fs::path("/Applications/Torobyte Remote.app/Contents/MacOS/CrossDesk") ||
       application == fs::path("/Applications/Torobyte Remote Host.app/Contents/MacOS/CrossDesk") ||
       application == fs::path("/Applications/CrossDesk.app/Contents/MacOS/CrossDesk");
@@ -58,7 +60,8 @@ void WaitForApplicationExit(const fs::path& application) {
         if (fs::path(path) == application) running = true;
       } else {
         char name[1024]{};
-        if (proc_name(pids[i], name, sizeof(name)) > 0 && std::string(name) == "CrossDesk")
+        if (proc_name(pids[i], name, sizeof(name)) > 0 &&
+            (std::string(name) == "TorobyteRemote" || std::string(name) == "CrossDesk"))
           running = true;
       }
     }
@@ -74,9 +77,12 @@ void InstallPackage(const fs::path& package, const fs::path&) {
 std::vector<std::string> RestartArguments() { return {}; }
 void Restart(const fs::path& application, const std::vector<std::string>&) {
   const auto bundle = application.parent_path().parent_path().parent_path();
-  const std::string target = bundle.extension() == ".app"
-      ? bundle.string()
-      : std::string("/Applications/Torobyte Remote.app");
+  std::string target = "/Applications/Torobyte Remoto.app";
+  if (fs::exists("/Applications/Torobyte Remoto.app")) {
+    target = "/Applications/Torobyte Remoto.app";
+  } else if (bundle.extension() == ".app" && fs::exists(bundle)) {
+    target = bundle.string();
+  }
   Launch("/usr/bin/open", {target});
 }
 }  // namespace crossdesk::updater

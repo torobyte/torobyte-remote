@@ -358,6 +358,31 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 }
 
 int main(int argc, char* argv[]) {
+  for (int i = 1; i < argc; ++i) {
+    if (!argv[i]) continue;
+    const std::string_view arg(argv[i]);
+    std::string_view token;
+    if (arg.rfind("--soporte-rapido=", 0) == 0) {
+      token = arg.substr(17);
+    } else if (arg.rfind("--sr-token=", 0) == 0) {
+      token = arg.substr(11);
+    } else if (arg.rfind("--sr-parent-exe=", 0) == 0) {
+      const std::string pval(arg.substr(16));
+#ifdef _WIN32
+      _putenv_s("TOROBYTE_SR_PARENT_EXE", pval.c_str());
+#else
+      setenv("TOROBYTE_SR_PARENT_EXE", pval.c_str(), 1);
+#endif
+    }
+    if (token.size() >= 16) {
+      const std::string val(token);
+#ifdef _WIN32
+      _putenv_s("TOROBYTE_SR_TOKEN", val.c_str());
+#else
+      setenv("TOROBYTE_SR_TOKEN", val.c_str(), 1);
+#endif
+    }
+  }
 #ifdef _WIN32
   if (argc > 1 && std::strcmp(argv[1], "--windows-privacy-display-guard") == 0) {
     crossdesk::PathManager paths("CrossDesk");

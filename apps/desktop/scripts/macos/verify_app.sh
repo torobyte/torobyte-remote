@@ -9,7 +9,10 @@ fi
 APP_BUNDLE="$1"
 EXPECTED_ARCH="$2"
 EXPECTED_SDK_VERSION="${3:-}"
-APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
+APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/TorobyteRemote"
+if [[ ! -x "$APP_EXECUTABLE" && -x "$APP_BUNDLE/Contents/MacOS/CrossDesk" ]]; then
+    APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
+fi
 FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
 INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
 

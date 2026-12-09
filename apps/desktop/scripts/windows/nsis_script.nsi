@@ -7,24 +7,24 @@ Unicode true
 
 ; Installer initial constants
 !ifdef HOST_ONLY
-!define PRODUCT_NAME "Torobyte Remote Host"
-!define APP_NAME "Torobyte Remote Host"
+!define PRODUCT_NAME "Torobyte Remoto Host"
+!define APP_NAME "Torobyte Remoto Host"
 !define UNINSTALL_REG_KEY "TorobyteRemoteHost"
 !define OUTFILE_PREFIX "torobyte-remote-host"
 !else
-!define PRODUCT_NAME "Torobyte Remote"
-!define APP_NAME "Torobyte Remote"
+!define PRODUCT_NAME "Torobyte Remoto"
+!define APP_NAME "Torobyte Remoto"
 !define UNINSTALL_REG_KEY "TorobyteRemote"
 !define OUTFILE_PREFIX "torobyte-remote"
 !endif
 !define PRODUCT_VERSION "${VERSION}"
 !define PRODUCT_VERSION_NUMERIC "${VERSION_NUMERIC}"
 !define PRODUCT_PUBLISHER "Torobyte"
-!define PRODUCT_WEB_SITE "https://torobyte.com/"
+!define PRODUCT_WEB_SITE "https://remoto.torobyte.com/"
 !define UNLOCK_CLSID "{FBEC31A3-7425-4EB0-9A95-C0F61B79CF3A}"
 !define UNLOCK_PROVIDER "Software\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${UNLOCK_CLSID}"
 !define UNLOCK_COM "Software\Classes\CLSID\${UNLOCK_CLSID}"
-!define PRODUCT_SERVICE_NAME "CrossDeskService"
+!define PRODUCT_SERVICE_NAME "TorobyteRemoteService"
 
 ; Installer icon path
 !define MUI_ICON "${__FILEDIR__}\..\..\resources\windows\crossdesk.ico"
@@ -104,13 +104,15 @@ Section "MainSection"
     ${If} $UpdateMode = 1
         Goto installApp
     ${EndIf}
-    ; Check if CrossDesk is running
-    StrCpy $1 "CrossDesk.exe"
+    ; Check if TorobyteRemote or legacy CrossDesk is running
+    nsProcess::_KillProcess "CrossDesk.exe"
+    Pop $R0
+    StrCpy $1 "TorobyteRemote.exe"
     
     nsProcess::_FindProcess "$1"
     Pop $R0
     ${If} $R0 = 0  ;
-        MessageBox MB_ICONQUESTION|MB_YESNO "Torobyte Remote se está ejecutando. ¿Deseas cerrarlo y continuar con la instalación?" IDYES closeApp IDNO cancelInstall
+        MessageBox MB_ICONQUESTION|MB_YESNO "Torobyte Remoto se está ejecutando. ¿Deseas cerrarlo y continuar con la instalación?" IDYES closeApp IDNO cancelInstall
     ${Else}
         Goto installApp
     ${EndIf}
@@ -133,8 +135,15 @@ installApp:
     ; The signed release determines file versions, not filesystem timestamps.
     SetOverwrite on
 
+    ; Clean up legacy CrossDesk.exe & legacy CrossDeskService on upgrade
+    Delete "$INSTDIR\CrossDesk.exe"
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" stop CrossDeskService'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" delete CrossDeskService'
+    Pop $0
+
     ; Main application executable path
-    File /oname=CrossDesk.exe "${APP_BUILD_DIR}\crossdesk.exe"
+    File /oname=TorobyteRemote.exe "${APP_BUILD_DIR}\crossdesk.exe"
     File "${APP_BUILD_DIR}\crossdesk_updater.exe"
     ; Bundle service-side binaries required by the Windows service flow
     File "${APP_BUILD_DIR}\crossdesk_service.exe"
@@ -163,7 +172,7 @@ installApp:
         File "${APP_BUILD_DIR}\crossdesk_unlock.dll"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "" "$SYSDIR\crossdesk_unlock.dll"
         WriteRegStr HKLM "${UNLOCK_COM}\InprocServer32" "ThreadingModel" "Apartment"
-        WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "CrossDesk"
+        WriteRegStr HKLM "${UNLOCK_PROVIDER}" "" "TorobyteRemoto"
         SetOutPath "$INSTDIR"
     !if "${TARGET_ARCH}" == "x64"
         ${EnableX64FSRedirection}
@@ -178,7 +187,7 @@ installApp:
     ; Import the previous user's startup preference after installing service
     ; binaries. The migration CLI also runs during a silent updater install.
     ClearErrors
-    ExecWait '"$INSTDIR\CrossDesk.exe" --autostart-migrate' $0
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --autostart-migrate' $0
     ${If} ${Errors}
     ${OrIf} $0 != 0
         DetailPrint "Torobyte Remote reintentará migrar el inicio automático la próxima vez que se abra."
@@ -195,7 +204,7 @@ installApp:
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\CrossDesk.exe"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\TorobyteRemote.exe"
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "NoModify" 1
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_REG_KEY}" "NoRepair" 1
     WriteRegStr HKCU "Software\${PRODUCT_NAME}" "InstallDir" "$INSTDIR"
@@ -203,20 +212,22 @@ SectionEnd
 
 Section -AdditionalIcons
     ; Desktop shortcut
-    CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\CrossDesk.exe" "" "$INSTDIR\CrossDesk.exe"
+    Delete "$DESKTOP\Torobyte Remote.lnk"
+    CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
 
     ; Start menu shortcut
-    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\CrossDesk.exe" "" "$INSTDIR\CrossDesk.exe"
+    Delete "$SMPROGRAMS\Torobyte Remote.lnk"
+    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\TorobyteRemote.exe" "" "$INSTDIR\TorobyteRemote.exe"
 SectionEnd
 
 Section "Uninstall"
-    ; Check if CrossDesk is running
-    StrCpy $1 "CrossDesk.exe"
+    ; Check if TorobyteRemote is running
+    StrCpy $1 "TorobyteRemote.exe"
     
     nsProcess::_FindProcess "$1"
     Pop $R0
     ${If} $R0 = 0
-        MessageBox MB_ICONQUESTION|MB_YESNO "Torobyte Remote se está ejecutando. ¿Deseas cerrarlo y desinstalar?" IDYES closeApp IDNO cancelUninstall
+        MessageBox MB_ICONQUESTION|MB_YESNO "Torobyte Remoto se está ejecutando. ¿Deseas cerrarlo y desinstalar?" IDYES closeApp IDNO cancelUninstall
     ${Else}
         Goto uninstallApp
     ${EndIf}
@@ -234,7 +245,7 @@ cancelUninstall:
 
 uninstallApp:
     ClearErrors
-    ExecWait '"$INSTDIR\CrossDesk.exe" --autostart-uninstall' $0
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --autostart-uninstall' $0
     ${If} ${Errors}
     ${OrIf} $0 != 0
         MessageBox MB_ICONEXCLAMATION|MB_OK "No se pudo eliminar el inicio automático de Torobyte Remote. Elimina cualquier tarea restante en el Programador de tareas."
@@ -262,7 +273,7 @@ uninstallApp:
     Call un.RemoveRemotePrinter
     ${If} $PurgeLocalData == ${BST_CHECKED}
         ClearErrors
-        ExecWait '"$INSTDIR\CrossDesk.exe" --purge-local-data' $0
+        ExecWait '"$INSTDIR\TorobyteRemote.exe" --purge-local-data' $0
         ${If} ${Errors}
         ${OrIf} $0 != 0
             MessageBox MB_ICONSTOP|MB_OK "No se pudieron eliminar todos los datos de Torobyte Remote. Cierra cualquier programa que esté usando esos archivos y vuelve a ejecutar la desinstalación." /SD IDOK
@@ -273,6 +284,7 @@ uninstallApp:
     Call un.RemoveUsbmmiddDriver
 
     ; Delete main executable and uninstaller
+    Delete "$INSTDIR\TorobyteRemote.exe"
     Delete "$INSTDIR\CrossDesk.exe"
     Delete "$INSTDIR\crossdesk_updater.exe"
     Delete "$INSTDIR\crossdesk_service.exe"
@@ -321,7 +333,7 @@ Function LaunchApp
     ${If} $UpdateMode = 1
         Return
     ${EndIf}
-    Exec "$INSTDIR\CrossDesk.exe"
+    Exec "$INSTDIR\TorobyteRemote.exe"
 FunctionEnd
 
 Function .onInstFailed
@@ -330,64 +342,65 @@ FunctionEnd
 
 Function InstallRemotePrinter
     DetailPrint "Instalando impresora virtual Torobyte Remote Printer..."
-    ExecWait '"$INSTDIR\CrossDesk.exe" --install-remote-printer' $0
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --install-remote-printer' $0
 FunctionEnd
 
 Function un.RemoveRemotePrinter
     DetailPrint "Eliminando impresora virtual Torobyte Remote Printer..."
-    ExecWait '"$INSTDIR\CrossDesk.exe" --uninstall-remote-printer' $0
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --uninstall-remote-printer' $0
 FunctionEnd
 
 Function StopInstalledService
-    IfFileExists "$INSTDIR\CrossDesk.exe" 0 stop_with_sc
+    IfFileExists "$INSTDIR\TorobyteRemote.exe" 0 stop_with_sc
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 stop_with_sc
 
-    DetailPrint "Deteniendo el servicio actual de Torobyte Remote"
-    ExecWait '"$INSTDIR\CrossDesk.exe" --service-stop' $0
+    DetailPrint "Deteniendo el servicio actual de Torobyte Remoto"
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-stop' $0
     ${If} $0 = 0
         Return
     ${EndIf}
 
 stop_with_sc:
-    DetailPrint "Deteniendo el servicio de Torobyte Remote mediante el Administrador de servicios"
+    DetailPrint "Deteniendo el servicio de Torobyte Remoto mediante el Administrador de servicios"
+    ExecWait '"$SYSDIR\sc.exe" stop CrossDeskService' $0
     ExecWait '"$SYSDIR\sc.exe" stop ${PRODUCT_SERVICE_NAME}' $0
     ${If} $0 != 0
     ${AndIf} $0 != 1060
     ${AndIf} $0 != 1062
-        MessageBox MB_ICONSTOP|MB_OK "No se pudo detener el servicio actual de Torobyte Remote. Se cancelará la instalación."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo detener el servicio actual de Torobyte Remoto. Se cancelará la instalación."
         Abort
     ${EndIf}
     Sleep 1500
 FunctionEnd
 
 Function RegisterInstalledService
-    IfFileExists "$INSTDIR\CrossDesk.exe" 0 missing_service_binary
+    IfFileExists "$INSTDIR\TorobyteRemote.exe" 0 missing_service_binary
     IfFileExists "$INSTDIR\crossdesk_service.exe" 0 missing_service_binary
     IfFileExists "$INSTDIR\crossdesk_session_helper.exe" 0 missing_service_binary
 
-    DetailPrint "Registrando el servicio de Torobyte Remote"
-    ExecWait '"$INSTDIR\CrossDesk.exe" --service-install' $0
+    DetailPrint "Registrando el servicio de Torobyte Remoto"
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-install' $0
     ${If} $0 != 0
-        MessageBox MB_ICONSTOP|MB_OK "No se pudo registrar el servicio de Torobyte Remote. Se cancelará la instalación."
+        MessageBox MB_ICONSTOP|MB_OK "No se pudo registrar el servicio de Torobyte Remoto. Se cancelará la instalación."
         Abort
     ${EndIf}
 
     ; Ensure the Windows lock-screen/SAS service starts automatically and immediately,
-    ; and register user-session autostart so Torobyte Remote opens on login right away.
+    ; and register user-session autostart so Torobyte Remoto opens on login right away.
     nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${PRODUCT_SERVICE_NAME} start= auto'
     Pop $0
-    ExecWait '"$INSTDIR\CrossDesk.exe" --service-start' $0
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-start' $0
     ${If} $0 != 0
         nsExec::ExecToLog '"$SYSDIR\sc.exe" start ${PRODUCT_SERVICE_NAME}'
         Pop $0
     ${EndIf}
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TorobyteRemote" '"$INSTDIR\CrossDesk.exe" --autostart'
-    DetailPrint "Servicio de Torobyte Remote registrado e iniciado"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "TorobyteRemote" '"$INSTDIR\TorobyteRemote.exe" --autostart'
+    DetailPrint "Servicio de Torobyte Remoto registrado e iniciado"
 
     Return
 
 missing_service_binary:
-    MessageBox MB_ICONSTOP|MB_OK "Faltan archivos del servicio de Torobyte Remote en el instalador. Se cancelará la instalación."
+    MessageBox MB_ICONSTOP|MB_OK "Faltan archivos del servicio de Torobyte Remoto en el instalador. Se cancelará la instalación."
     Abort
 FunctionEnd
 
@@ -399,13 +412,13 @@ Function un.UnregisterInstalledService
     ${EndIf}
     DeleteRegKey HKLM "Software\CrossDesk\Unattended"
     SetRegView 32
-    IfFileExists "$INSTDIR\CrossDesk.exe" 0 unregister_with_sc
+    IfFileExists "$INSTDIR\TorobyteRemote.exe" 0 unregister_with_sc
 
-    DetailPrint "Deteniendo el servicio de Torobyte Remote"
-    ExecWait '"$INSTDIR\CrossDesk.exe" --service-stop' $0
+    DetailPrint "Deteniendo el servicio de Torobyte Remoto"
+    ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-stop' $0
     ${If} $0 = 0
-        DetailPrint "Eliminando el servicio de Torobyte Remote"
-        ExecWait '"$INSTDIR\CrossDesk.exe" --service-uninstall' $0
+        DetailPrint "Eliminando el servicio de Torobyte Remoto"
+        ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-uninstall' $0
         ${If} $0 = 0
             Return
         ${EndIf}

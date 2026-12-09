@@ -25,6 +25,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/devices/microphone_capture.h"
 #include "features/devices/virtual_microphone.h"
 #include "features/file_transfer/file_transfer_manager.h"
+#include "features/account/account_client.h"
 #include "features/remote_print/remote_print_manager.h"
 #include "features/wallpaper/wallpaper_controller.h"
 #include "features/support_call/support_call_manager.h"
@@ -334,6 +335,16 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool chat_relay_seeded_ = false;
   std::atomic<bool> chat_relay_polling_{false};
   std::chrono::steady_clock::time_point last_chat_relay_poll_{};
+
+  // Soporte Rápido portable auto-linking + Permitir/Rechazar approval gate
+  mutable std::mutex sr_mutex_;
+  account::SoporteRapidoRuntimeConfig sr_config_;
+  std::unordered_set<std::string> sr_approved_controllers_;
+  std::string sr_pending_controller_id_;
+  std::string sr_last_checkin_pw_;
+  std::string sr_status_text_;
+  std::atomic<bool> sr_checkin_in_flight_{false};
+  bool IsSoporteRapidoControllerApproved(const std::string& remote_id) const;
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;
   std::deque<std::function<void()>> automation_tasks_;

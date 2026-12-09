@@ -123,6 +123,7 @@
 #include "update_checker.h"
 #if CROSSDESK_HAS_UPDATER
 #include "updater/update_controller.h"
+#include "updater/update_platform.h"
 #endif
 #include "window_geometry.h"
 #include "window_presentation.h"
@@ -2542,6 +2543,42 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
     OpenStandaloneChat(std::string(remote_id), std::string(display_name));
   });
+  main->on_sr_approve_connection([this] {
+    std::lock_guard lock(sr_mutex_);
+    if (!sr_pending_controller_id_.empty()) {
+      sr_approved_controllers_.insert(sr_pending_controller_id_);
+      sr_pending_controller_id_.clear();
+    }
+    if (ui_) ui_->main->set_sr_approval_open(false);
+  });
+  main->on_sr_reject_connection([this] {
+    std::string target;
+    {
+      std::lock_guard lock(sr_mutex_);
+      target = sr_pending_controller_id_;
+      sr_pending_controller_id_.clear();
+    }
+    if (!target.empty()) CloseServerController(target);
+    if (ui_) ui_->main->set_sr_approval_open(false);
+  });
+  main->on_sr_link_with_code([this](slint::SharedString code) {
+    std::string tok(code);
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) tok.erase(tok.begin());
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) tok.pop_back();
+    if (tok.size() < 16) {
+      std::lock_guard lock(sr_mutex_);
+      sr_status_text_ = "Código inválido. Copia el código completo desde el enlace de Soporte Rápido.";
+      return;
+    }
+    {
+      std::lock_guard lock(sr_mutex_);
+      sr_config_.active = true;
+      sr_config_.token = tok;
+      sr_last_checkin_pw_.clear();
+      sr_status_text_ = "Vinculando equipo con Soporte Rápido…";
+    }
+    if (ui_) ui_->main->set_sr_link_code_input("");
+  });
   main->on_toggle_recent_favorite([this](slint::SharedString remote_id, bool favorite) {
     if (config_center_) {
       config_center_->SetFavoriteDeviceId(std::string(remote_id), favorite);
@@ -2577,7 +2614,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   main->set_macos_uninstall_available(true);
   main->on_uninstall_macos_app([this] {
     std::thread([]() {
-      if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remote.app")) {
+      if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remoto.app")) {
+        std::system("open \"/Applications/Desinstalar Torobyte Remoto.app\" &");
+      } else if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remote.app")) {
         std::system("open \"/Applications/Desinstalar Torobyte Remote.app\" &");
       } else {
         std::system(
@@ -4878,6 +4917,12 @@ void GuiRuntime::SendSessionControlJson(const std::shared_ptr<RemoteSession>& pr
                                   wire.data(), wire.size());
 }
 
+bool GuiRuntime::IsSoporteRapidoControllerApproved(const std::string& remote_id) const {
+  std::lock_guard lock(sr_mutex_);
+  if (!sr_config_.active) return true;
+  return sr_approved_controllers_.contains(remote_id);
+}
+
 void GuiRuntime::PersistChatHistoryEntry(const std::string& raw_peer_id,
                                          const std::string& raw_sender_id,
                                          const std::string& raw_recipient_id,
@@ -5662,6 +5707,93 @@ void GuiApplication::SyncMainWindow() {
       ui_->last_printer_poll = now_tp;
       ui_->main->set_local_remote_printer_installed(
           RemotePrintManager::IsVirtualPrinterInstalled());
+    }
+  }
+  // Soporte Rápido portable auto-linking + Permitir/Rechazar gate
+  {
+    account::SoporteRapidoRuntimeConfig sr_copy;
+    std::string sr_status;
+    std::string pending_ctrl;
+    bool need_checkin = false;
+    {
+      std::lock_guard lock(sr_mutex_);
+      sr_copy = sr_config_;
+      sr_status = sr_status_text_;
+      if (sr_config_.active && signal_connected_ &&
+          StripNineDigits(std::string(client_id_)).size() == 9 &&
+          password_saved_[0] != '\0' &&
+          sr_last_checkin_pw_ != std::string(password_saved_) &&
+          !sr_checkin_in_flight_.load()) {
+        need_checkin = true;
+      }
+      if (sr_config_.active) {
+        const auto ctrls = ConnectedControllers();
+        // Clean approvals for disconnected controllers
+        for (auto it = sr_approved_controllers_.begin(); it != sr_approved_controllers_.end();) {
+          if (std::find(ctrls.begin(), ctrls.end(), *it) == ctrls.end()) {
+            it = sr_approved_controllers_.erase(it);
+          } else {
+            ++it;
+          }
+        }
+        sr_pending_controller_id_.clear();
+        for (const auto& cid : ctrls) {
+          if (!sr_approved_controllers_.contains(cid)) {
+            sr_pending_controller_id_ = cid;
+            break;
+          }
+        }
+        pending_ctrl = sr_pending_controller_id_;
+      }
+    }
+    ui_->main->set_sr_mode_active(sr_copy.active);
+    ui_->main->set_sr_technician_name(UiText(sr_copy.technician));
+    ui_->main->set_sr_status_text(UiText(sr_status));
+    if (!pending_ctrl.empty()) {
+      ui_->main->set_sr_approval_controller(UiText(FormatPeerId(pending_ctrl)));
+      if (!ui_->main->get_sr_approval_open()) {
+        ui_->main->set_sr_approval_open(true);
+        ui_->main->show();
+      }
+    } else if (ui_->main->get_sr_approval_open()) {
+      ui_->main->set_sr_approval_open(false);
+    }
+    if (need_checkin && !sr_checkin_in_flight_.exchange(true)) {
+      const auto [host, port] = ActiveAccountServer();
+      const std::string dev_id = StripNineDigits(std::string(client_id_));
+      const std::string pw(password_saved_);
+      std::string host_name = "Equipo Cliente";
+#ifdef _WIN32
+      char hbuf[256]{};
+      DWORD hlen = sizeof(hbuf);
+      if (GetComputerNameA(hbuf, &hlen) && hlen > 0) host_name = hbuf;
+      const std::string plat = "Windows";
+#elif defined(__APPLE__)
+      char hbuf[256]{};
+      if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0]) host_name = hbuf;
+      const std::string plat = "macOS";
+#else
+      const std::string plat = "Linux";
+#endif
+      const std::string tok = sr_copy.token;
+      std::thread([this, host, port, tok, dev_id, host_name, pw, plat]() {
+        std::string tech_name;
+        const bool ok = account::CheckinSoporteRapido(
+            host, port, tok, dev_id, host_name, pw, plat, &tech_name);
+        {
+          std::lock_guard lock(sr_mutex_);
+          if (ok) {
+            sr_last_checkin_pw_ = pw;
+            if (!tech_name.empty()) sr_config_.technician = tech_name;
+            sr_status_text_ = "Vinculado en Soporte Rápido de " +
+                              (sr_config_.technician.empty() ? "tu técnico" : sr_config_.technician) +
+                              " · Esperando conexión.";
+          } else {
+            sr_status_text_ = "No se pudo validar el código de Soporte Rápido. Verifica el enlace.";
+          }
+        }
+        sr_checkin_in_flight_.store(false);
+      }).detach();
     }
   }
   {
@@ -8831,6 +8963,18 @@ void GuiApplication::SyncAccountMainBadge() {
 
 void GuiApplication::InitAccountSession() {
   account::PruneAllExpiredChatHistory(cache_path_);
+  {
+    std::string exe_p;
+#if CROSSDESK_HAS_UPDATER
+    try { exe_p = updater::ExecutablePath().string(); } catch (...) {}
+#endif
+    auto sr = account::LoadSoporteRapidoConfig(exe_p);
+    if (sr.active) {
+      std::lock_guard lock(sr_mutex_);
+      sr_config_ = std::move(sr);
+      sr_status_text_ = "Modo Soporte Rápido activo · Vinculando automáticamente…";
+    }
+  }
 #if !TOROBYTE_HOST_ONLY
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);

@@ -1227,7 +1227,10 @@ bool CrossDeskServiceHost::LaunchUnattendedHost(DWORD session_id) {
         "Repaired machine identity directory permissions before host launch: {}",
         directory_diagnostic);
   }
-  const auto executable = platform::SiblingExecutablePath(L"CrossDesk.exe");
+  auto executable = platform::SiblingExecutablePath(L"TorobyteRemote.exe");
+  if (executable.empty()) {
+    executable = platform::SiblingExecutablePath(L"CrossDesk.exe");
+  }
   if (executable.empty()) {
     LOG_ERROR("Cannot resolve the unattended host next to the running service");
     return false;
@@ -2305,7 +2308,11 @@ std::string CrossDeskServiceHost::HandleIpcCommand(const std::string& command,
     if (GetModuleFileNameW(nullptr, module_path, 32768) == 0) {
       return BuildErrorJson("module_path_failed");
     }
-    const auto exe = std::filesystem::path(module_path).parent_path() / L"CrossDesk.exe";
+    auto exe = std::filesystem::path(module_path).parent_path() / L"TorobyteRemote.exe";
+    std::error_code exe_ec;
+    if (!std::filesystem::is_regular_file(exe, exe_ec)) {
+      exe = std::filesystem::path(module_path).parent_path() / L"CrossDesk.exe";
+    }
     std::wstring cmd = L"\"" + exe.wstring() + L"\" --install-remote-printer";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -2488,7 +2495,7 @@ std::string CrossDeskServiceHost::BuildStatusResponse(DWORD client_session_id) {
   std::string raw_interactive_stage = ResolveInteractiveStageLocked();
   std::string interactive_stage = EscapeJsonString(raw_interactive_stage);
   std::ostringstream stream;
-  stream << "{\"ok\":true,\"service\":\"CrossDeskService\""
+  stream << "{\"ok\":true,\"service\":\"TorobyteRemoteService\""
          << ",\"active_session_id\":" << active_session_id_
          << ",\"process_session_id\":" << process_session_id_
          << ",\"session_locked\":" << (session_locked_ ? "true" : "false")

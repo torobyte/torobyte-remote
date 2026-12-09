@@ -11,13 +11,19 @@ else
     TARGET_HOME="${HOME:-/Users/Shared}"
 fi
 
-echo "Cerrando Torobyte Remote..."
+echo "Cerrando Torobyte Remoto..."
+pkill -x "TorobyteRemote" 2>/dev/null || true
 pkill -x "CrossDesk" 2>/dev/null || true
+pkill -x "Torobyte Remoto" 2>/dev/null || true
 pkill -x "Torobyte Remote" 2>/dev/null || true
+pkill -x "Torobyte Remoto Host" 2>/dev/null || true
 pkill -x "Torobyte Remote Host" 2>/dev/null || true
 sleep 0.5
 
 echo "Eliminando aplicaciones..."
+rm -rf "/Applications/Torobyte Remoto.app"
+rm -rf "/Applications/Torobyte Remoto Host.app"
+rm -rf "/Applications/Desinstalar Torobyte Remoto.app"
 rm -rf "/Applications/Torobyte Remote.app"
 rm -rf "/Applications/Torobyte Remote Host.app"
 rm -rf "/Applications/Desinstalar Torobyte Remote.app"

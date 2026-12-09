@@ -119,7 +119,8 @@ bool SupportedInstallation(const fs::path& application) {
       DWORD bytes = sizeof(directory);
       if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"InstallLocation", view, nullptr,
                        directory, &bytes) == ERROR_SUCCESS &&
-          Normalized(fs::path(directory) / L"CrossDesk.exe") == normalized_app &&
+          (Normalized(fs::path(directory) / L"TorobyteRemote.exe") == normalized_app ||
+           Normalized(fs::path(directory) / L"CrossDesk.exe") == normalized_app) &&
           fs::is_regular_file(HelperPath(application))) {
         return true;
       }

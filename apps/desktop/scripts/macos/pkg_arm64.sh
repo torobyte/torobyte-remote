@@ -5,14 +5,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 if [[ "${TOROBYTE_HOST_ONLY:-false}" == "true" || "${TOROBYTE_HOST_ONLY:-0}" == "1" ]]; then
     APP_NAME="torobyte-remote-host"
-    APP_DISPLAY_NAME="Torobyte Remote Host"
-    IDENTIFIER="com.torobyte.remote.host"
+    APP_DISPLAY_NAME="Torobyte Remoto Host"
+    IDENTIFIER="com.torobyte.remoto.host"
 else
     APP_NAME="torobyte-remote"
-    APP_DISPLAY_NAME="Torobyte Remote"
-    IDENTIFIER="com.torobyte.remote"
+    APP_DISPLAY_NAME="Torobyte Remoto"
+    IDENTIFIER="com.torobyte.remoto"
 fi
-EXECUTABLE_NAME="CrossDesk"
+EXECUTABLE_NAME="TorobyteRemote"
 EXECUTABLE_PATH="${PROJECT_ROOT}/build/macosx/arm64/release/crossdesk"
 PLATFORM="macos"
 ARCH="arm64"
@@ -170,7 +170,7 @@ cat > build_pkg_resources/welcome.html <<EOF
 <body>
     <h1>Bienvenido a la instalación de ${INSTALLER_TITLE}</h1>
     <p>${APP_DISPLAY_NAME} requiere macOS ${MACOS_MIN_VERSION} o posterior y se instalará en la carpeta Aplicaciones.</p>
-    <p>El instalador incluye un micrófono virtual integrado. Para usar el micrófono del equipo de control en este Mac, selecciona CrossDesk Microphone en tus aplicaciones de reuniones o grabación.</p>
+    <p>El instalador incluye un micrófono virtual integrado para llamadas y audio remoto en este Mac.</p>
     <p>Al abrirlo por primera vez, ${APP_DISPLAY_NAME} te guiará para conceder los permisos necesarios en Ajustes del Sistema (Accesibilidad, Grabación de pantalla y Audio del sistema).</p>
     <p>Al finalizar la instalación, abre ${APP_DISPLAY_NAME} desde la carpeta Aplicaciones.</p>
 </body>
@@ -178,7 +178,7 @@ cat > build_pkg_resources/welcome.html <<EOF
 EOF
 
 echo "creating macOS uninstaller app..."
-UNINSTALLER_BUNDLE="Desinstalar Torobyte Remote.app"
+UNINSTALLER_BUNDLE="Desinstalar Torobyte Remoto.app"
 rm -rf "${UNINSTALLER_BUNDLE}"
 mkdir -p "${UNINSTALLER_BUNDLE}/Contents/MacOS" "${UNINSTALLER_BUNDLE}/Contents/Resources"
 cp "${SCRIPT_DIR}/uninstall_torobyte.sh" "${UNINSTALLER_BUNDLE}/Contents/Resources/uninstall_torobyte.sh"
@@ -192,11 +192,11 @@ cat > "${UNINSTALLER_BUNDLE}/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Desinstalar Torobyte Remote</string>
+    <string>Desinstalar Torobyte Remoto</string>
     <key>CFBundleDisplayName</key>
-    <string>Desinstalar Torobyte Remote</string>
+    <string>Desinstalar Torobyte Remoto</string>
     <key>CFBundleIdentifier</key>
-    <string>com.torobyte.remote.uninstaller</string>
+    <string>com.torobyte.remoto.uninstaller</string>
     <key>CFBundleVersion</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleShortVersionString</key>

@@ -144,7 +144,8 @@ std::string PlatformKey(const fs::path& executable, bool portable) {
 #if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
       true;
 #else
-      exe_str.find("Torobyte Remote Host") != std::string::npos;
+      (exe_str.find("Torobyte Remoto Host") != std::string::npos ||
+       exe_str.find("Torobyte Remote Host") != std::string::npos);
 #endif
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
   (void)executable;

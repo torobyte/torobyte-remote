@@ -256,13 +256,13 @@ export global UiStrings {
     in-out property <string> wayland-recommendation-title;
     in-out property <string> wayland-recommendation-message;
     in-out property <string> wayland-notice-acknowledge: "Got it";
-    in-out property <string> service-setup-title: "Instalar servicio de Torobyte Remote";
+    in-out property <string> service-setup-title: "Instalar servicio de Torobyte Remoto";
     in-out property <string> service-setup-message: "Administrator permission is required to control this device while it is locked.";
     in-out property <string> service-settings-label: "Lock-screen control service";
     in-out property <string> install-service: "Install";
     in-out property <string> service-installed: "Installed";
     in-out property <string> repair-service: "Repair";
-    in-out property <string> service-repair-title: "Reparar servicio de Torobyte Remote";
+    in-out property <string> service-repair-title: "Reparar servicio de Torobyte Remoto";
     in-out property <string> service-repair-message;
     in-out property <string> do-not-remind: "Do not remind again";
     in-out property <string> notification: "Notification";
@@ -486,7 +486,7 @@ component PasswordInput inherits FlatSurface {
 
 export component MainWindow inherits Window {
     title: root.window-title;
-    out property <string> window-title: root.gallery-mode ? "Torobyte Remote " + GalleryStrings.texts[54] : root.host-only-mode ? "Torobyte Remote Host" : "Torobyte Remote";
+    out property <string> window-title: root.gallery-mode ? "Torobyte Remoto " + GalleryStrings.texts[54] : root.host-only-mode ? "Torobyte Remoto Host" : "Torobyte Remoto";
     icon: @image-url("../../../resources/linux/crossdesk_256x256.png");
     preferred-width: root.minimum-window-width;
     preferred-height: root.minimum-window-height;
@@ -560,6 +560,16 @@ export component MainWindow inherits Window {
     callback ab-search-changed(string);
     callback ab-connect-device(int);
     callback open-peer-chat(string, string);
+    in property <bool> sr-mode-active: false;
+    in property <string> sr-technician-name: "";
+    in property <string> sr-status-text: "";
+    in-out property <bool> sr-approval-open: false;
+    in property <string> sr-approval-controller: "";
+    in-out property <bool> sr-link-modal-open: false;
+    in-out property <string> sr-link-code-input: "";
+    callback sr-approve-connection();
+    callback sr-reject-connection();
+    callback sr-link-with-code(string);
     callback ab-toggle-favorite(int, bool);
     callback ab-save-folder(int, string);
     callback ab-confirm-delete(string, int);
@@ -1750,6 +1760,38 @@ export component MainWindow inherits Window {
                     nav-cfg-t := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.settings-open = true; }
+                    }
+                }
+
+                // Soporte Rápido quick-link button in sidebar
+                Rectangle {
+                    height: 36px; border-radius: 10px;
+                    background: root.sr-mode-active ? #0ea5e933
+                        : (nav-sr-t.has-hover ? #ffffff18 : #ffffff0c);
+                    border-width: 1px;
+                    border-color: root.sr-mode-active ? #38bdf8 : #ffffff18;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 8px;
+                        Text {
+                            text: "⚡";
+                            font-size: 13px;
+                            color: #38bdf8;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.sr-mode-active
+                                ? (root.sr-technician-name != "" ? root.sr-technician-name : "Soporte Rápido ✓")
+                                : "Soporte Rápido";
+                            color: root.sr-mode-active ? white : #dbeafe;
+                            font-size: 12px; font-weight: root.sr-mode-active ? 700 : 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+                    nav-sr-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.sr-link-modal-open = true; }
                     }
                 }
 
@@ -4983,6 +5025,135 @@ export component MainWindow inherits Window {
                             clicked => { root.open-download(); }
                             update-action-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Soporte Rápido: client approval modal (Permitir / Rechazar)
+    if root.sr-approval-open: Rectangle {
+        background: #07142bcc;
+        z: 60;
+        TouchArea {}
+        Rectangle {
+            width: min(410px, parent.width - 40px);
+            height: 230px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: UiSurface.surface;
+            border-width: 2px;
+            border-color: #0284c7;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Text {
+                    text: "⚡ Solicitud de Soporte Rápido";
+                    font-size: 17px; font-weight: 700;
+                    color: WorkbenchStyle.text;
+                }
+                Text {
+                    text: (root.sr-technician-name != "" ? root.sr-technician-name : "Un técnico de soporte")
+                        + " solicita conectarse a este equipo para brindarte asistencia remota.\n(ID solicitante: "
+                        + root.sr-approval-controller + ")";
+                    font-size: 13px;
+                    color: WorkbenchStyle.muted-text;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Rectangle {
+                        height: 38px; min-width: 112px; border-radius: 9px;
+                        background: sr-rej-t.pressed ? #991b1b : sr-rej-t.has-hover ? #b91c1c : #dc2626;
+                        Text {
+                            text: "Rechazar"; color: white; font-size: 13px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        sr-rej-t := TouchArea { mouse-cursor: pointer; clicked => { root.sr-reject-connection(); } }
+                    }
+                    Rectangle {
+                        height: 38px; min-width: 130px; border-radius: 9px;
+                        background: sr-acc-t.pressed ? #15803d : sr-acc-t.has-hover ? #16a34a : #22c55e;
+                        Text {
+                            text: "Permitir acceso"; color: white; font-size: 13px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        sr-acc-t := TouchArea { mouse-cursor: pointer; clicked => { root.sr-approve-connection(); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // Soporte Rápido: link by code modal
+    if root.sr-link-modal-open: Rectangle {
+        background: #07142b99;
+        z: 58;
+        TouchArea { clicked => { root.sr-link-modal-open = false; } }
+        Rectangle {
+            width: min(420px, parent.width - 40px);
+            height: 250px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 16px;
+            background: UiSurface.surface;
+            border-width: 1px;
+            border-color: UiSurface.edge;
+            TouchArea {}
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Text {
+                    text: "⚡ Vincular con Soporte Rápido";
+                    font-size: 16px; font-weight: 700;
+                    color: WorkbenchStyle.text;
+                }
+                Text {
+                    text: root.sr-status-text != "" ? root.sr-status-text
+                        : "Pega el código de vinculación que te entregó tu técnico para aparecer automáticamente en su carpeta Soporte Rápido y aprobar su conexión con 1 clic.";
+                    font-size: 12px;
+                    color: root.sr-mode-active ? #059669 : WorkbenchStyle.muted-text;
+                    wrap: word-wrap;
+                }
+                FlatSurface {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: ControlStyle.input-surface;
+                    outline-color: sr-in.has-focus ? UiSurface.focus : UiSurface.edge;
+                    if root.sr-link-code-input == "": Text {
+                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        text: "Código de vinculación del técnico...";
+                        color: ControlStyle.input-placeholder; font-size: 13px; vertical-alignment: center;
+                    }
+                    sr-in := TextInput {
+                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        text <=> root.sr-link-code-input;
+                        font-size: 13px; color: WorkbenchStyle.text;
+                        vertical-alignment: center;
+                        accepted => {
+                            if root.sr-link-code-input != "" {
+                                root.sr-link-with-code(root.sr-link-code-input);
+                            }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; background: transparent; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    WorkbenchButton {
+                        height: 34px; width: 92px;
+                        text: "Cerrar";
+                        clicked => { root.sr-link-modal-open = false; }
+                    }
+                    WorkbenchButton {
+                        height: 34px; width: 120px;
+                        primary: true;
+                        text: "Vincular";
+                        enabled: root.sr-link-code-input != "";
+                        clicked => { root.sr-link-with-code(root.sr-link-code-input); }
                     }
                 }
             }

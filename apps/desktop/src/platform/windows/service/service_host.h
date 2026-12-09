@@ -22,10 +22,10 @@
 
 namespace crossdesk {
 
-inline constexpr wchar_t kCrossDeskServiceName[] = L"CrossDeskService";
-inline constexpr wchar_t kCrossDeskServiceDisplayName[] = L"CrossDesk Service";
+inline constexpr wchar_t kCrossDeskServiceName[] = L"TorobyteRemoteService";
+inline constexpr wchar_t kCrossDeskServiceDisplayName[] = L"Torobyte Remoto Service";
 inline constexpr wchar_t kCrossDeskServicePipeName[] =
-    L"\\\\.\\pipe\\CrossDeskService";
+    L"\\\\.\\pipe\\TorobyteRemoteService";
 
 class CrossDeskServiceHost {
  public:

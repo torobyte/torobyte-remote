@@ -5,6 +5,7 @@ param(
   [string]$Arch = "x64",
   [switch]$Portable,
   [switch]$HostOnly,
+  [switch]$SoporteRapido,
   [string]$BuildRoot = (Join-Path $PSScriptRoot "..\..\..\..\build")
 )
 
@@ -122,10 +123,14 @@ try {
     "/DTARGET_ARCH=$Arch",
     "/DAPP_BUILD_DIR=$releaseDir"
   )
-  if ($HostOnly) {
-    $nsisArgs += "/DHOST_ONLY=1"
+  if ($SoporteRapido) {
+    & makensis @nsisArgs "soporte_rapido_portable.nsi"
+  } else {
+    if ($HostOnly) {
+      $nsisArgs += "/DHOST_ONLY=1"
+    }
+    & makensis @nsisArgs "nsis_script.nsi"
   }
-  & makensis @nsisArgs "nsis_script.nsi"
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
