@@ -62,6 +62,24 @@ void PeerEventHandler::OnReceiveVideoBuffer(
         received_native ? received_native->width : video_frame->width,
         received_native ? received_native->height : video_frame->height,
         timing_now);
+    if (props->recorder_ && props->recorder_->IsRecording()) {
+      const int rw = received_native ? received_native->width : video_frame->width;
+      const int rh = received_native ? received_native->height : video_frame->height;
+      if (rw > 0 && rh > 0 && !(rw % 2) && !(rh % 2)) {
+        const size_t rbytes = static_cast<size_t>(rw) * static_cast<size_t>(rh) * 3 / 2;
+        if (received_native) {
+          thread_local std::vector<uint8_t> rec_nv12;
+          if (rec_nv12.size() != rbytes) rec_nv12.resize(rbytes);
+          if (received_native->copy_to_nv12(received_native->owner,
+                                            rec_nv12.data(), rbytes) == 0) {
+            props->recorder_->PushNv12Frame(rec_nv12.data(), rw, rh);
+          }
+        } else if (video_frame->data && video_frame->size >= rbytes) {
+          props->recorder_->PushNv12Frame(
+              reinterpret_cast<const uint8_t*>(video_frame->data), rw, rh);
+        }
+      }
+    }
     // Convert only visible thumbnails, off the UI thread. A session retains
     // one latest RGBA image, not an unbounded queue of frames.
     const int preview_width = props->gallery_preview_width_.load();

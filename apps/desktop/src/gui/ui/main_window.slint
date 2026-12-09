@@ -513,6 +513,8 @@ export component MainWindow inherits Window {
     in property <string> ab-account-display-name: "";
     in-out property <string> ab-login-username: "";
     in-out property <string> ab-login-password: "";
+    in-out property <string> ab-login-totp: "";
+    in property <bool> ab-login-requires-2fa: false;
     in property <string> ab-login-error: "";
     in property <string> ab-status-text: "";
     in property <string> ab-error-text: "";
@@ -903,6 +905,7 @@ export component MainWindow inherits Window {
     in-out property <bool> deskhub-enabled: false;
     in-out property <bool> deskhub-enabled-draft: false;
     in-out property <bool> hide-wallpaper-on-connect: false;
+    in-out property <bool> auto-record-sessions: false;
     in-out property <int> theme-mode-index: 0;
     in property <[string]> call-mic-options: ["Predeterminado del sistema"];
     in-out property <int> call-mic-index: 0;
@@ -2050,6 +2053,8 @@ export component MainWindow inherits Window {
             account-plan-label: root.account-plan-label;
             login-username <=> root.ab-login-username;
             login-password <=> root.ab-login-password;
+            login-totp <=> root.ab-login-totp;
+            login-requires-2fa: root.ab-login-requires-2fa;
             login-error: root.ab-login-error;
             status-text: root.ab-status-text;
             error-text: root.ab-error-text;
@@ -4150,6 +4155,11 @@ export component MainWindow inherits Window {
                                 label: root.is-english ? "Hide desktop wallpaper (black background)" : "Ocultar fondo de escritorio (fondo negro)";
                                 divider: true;
                                 checked <=> root.hide-wallpaper-on-connect;
+                            }
+                            SettingsToggleRow {
+                                label: root.is-english ? "Auto-record remote sessions (local AVI)" : "Grabar sesiones automáticamente (video local)";
+                                divider: true;
+                                checked <=> root.auto-record-sessions;
                             }
                             SettingsRow {
                                 label: root.is-english ? "Remote printer driver" : "Impresora remota (Torobyte)";

@@ -760,6 +760,8 @@ function setup_targets()
             "apps/desktop/src/gui/features/remote_print/*.cpp",
             "apps/desktop/src/gui/features/wallpaper/*.cpp",
             "apps/desktop/src/gui/features/support_call/*.cpp",
+            "apps/desktop/src/gui/features/session_recording/*.cpp",
+            "apps/desktop/src/gui/features/telemetry/*.cpp",
             "apps/desktop/src/gui/features/settings/*.cpp", "apps/desktop/src/gui/features/gallery/*.cpp")
         -- Only these translation units consume the application version. Keep
         -- version changes out of the flags for media and the rest of the GUI.

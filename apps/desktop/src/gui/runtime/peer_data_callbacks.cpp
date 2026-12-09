@@ -226,6 +226,13 @@ void PeerEventHandler::OnReceiveDataBuffer(
         }
         return;
       }
+      if (msg_type == "torobyte_block_input") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id)) {
+          runtime->SetHostInputBlocked(remote_id, msg.value("blocked", false));
+        }
+        return;
+      }
       if (msg_type == "torobyte_query_printer" ||
           msg_type == "torobyte_install_printer") {
         if (source_id == runtime->control_data_label_ &&

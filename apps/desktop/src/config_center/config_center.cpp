@@ -308,6 +308,8 @@ int ConfigCenter::Load(LoadMode mode) {
   }
   call_bg_mode_.store(static_cast<int>(
       std::clamp<long>(ini_->GetLongValue(section_, "call_bg_mode", 0), 0, 2)));
+  auto_record_sessions_.store(
+      ini_->GetBoolValue(section_, "auto_record_sessions", false));
   autostart_bootstrap_applied_.store(
       ini_->GetBoolValue(section_, "autostart_bootstrap_applied", false));
   if (const char* favs = ini_->GetValue(section_, "favorite_device_ids", nullptr);
@@ -530,6 +532,7 @@ int ConfigCenter::Save() {
     ini_->SetValue(section_, "call_bg_image_path", call_bg_image_path_.c_str());
   }
   ini_->SetLongValue(section_, "call_bg_mode", call_bg_mode_.load());
+  ini_->SetBoolValue(section_, "auto_record_sessions", auto_record_sessions_.load());
   ini_->SetBoolValue(section_, "autostart_bootstrap_applied", autostart_bootstrap_applied_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
@@ -1063,6 +1066,13 @@ int ConfigCenter::SetCallBgImagePath(const std::string& path) {
 std::string ConfigCenter::GetCallBgImagePath() const {
   std::lock_guard<std::mutex> lock(media_devices_mutex_);
   return call_bg_image_path_;
+}
+
+int ConfigCenter::SetAutoRecordSessions(bool enable) {
+  if (StoreValues({{"auto_record_sessions", enable ? "true" : "false"}}) != 0)
+    return -1;
+  auto_record_sessions_.store(enable);
+  return 0;
 }
 
 std::string ConfigCenter::GetCallMicDevice() const {

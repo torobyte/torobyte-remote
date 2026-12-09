@@ -123,6 +123,7 @@ class ConfigCenter {
   int SetCallCameraDevice(const std::string& name);
   int SetCallBgMode(int mode);
   int SetCallBgImagePath(const std::string& path);
+  int SetAutoRecordSessions(bool enable);
   int SetAutostartBootstrapApplied(bool applied);
   bool IsFavoriteDeviceId(const std::string& device_id) const;
   int SetFavoriteDeviceId(const std::string& device_id, bool favorite);
@@ -194,6 +195,7 @@ class ConfigCenter {
   std::string GetCallCameraDevice() const;
   int GetCallBgMode() const { return call_bg_mode_.load(); }
   std::string GetCallBgImagePath() const;
+  bool IsAutoRecordSessions() const { return auto_record_sessions_.load(); }
   bool IsAutostartBootstrapApplied() const { return autostart_bootstrap_applied_.load(); }
 
   int Load(LoadMode mode = LoadMode::RepairFile);
@@ -275,6 +277,7 @@ class ConfigCenter {
   std::string call_camera_device_;
   std::atomic<int> call_bg_mode_{0};
   std::string call_bg_image_path_;
+  std::atomic<bool> auto_record_sessions_{false};
   std::atomic<bool> autostart_bootstrap_applied_{false};
   mutable std::mutex favorites_mutex_;
   std::vector<std::string> favorite_device_ids_;

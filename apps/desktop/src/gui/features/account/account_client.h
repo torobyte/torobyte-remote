@@ -12,6 +12,8 @@ struct UserInfo {
   int64_t id = 0;
   std::string username;
   std::string display_name;
+  std::string role = "technician";
+  bool totp_enabled = false;
   std::string company_name;
   std::string plan_name = "Pro";
   int64_t max_devices = 0;
@@ -68,6 +70,7 @@ struct ApiError {
 
 struct LoginResponse {
   bool ok = false;
+  bool requires_2fa = false;
   SavedSession session;
   ApiError error;
 };
@@ -127,7 +130,8 @@ bool SaveSession(const std::string& cache_path, const SavedSession& session);
 void ClearSession(const std::string& cache_path);
 
 LoginResponse Login(const std::string& host, int port,
-                    const std::string& username, const std::string& password);
+                    const std::string& username, const std::string& password,
+                    const std::string& totp_code = "");
 void Logout(const std::string& host, int port, const std::string& token);
 std::optional<PublicBranding> FetchPublicBranding(const std::string& host, int port);
 
@@ -190,6 +194,50 @@ bool CheckinSoporteRapido(const std::string& host, int port,
                           const std::string& password,
                           const std::string& platform,
                           std::string* technician_name_out = nullptr);
+
+// Automatic Session Reports (billing & SLA audit)
+std::string ReportSessionStart(const std::string& host, int port,
+                               const std::string& token,
+                               const std::string& device_id,
+                               const std::string& device_name,
+                               const std::string& folder_name,
+                               bool view_only);
+bool ReportSessionEnd(const std::string& host, int port,
+                      const std::string& token,
+                      const std::string& session_uid,
+                      int64_t duration_seconds,
+                      const std::string& notes = "");
+
+// Lightweight Agent Telemetry & Headless Remote Commands
+struct TelemetryPayload {
+  std::string device_id;
+  std::string hostname;
+  std::string os_name;
+  std::string os_version;
+  std::string app_version;
+  double cpu_percent = 0.0;
+  int64_t ram_used_mb = 0;
+  int64_t ram_total_mb = 0;
+  double disk_used_gb = 0.0;
+  double disk_total_gb = 0.0;
+  int64_t uptime_seconds = 0;
+  std::string logged_user;
+  std::string ip_local;
+};
+
+struct PendingRemoteCommand {
+  int64_t id = 0;
+  std::string command_type;
+  std::string command_arg;
+  std::string requested_by;
+};
+
+std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
+    const std::string& host, int port, const TelemetryPayload& payload);
+bool ReportCommandResult(const std::string& host, int port,
+                         int64_t command_id, const std::string& device_id,
+                         const std::string& status, const std::string& output,
+                         int exit_code);
 
 }  // namespace crossdesk::account
 

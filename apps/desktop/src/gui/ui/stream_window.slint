@@ -896,6 +896,12 @@ export component StreamWindow inherits Window {
     in property <int> guest-limit-seconds-left: -1;
     in property <string> guest-limit-time-text: "";
     in property <string> session-duration-text: "";
+    in property <bool> viewer-role-locked: false;
+    in property <bool> remote-input-blocked: false;
+    in property <bool> recording-active: false;
+    in property <string> recording-duration-text: "";
+    callback toggle-remote-input-block;
+    callback toggle-recording;
     in property <bool> reconnecting-active: false;
     in property <string> reconnecting-title: "";
     in property <string> reconnecting-detail: "";
@@ -2693,39 +2699,138 @@ export component StreamWindow inherits Window {
                 }
             }
 
-            if root.session-duration-text != "": Rectangle {
-                x: parent.width - self.width - 12px;
+            if root.session-duration-text != "": HorizontalLayout {
+                x: parent.width - self.preferred-width - 12px;
                 y: 10px;
-                width: dur-pill-row.preferred-width + 18px;
                 height: 26px;
-                border-radius: 13px;
-                background: #071734d8;
-                border-width: 1px;
-                border-color: #38bdf866;
+                spacing: 6px;
                 z: 10;
-                dur-pill-row := HorizontalLayout {
-                    padding-left: 9px;
-                    padding-right: 9px;
-                    spacing: 6px;
-                    alignment: center;
-                    Rectangle {
-                        width: 7px; height: 7px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: #22c55e;
+
+                // Record session button (REC / Stop)
+                Rectangle {
+                    width: rec-pill-row.preferred-width + 16px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: root.recording-active ? #dc2626e6 : (rec-ta.has-hover ? #0f294ce6 : #071734d8);
+                    border-width: 1px;
+                    border-color: root.recording-active ? #fca5a5 : #38bdf866;
+                    rec-pill-row := HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 5px; alignment: center;
+                        Rectangle {
+                            width: 7px; height: 7px; y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: root.recording-active ? white : #ef4444;
+                        }
+                        Text {
+                            text: root.recording-active
+                                ? ("REC " + root.recording-duration-text)
+                                : (root.is-english ? "Record" : "Grabar");
+                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                        }
                     }
-                    Text {
-                        text: FontAwesomeIcons.clock;
-                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                        color: #7dd3fc;
-                        vertical-alignment: center;
+                    rec-ta := TouchArea {
+                        width: parent.width; height: parent.height;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.toggle-recording(); }
                     }
-                    Text {
-                        text: root.session-duration-text;
-                        color: white;
-                        font-size: 11px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+                }
+
+                // View-only mode toggle pill
+                Rectangle {
+                    width: vo-pill-row.preferred-width + 16px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: !root.mouse-control-enabled ? #0284c7e6 : (vo-ta.has-hover ? #0f294ce6 : #071734d8);
+                    border-width: 1px;
+                    border-color: !root.mouse-control-enabled ? #7dd3fc : #38bdf866;
+                    vo-pill-row := HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 5px; alignment: center;
+                        Text {
+                            text: !root.mouse-control-enabled ? FontAwesomeIcons.eye : FontAwesomeIcons.eye-slash;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                            color: !root.mouse-control-enabled ? white : #93c5fd;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: !root.mouse-control-enabled
+                                ? (root.is-english ? "View only" : "Solo ver")
+                                : (root.is-english ? "Control" : "Control");
+                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                        }
+                    }
+                    vo-ta := TouchArea {
+                        width: parent.width; height: parent.height;
+                        mouse-cursor: root.viewer-role-locked ? MouseCursor.default : MouseCursor.pointer;
+                        clicked => {
+                            if !root.viewer-role-locked {
+                                root.toggle-mouse-control();
+                            }
+                        }
+                    }
+                }
+
+                // Block remote user keyboard/mouse pill (hidden for viewer role)
+                if !root.viewer-role-locked: Rectangle {
+                    width: blk-pill-row.preferred-width + 16px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: root.remote-input-blocked ? #d97706e6 : (blk-ta.has-hover ? #0f294ce6 : #071734d8);
+                    border-width: 1px;
+                    border-color: root.remote-input-blocked ? #fde68a : #38bdf866;
+                    blk-pill-row := HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 5px; alignment: center;
+                        Text {
+                            text: FontAwesomeIcons.lock;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                            color: root.remote-input-blocked ? white : #fbbf24;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.remote-input-blocked
+                                ? (root.is-english ? "Input locked" : "PC bloqueado")
+                                : (root.is-english ? "Lock input" : "Bloquear PC");
+                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                        }
+                    }
+                    blk-ta := TouchArea {
+                        width: parent.width; height: parent.height;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.toggle-remote-input-block(); }
+                    }
+                }
+
+                // Live session duration clock
+                Rectangle {
+                    width: dur-pill-row.preferred-width + 18px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: #071734d8;
+                    border-width: 1px;
+                    border-color: #38bdf866;
+                    dur-pill-row := HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 6px;
+                        alignment: center;
+                        Rectangle {
+                            width: 7px; height: 7px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: #22c55e;
+                        }
+                        Text {
+                            text: FontAwesomeIcons.clock;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                            color: #7dd3fc;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.session-duration-text;
+                            color: white;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }

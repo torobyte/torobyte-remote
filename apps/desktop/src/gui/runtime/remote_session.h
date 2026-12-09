@@ -29,6 +29,7 @@
 #include "features/input/macos_modifier_swap.h"
 #include "features/input/scroll_accumulator.h"
 #include "features/support_call/support_call_manager.h"
+#include "features/session_recording/session_recorder.h"
 #include "runtime/display_resolution_state.h"
 #include "runtime/display_window_frames.h"
 #include "runtime/legacy_display_input.h"
@@ -133,6 +134,13 @@ struct RemoteSession {
   bool remote_printer_installed_ = false;
   bool remote_printer_installing_ = false;
   std::atomic<bool> remote_wallpaper_hidden_{false};
+  std::atomic<bool> remote_input_blocked_{false};
+  std::unique_ptr<SessionRecorder> recorder_ = std::make_unique<SessionRecorder>();
+  bool auto_record_attempted_ = false;
+  std::mutex report_mutex_;
+  std::string report_session_uid_;
+  bool report_started_ = false;
+  std::chrono::steady_clock::time_point report_started_at_{};
   struct ChatMessage {
     std::string sender;
     std::string text;

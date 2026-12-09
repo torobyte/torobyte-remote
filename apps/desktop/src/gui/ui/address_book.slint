@@ -219,6 +219,8 @@ export component AddressBookPanel inherits Rectangle {
     in property <string> account-plan-label: "";
     in-out property <string> login-username: "";
     in-out property <string> login-password: "";
+    in-out property <string> login-totp: "";
+    in property <bool> login-requires-2fa: false;
     in property <string> login-error: "";
 
     in property <string> status-text: "";
@@ -346,6 +348,21 @@ export component AddressBookPanel inherits Rectangle {
                         text <=> root.login-password;
                         placeholder: "Tu contraseña de técnico";
                         password: true;
+                        enabled: !root.busy;
+                        accepted => {
+                            if !root.busy && root.login-username != "" && root.login-password != "" {
+                                root.login-submitted(root.login-username, root.login-password);
+                            }
+                        }
+                    }
+                }
+
+                if root.login-requires-2fa: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Código de verificación 2FA (Authenticator)"; font-size: 12px; font-weight: 600; color: #0284c7; }
+                    AbInput {
+                        text <=> root.login-totp;
+                        placeholder: "6 dígitos (ej: 482910)";
                         enabled: !root.busy;
                         accepted => {
                             if !root.busy && root.login-username != "" && root.login-password != "" {

@@ -45,6 +45,7 @@
 #include "fa_solid_900.h"
 #include "features/about/about_catalog.h"
 #include "features/account/account_client.h"
+#include "features/telemetry/agent_telemetry.h"
 #include "features/feedback/diagnostic_export.h"
 #include "features/file_transfer/transfer_notification_layout.h"
 #include "features/file_transfer/transfer_notification_state.h"
@@ -1496,6 +1497,8 @@ struct GuiApplication::SlintUi {
   int guest_session_limit_seconds = 60;
   std::chrono::steady_clock::time_point last_branding_poll{};
   std::atomic<bool> branding_poll_in_flight{false};
+  std::chrono::steady_clock::time_point last_telemetry_poll{};
+  std::atomic<bool> telemetry_in_flight{false};
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
   std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>> ab_owned_model =
@@ -1634,6 +1637,11 @@ GuiApplication::~GuiApplication() {
   if (ui_) {
     ui_->settings_cam_preview.Stop();
   }
+#ifdef _WIN32
+  if (host_input_currently_blocked_.exchange(false)) {
+    BlockInput(FALSE);
+  }
+#endif
   if (!cache_path_.empty()) {
     wallpaper_.SetHidden(false, std::filesystem::path(cache_path_));
   }
@@ -2301,6 +2309,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_deskhub_enabled(config_center_->IsDeskHubEnabled());
   main->set_deskhub_enabled_draft(config_center_->IsDeskHubEnabled());
   main->set_hide_wallpaper_on_connect(config_center_->IsHideWallpaperOnConnect());
+  main->set_auto_record_sessions(config_center_->IsAutoRecordSessions());
   main->set_theme_mode_index(config_center_->GetThemeMode());
   {
     const bool eng = localization_language_index_ == 1;
@@ -3957,6 +3966,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!props->connection_established_) {
       return;
     }
+    if (ui_ && ui_->account_session && ui_->account_session->user.role == "viewer") {
+      props->view_only_ = true;
+      props->control_mouse_ = false;
+      props->enable_mouse_control_ = false;
+      return;
+    }
     const bool view_only = props->control_mouse_;
     if (controlled_remote_id_ == props->remote_id_ || !gallery_group_control_id_.empty())
       ReleaseControl();
@@ -3969,6 +3984,39 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     props->control_mouse_ = !view_only;
     props->enable_mouse_control_ = props->control_mouse_;
     SetStreamKeyboardFocus(view, true);
+  });
+  stream->on_toggle_remote_input_block([this, &view] {
+    const auto& props = view.session;
+    if (!props || !props->connection_established_) return;
+    if (ui_ && ui_->account_session && ui_->account_session->user.role == "viewer") return;
+    const bool next = !props->remote_input_blocked_.load();
+    props->remote_input_blocked_.store(next);
+    SendSessionControlJson(props, {{"type", "torobyte_block_input"}, {"blocked", next}});
+    std::lock_guard lock(props->call_ui_mutex_);
+    props->action_feedback_text_ =
+        localization_language_index_ == 1
+            ? (next ? "Remote keyboard & mouse locked" : "Remote keyboard & mouse unlocked")
+            : (next ? "Entrada del usuario remoto bloqueada" : "Entrada del usuario remoto desbloqueada");
+  });
+  stream->on_toggle_recording([this, &view] {
+    const auto& props = view.session;
+    if (!props || !props->recorder_) return;
+    if (props->recorder_->IsRecording()) {
+      const std::string saved = props->recorder_->Stop();
+      std::lock_guard lock(props->call_ui_mutex_);
+      props->action_feedback_text_ =
+          (localization_language_index_ == 1 ? "Recording saved: " : "Grabación guardada: ") +
+          std::filesystem::path(saved).filename().string();
+    } else {
+      const auto disp = SessionDisplayName(props->remote_id_);
+      if (props->recorder_->Start(props->remote_id_, disp)) {
+        std::lock_guard lock(props->call_ui_mutex_);
+        props->action_feedback_text_ =
+            localization_language_index_ == 1
+                ? "Recording session to Videos/TorobyteRemoto..."
+                : "Grabando sesión en Videos/TorobyteRemoto...";
+      }
+    }
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
                                           int preference) {
@@ -4361,6 +4409,54 @@ void GuiApplication::Tick() {
     PollRemotePrintSpool();
   }
   SyncHostWallpaperState();
+  SyncHostInputBlockState();
+  // Handle headless remote update request queued from Portal Técnico
+  if (remote_update_requested_.exchange(false)) {
+#if CROSSDESK_HAS_UPDATER
+    if (update_checker_) {
+      const auto& latest = update_checker_->latest();
+      if (updater_ && !updater_->busy() && latest &&
+          updater_->Available(latest->update_envelope)) {
+        updater_->Start(latest->update_envelope);
+      } else {
+        CheckUpdate();
+      }
+    }
+#endif
+  }
+  // Periodic lightweight agent telemetry & headless command poll (every 25s)
+  if (ui_ && !managed_host_frontend_) {
+    const std::string my_id9 = StripNineDigits(std::string(client_id_));
+    const auto now_t = std::chrono::steady_clock::now();
+    if (my_id9.size() == 9 &&
+        (ui_->last_telemetry_poll == std::chrono::steady_clock::time_point{} ||
+         now_t - ui_->last_telemetry_poll >= std::chrono::seconds(25)) &&
+        !ui_->telemetry_in_flight.exchange(true)) {
+      ui_->last_telemetry_poll = now_t;
+      const auto [host, port] = ActiveAccountServer();
+      auto alive = ui_->account_alive;
+      std::thread([this, alive, host, port, my_id9]() {
+        const auto payload = telemetry::CollectSystemTelemetry(my_id9, CROSSDESK_VERSION);
+        const auto cmds = account::SendTelemetryHeartbeat(host, port, payload);
+        for (const auto& cmd : cmds) {
+          if (cmd.command_type == "remote_update") {
+            remote_update_requested_.store(true);
+            account::ReportCommandResult(
+                host, port, cmd.id, my_id9, "completed",
+                "Actualización remota solicitada en Torobyte Remoto v" +
+                    std::string(CROSSDESK_VERSION) + ".",
+                0);
+          } else {
+            const auto res = telemetry::ExecuteHeadlessCommand(
+                cmd.command_type, cmd.command_arg);
+            account::ReportCommandResult(host, port, cmd.id, my_id9,
+                                         res.status, res.output, res.exit_code);
+          }
+        }
+        if (alive->load() && ui_) ui_->telemetry_in_flight.store(false);
+      }).detach();
+    }
+  }
   if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
     CreateConnectionPeer();
@@ -5296,6 +5392,37 @@ void GuiRuntime::SetHostWallpaperOverride(const std::string& remote_id, bool hid
     else wallpaper_override_controllers_.erase(remote_id);
   }
   SyncHostWallpaperState();
+}
+
+void GuiRuntime::SetHostInputBlocked(const std::string& remote_id, bool blocked) {
+  {
+    std::lock_guard lock(host_wallpaper_mutex_);
+    if (blocked) input_blocked_controllers_.insert(remote_id);
+    else input_blocked_controllers_.erase(remote_id);
+  }
+  SyncHostInputBlockState();
+}
+
+void GuiRuntime::SyncHostInputBlockState() {
+  const auto active = ConnectedControllers();
+  std::unordered_set<std::string> active_set(active.begin(), active.end());
+  bool want_block = false;
+  {
+    std::lock_guard lock(host_wallpaper_mutex_);
+    for (auto it = input_blocked_controllers_.begin();
+         it != input_blocked_controllers_.end();) {
+      if (!active_set.contains(*it)) it = input_blocked_controllers_.erase(it);
+      else ++it;
+    }
+    want_block = !input_blocked_controllers_.empty();
+  }
+  const bool prev = host_input_currently_blocked_.exchange(want_block);
+  if (prev != want_block) {
+#ifdef _WIN32
+    BlockInput(want_block ? TRUE : FALSE);
+    LOG_INFO("Host remote input block -> {}", want_block ? "LOCKED" : "UNLOCKED");
+#endif
+  }
 }
 
 void GuiRuntime::SendSessionControlJson(const std::shared_ptr<RemoteSession>& props,
@@ -7508,6 +7635,35 @@ void GuiApplication::SyncStreamWindows() {
       for (auto& [_, display] : it->second.display_windows) display.window->hide();
       SyncDisplayWindows(it->second);
     }
+    if (it->second.session) {
+      auto& sess = it->second.session;
+      if (sess->recorder_ && sess->recorder_->IsRecording()) {
+        sess->recorder_->Stop();
+      }
+      if (sess->remote_input_blocked_.exchange(false)) {
+        SendSessionControlJson(sess, {{"type", "torobyte_block_input"}, {"blocked", false}});
+      }
+      std::string uid_to_end;
+      int64_t elapsed_sec = 0;
+      {
+        std::lock_guard lock(sess->report_mutex_);
+        if (sess->report_started_ && !sess->report_session_uid_.empty()) {
+          uid_to_end = sess->report_session_uid_;
+          sess->report_session_uid_.clear();
+          elapsed_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::steady_clock::now() - sess->report_started_at_)
+                            .count();
+        }
+      }
+      if (!uid_to_end.empty() && ui_->account_session) {
+        const auto [host, port] = ActiveAccountServer();
+        const std::string tok = ui_->account_session->token;
+        std::thread([host, port, tok, uid_to_end, elapsed_sec]() {
+          account::ReportSessionEnd(host, port, tok, uid_to_end,
+                                    std::max<int64_t>(1, elapsed_sec));
+        }).detach();
+      }
+    }
     it->second.SaveSize(*config_center_);
     it = ui_->streams.erase(it);
   }
@@ -8044,6 +8200,81 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_remote_printer_installing(props->remote_printer_installing_);
   }
   stream->set_remote_wallpaper_hidden(props->remote_wallpaper_hidden_.load());
+  {
+    const bool viewer_locked =
+        (ui_ && ui_->account_session && ui_->account_session->user.role == "viewer");
+    if (viewer_locked && (!props->view_only_ || props->control_mouse_)) {
+      props->view_only_ = true;
+      props->control_mouse_ = false;
+      props->enable_mouse_control_ = false;
+    }
+    stream->set_viewer_role_locked(viewer_locked);
+    stream->set_remote_input_blocked(props->remote_input_blocked_.load());
+    if (props->recorder_) {
+      if (props->connection_status_.load() ==
+              MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+          !props->auto_record_attempted_ && config_center_ &&
+          config_center_->IsAutoRecordSessions()) {
+        props->auto_record_attempted_ = true;
+        if (!props->recorder_->IsRecording()) {
+          props->recorder_->Start(props->remote_id_, SessionDisplayName(props->remote_id_));
+        }
+      }
+      const bool rec = props->recorder_->IsRecording();
+      stream->set_recording_active(rec);
+      if (rec) {
+        const int64_t s = props->recorder_->ElapsedSeconds();
+        char buf[32]{};
+        std::snprintf(buf, sizeof(buf), "%02lld:%02lld",
+                      static_cast<long long>(s / 60),
+                      static_cast<long long>(s % 60));
+        stream->set_recording_duration_text(UiText(buf));
+      } else {
+        stream->set_recording_duration_text("");
+      }
+    }
+    // Automatic Session Report Start when connected as authenticated technician
+    if (ui_ && ui_->account_session &&
+        props->connection_status_.load() ==
+            MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      bool should_start = false;
+      {
+        std::lock_guard lock(props->report_mutex_);
+        if (!props->report_started_) {
+          props->report_started_ = true;
+          props->report_started_at_ = std::chrono::steady_clock::now();
+          should_start = true;
+        }
+      }
+      if (should_start) {
+        const auto [host, port] = ActiveAccountServer();
+        const std::string tok = ui_->account_session->token;
+        const std::string dev_id = StripNineDigits(props->remote_id_);
+        const std::string dev_name = SessionDisplayName(props->remote_id_);
+        std::string folder_name;
+        for (const auto& f : ui_->account_folders) {
+          for (const auto& d : f.devices) {
+            if (StripNineDigits(d.device_id) == dev_id) {
+              folder_name = f.name;
+              break;
+            }
+          }
+          if (!folder_name.empty()) break;
+        }
+        const bool vo = props->view_only_;
+        std::weak_ptr<RemoteSession> weak_sess = props;
+        std::thread([host, port, tok, dev_id, dev_name, folder_name, vo, weak_sess]() {
+          const std::string uid = account::ReportSessionStart(
+              host, port, tok, dev_id, dev_name, folder_name, vo);
+          if (uid.empty()) return;
+          if (auto s = weak_sess.lock()) {
+            std::lock_guard lock(s->report_mutex_);
+            s->report_session_uid_ = uid;
+          }
+        }).detach();
+      }
+    }
+  }
   {
     std::lock_guard lock(props->chat_mutex_);
     stream->set_chat_unread_count(props->chat_unread_count_);
@@ -9620,6 +9851,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   main->set_force_relay_enabled(config_center_->IsForceRelay());
   config_center_->SetDeskHubEnabled(main->get_deskhub_enabled_draft());
   config_center_->SetHideWallpaperOnConnect(main->get_hide_wallpaper_on_connect());
+  config_center_->SetAutoRecordSessions(main->get_auto_record_sessions());
   config_center_->SetThemeMode(main->get_theme_mode_index());
   if (ui_) {
     auto pick_dev = [](const std::vector<std::string>& vec, int idx) -> std::string {
@@ -9908,8 +10140,12 @@ void GuiApplication::SyncAccountMainBadge() {
     ui_->main->set_account_user_label(UiText(label));
     const std::string plan = u.plan_name.empty() ? "Pro" : u.plan_name;
     const bool lifetime = (plan == "De por vida" || plan == "de por vida");
+    const std::string role_tag = (u.role == "viewer") ? " · Solo ver"
+                               : (u.role == "company_admin") ? " · Admin"
+                               : (u.role == "super_admin") ? " · SuperAdmin"
+                               : "";
     ui_->main->set_account_plan_label(
-        UiText((lifetime ? "★ Plan " : "Plan ") + plan));
+        UiText((lifetime ? "★ Plan " : "Plan ") + plan + role_tag));
   } else {
     ui_->main->set_account_user_label("");
     ui_->main->set_account_plan_label("");
@@ -9979,18 +10215,24 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_login_error("");
       const std::string user_str(username);
       const std::string pass_str(password);
-      std::thread([this, alive, host, port, user_str, pass_str] {
-        auto res = account::Login(host, port, user_str, pass_str);
+      const std::string totp_str(ui_->main->get_ab_login_totp());
+      std::thread([this, alive, host, port, user_str, pass_str, totp_str] {
+        auto res = account::Login(host, port, user_str, pass_str, totp_str);
         slint::invoke_from_event_loop(
             [this, alive, res = std::move(res)]() mutable {
               if (!alive->load() || !ui_) return;
               ui_->main->set_ab_busy(false);
               if (!res.ok) {
+                if (res.requires_2fa) {
+                  ui_->main->set_ab_login_requires_2fa(true);
+                }
                 ui_->main->set_ab_login_error(
                     UiText(account::TranslateErrorSpanish(res.error)));
                 return;
               }
               ui_->main->set_ab_login_password("");
+              ui_->main->set_ab_login_totp("");
+              ui_->main->set_ab_login_requires_2fa(false);
               ui_->main->set_ab_login_error("");
               ui_->account_session = res.session;
               account::SaveSession(cache_path_, *ui_->account_session);

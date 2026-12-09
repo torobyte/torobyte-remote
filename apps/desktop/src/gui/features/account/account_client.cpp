@@ -119,6 +119,9 @@ UserInfo ParseUser(const nlohmann::json& j) {
   u.id = j.value("id", int64_t{0});
   u.username = j.value("username", "");
   u.display_name = j.value("display_name", "");
+  u.role = j.value("role", "technician");
+  if (u.role.empty()) u.role = "technician";
+  u.totp_enabled = j.value("totp_enabled", false);
   u.company_name = j.value("company_name", "");
   u.plan_name = j.value("plan_name", "Pro");
   if (u.plan_name.empty()) u.plan_name = "Pro";
@@ -182,6 +185,8 @@ bool SaveSession(const std::string& cache_path, const SavedSession& session) {
        {{"id", session.user.id},
         {"username", session.user.username},
         {"display_name", session.user.display_name},
+        {"role", session.user.role},
+        {"totp_enabled", session.user.totp_enabled},
         {"company_name", session.user.company_name},
         {"plan_name", session.user.plan_name},
         {"max_devices", session.user.max_devices},
@@ -204,14 +209,25 @@ void ClearSession(const std::string& cache_path) {
 }
 
 LoginResponse Login(const std::string& host, int port,
-                    const std::string& username, const std::string& password) {
+                    const std::string& username, const std::string& password,
+                    const std::string& totp_code) {
   LoginResponse out;
   auto cli = MakeClient(host, port);
   nlohmann::json body = {{"username", username}, {"password", password}};
+  if (!totp_code.empty()) body["totp_code"] = totp_code;
   auto res = cli.Post("/api/account/login", body.dump(),
                       "application/json; charset=utf-8");
   if (!res || res->status != 200) {
     out.error = ExtractError(res);
+    if (res) {
+      auto err_j = nlohmann::json::parse(res->body, nullptr, false);
+      if (err_j.is_object() && err_j.value("requires_2fa", false)) {
+        out.requires_2fa = true;
+      }
+    }
+    if (out.error.code == "2fa_required" || out.error.code == "invalid_2fa_code") {
+      out.requires_2fa = true;
+    }
     return out;
   }
   auto parsed = nlohmann::json::parse(res->body, nullptr, false);
@@ -432,6 +448,15 @@ MutationResponse SetDeviceFavorite(const std::string& host, int port,
 std::string TranslateErrorSpanish(const ApiError& error) {
   if (error.code == "invalid_credentials") {
     return "Usuario o contraseña incorrectos.";
+  }
+  if (error.code == "2fa_required") {
+    return "Ingresa el código de 6 dígitos de tu app Authenticator (2FA).";
+  }
+  if (error.code == "invalid_2fa_code") {
+    return "Código 2FA incorrecto o vencido. Verifica tu Authenticator.";
+  }
+  if (error.code == "viewer_readonly") {
+    return "Tu cuenta tiene rol Solo visualización.";
   }
   if (error.code == "account_disabled") {
     return "Esta cuenta está deshabilitada. Contacta al administrador.";
@@ -761,6 +786,109 @@ bool CheckinSoporteRapido(const std::string& host, int port,
   } catch (...) {
     return false;
   }
+}
+
+std::string ReportSessionStart(const std::string& host, int port,
+                               const std::string& token,
+                               const std::string& device_id,
+                               const std::string& device_name,
+                               const std::string& folder_name,
+                               bool view_only) {
+  if (token.empty()) return "";
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (dev9.size() != 9) return "";
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"device_id", dev9},
+      {"device_name", device_name},
+      {"folder_name", folder_name},
+      {"source", "desktop"},
+      {"view_only", view_only},
+  };
+  auto res = cli.Post("/api/account/sessions/start", AuthHeaders(token),
+                      body.dump(), "application/json; charset=utf-8");
+  if (!res || res->status != 200) return "";
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (j.is_object() && j.contains("session") && j["session"].is_object()) {
+    return j["session"].value("session_uid", std::string{});
+  }
+  return "";
+}
+
+bool ReportSessionEnd(const std::string& host, int port,
+                      const std::string& token,
+                      const std::string& session_uid,
+                      int64_t duration_seconds,
+                      const std::string& notes) {
+  if (token.empty() || session_uid.empty()) return false;
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"session_uid", session_uid},
+      {"duration_seconds", std::max<int64_t>(1, duration_seconds)},
+      {"notes", notes},
+  };
+  auto res = cli.Post("/api/account/sessions/end", AuthHeaders(token),
+                      body.dump(), "application/json; charset=utf-8");
+  return res && res->status == 200;
+}
+
+std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
+    const std::string& host, int port, const TelemetryPayload& p) {
+  std::vector<PendingRemoteCommand> cmds;
+  const std::string dev9 = NormalizeDigits9(p.device_id);
+  if (dev9.size() != 9) return cmds;
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"device_id", dev9},
+      {"hostname", p.hostname},
+      {"os_name", p.os_name},
+      {"os_version", p.os_version},
+      {"app_version", p.app_version},
+      {"cpu_percent", p.cpu_percent},
+      {"ram_used_mb", p.ram_used_mb},
+      {"ram_total_mb", p.ram_total_mb},
+      {"disk_used_gb", p.disk_used_gb},
+      {"disk_total_gb", p.disk_total_gb},
+      {"uptime_seconds", p.uptime_seconds},
+      {"logged_user", p.logged_user},
+      {"ip_local", p.ip_local},
+  };
+  auto res = cli.Post("/api/account/telemetry", body.dump(),
+                      "application/json; charset=utf-8");
+  if (!res || res->status != 200) return cmds;
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (!j.is_object() || !j.contains("commands") || !j["commands"].is_array()) {
+    return cmds;
+  }
+  for (const auto& cj : j["commands"]) {
+    if (!cj.is_object()) continue;
+    PendingRemoteCommand c;
+    c.id = cj.value("id", int64_t{0});
+    c.command_type = cj.value("command_type", std::string{});
+    c.command_arg = cj.value("command_arg", std::string{});
+    c.requested_by = cj.value("requested_by", std::string{});
+    if (c.id > 0 && !c.command_type.empty()) cmds.push_back(std::move(c));
+  }
+  return cmds;
+}
+
+bool ReportCommandResult(const std::string& host, int port,
+                         int64_t command_id, const std::string& device_id,
+                         const std::string& status, const std::string& output,
+                         int exit_code) {
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (command_id <= 0 || dev9.size() != 9) return false;
+  auto cli = MakeClient(host, port);
+  nlohmann::json body = {
+      {"command_id", command_id},
+      {"device_id", dev9},
+      {"status", status},
+      {"output", output},
+      {"exit_code", exit_code},
+  };
+  auto res = cli.Post("/api/account/telemetry/result", body.dump(),
+                      "application/json; charset=utf-8");
+  return res && res->status == 200;
 }
 
 }  // namespace crossdesk::account
