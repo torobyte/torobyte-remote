@@ -21,6 +21,6 @@ Section "RunPortable"
     File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
     File "${APP_BUILD_DIR}\slint_cpp.dll"
     File "${APP_BUILD_DIR}\wgc_plugin.dll"
-    File /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll /x wgc_plugin.dll "${APP_BUILD_DIR}\*.dll"
+    File /nonfatal /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll /x wgc_plugin.dll "${APP_BUILD_DIR}\*.dll"
     ExecWait '"$PLUGINSDIR\TorobyteRemote.exe" "--sr-parent-exe=$EXEPATH"'
 SectionEnd
