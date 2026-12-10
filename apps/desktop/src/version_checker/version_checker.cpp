@@ -112,6 +112,82 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 }  // namespace
 
 UpdateCheckResult CheckUpdate() {
+#ifndef __OHOS__
+  const auto platform = updater::PlatformKey(updater::ExecutablePath(),
+#if CROSSDESK_PORTABLE
+                                             true
+#else
+                                             false
+#endif
+  );
+#endif
+
+  // 1. Primary: Torobyte server's own /version.json (cached, zero GitHub rate limits,
+  //    supports per-platform desktop-vX.Y.Z tags seamlessly).
+  {
+    httplib::Client tb_cli("https://remoto.torobyte.com");
+    tb_cli.set_connection_timeout(5);
+    tb_cli.set_read_timeout(8);
+    tb_cli.set_write_timeout(5);
+    tb_cli.set_max_timeout(std::chrono::seconds(12));
+    tb_cli.set_follow_location(true);
+#if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
+    ConfigureLinuxCaCerts(&tb_cli);
+#endif
+    httplib::Headers tb_headers = {{"User-Agent", "Torobyte-Remote-Updater"}};
+    if (auto res = tb_cli.Get("/version.json", tb_headers); res && res->status == 200) {
+      try {
+        const auto doc = nlohmann::json::parse(res->body);
+        std::string ver = doc.value("latest_version", doc.value("version", std::string{}));
+        if (IsValidAppVersion(ver)) {
+          VersionInfo info{};
+          info.version = ver;
+          const std::string pub = doc.value("releaseDate", std::string{});
+          info.release_date = pub.size() >= 10 ? pub.substr(0, 10) : pub;
+          info.download_url = "https://remoto.torobyte.com/";
+          info.release_name = "v" + ver;
+          const std::string notes = doc.value("releaseNotes", std::string{});
+          if (!notes.empty()) info.release_notes = notes;
+#ifndef __OHOS__
+          if (doc.contains("desktop_assets") && doc["desktop_assets"].is_object() &&
+              doc["desktop_assets"].contains(platform) && doc["desktop_assets"][platform].is_object()) {
+            const auto& asset = doc["desktop_assets"][platform];
+            const std::string url = asset.value("url", std::string{});
+            const std::string fname = asset.value("filename", std::string{});
+            const std::uint64_t size = asset.value("size", std::uint64_t{0});
+            const std::string sha256 = asset.value("sha256", std::string{});
+            const std::string aver = asset.value("version", ver);
+            if (IsValidAppVersion(aver)) info.version = aver;
+            if (!url.empty()) {
+              info.download_url = url;
+#if !CROSSDESK_PORTABLE
+              if (size > 0 && !fname.empty()) {
+                info.update_envelope = nlohmann::json{
+                    {"schema", 2},
+                    {"source", "torobyte-manifest"},
+                    {"platform", platform},
+                    {"version", info.version},
+                    {"filename", fname},
+                    {"url", url},
+                    {"size", size},
+                    {"sha256", sha256},
+                }.dump();
+              }
+#endif
+            }
+          }
+#endif
+          LOG_INFO("Fetched Torobyte version.json: version={}, url={}",
+                   info.version, info.download_url);
+          return std::move(info);
+        }
+      } catch (const std::exception& e) {
+        LOG_WARN("Failed to parse Torobyte version.json: {}", e.what());
+      }
+    }
+  }
+
+  // 2. Fallback: GitHub Releases list (supports both vX.Y.Z and desktop-vX.Y.Z)
   httplib::Client cli(std::string("https://") + kUpdateServerHost);
 
   cli.set_connection_timeout(5);
@@ -128,13 +204,36 @@ UpdateCheckResult CheckUpdate() {
       {"User-Agent", "Torobyte-Remote-Updater"},
       {"Accept", "application/vnd.github+json"},
   };
-  auto res = cli.Get("/repos/torobyte/torobyte-remote/releases/latest", headers);
+  auto res = cli.Get("/repos/torobyte/torobyte-remote/releases?per_page=10", headers);
   if (res) {
     if (res->status == 200) {
       try {
-        const auto release = nlohmann::json::parse(res->body);
-        std::string tag = release.value("tag_name", std::string{});
-        if (!tag.empty() && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
+        const auto releases_arr = nlohmann::json::parse(res->body);
+        auto extract_ver = [](std::string t) -> std::string {
+          for (const char* pref : {"desktop-v", "android-v", "ios-v", "v", "V"}) {
+            const size_t n = std::strlen(pref);
+            if (t.rfind(pref, 0) == 0) { t.erase(0, n); break; }
+          }
+          return t;
+        };
+        nlohmann::json release;
+        if (releases_arr.is_array()) {
+          int best_a = -1, best_b = -1, best_c = -1;
+          for (const auto& r : releases_arr) {
+            if (!r.is_object() || r.value("draft", false) || r.value("prerelease", false)) continue;
+            const std::string t = r.value("tag_name", std::string{});
+            if (t.rfind("android-", 0) == 0 || t.rfind("ios-", 0) == 0) continue;
+            const std::string v = extract_ver(t);
+            if (!IsValidAppVersion(v)) continue;
+            int a = 0, b = 0, c = 0;
+            std::sscanf(v.c_str(), "%d.%d.%d", &a, &b, &c);
+            if (a > best_a || (a == best_a && b > best_b) || (a == best_a && b == best_b && c > best_c)) {
+              best_a = a; best_b = b; best_c = c;
+              release = r;
+            }
+          }
+        }
+        std::string tag = release.is_object() ? extract_ver(release.value("tag_name", std::string{})) : std::string{};
         if (IsValidAppVersion(tag)) {
           VersionInfo info{};
           info.version = tag;
@@ -148,13 +247,6 @@ UpdateCheckResult CheckUpdate() {
           }
 
 #ifndef __OHOS__
-          const auto platform = updater::PlatformKey(updater::ExecutablePath(),
-#if CROSSDESK_PORTABLE
-                                                     true
-#else
-                                                     false
-#endif
-          );
           auto matches_platform = [&](const std::string& name) -> bool {
             const auto starts = [&](const char* p) { return name.rfind(p, 0) == 0; };
             const auto ends = [&](const char* s) {
