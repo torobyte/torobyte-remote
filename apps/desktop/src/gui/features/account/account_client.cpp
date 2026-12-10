@@ -852,6 +852,8 @@ std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
       {"uptime_seconds", p.uptime_seconds},
       {"logged_user", p.logged_user},
       {"ip_local", p.ip_local},
+      {"mac_address", p.mac_address},
+      {"subnet_broadcast", p.subnet_broadcast},
   };
   auto res = cli.Post("/api/account/telemetry", body.dump(),
                       "application/json; charset=utf-8");
@@ -888,6 +890,9 @@ bool ReportCommandResult(const std::string& host, int port,
   const std::string dev9 = NormalizeDigits9(device_id);
   if (command_id <= 0 || dev9.size() != 9) return false;
   auto cli = MakeClient(host, port);
+  cli.set_write_timeout(30);
+  cli.set_read_timeout(30);
+  cli.set_max_timeout(std::chrono::seconds(45));
   nlohmann::json body = {
       {"command_id", command_id},
       {"device_id", dev9},

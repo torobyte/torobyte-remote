@@ -124,12 +124,17 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   // Match the Windows cover's sizes, colors and bottom-left alignment.
   // AppKit coordinates are points; Retina backing scale is applied by AppKit.
   const CGFloat scale = std::min({CGFloat(1), width / 960, height / 280});
-  const CGFloat margin = 32 * scale, brand_gap = 8 * scale;
-  NSAttributedString* brand = Text(@" Torobyte Remote — Control remoto activo", 29 * scale,
+  const CGFloat margin = 32 * scale, brand_gap = 12 * scale;
+  NSAttributedString* brand = Text(@"Soporte técnico en curso — Torobyte", 28 * scale,
                                    NSFontWeightSemibold, NSColor.whiteColor);
-  const CGFloat logo_size = 60 * scale;
-  const CGFloat brand_text_width = std::ceil(brand.size.width);
+  NSAttributedString* subtitle = Text(@"Sesión remota protegida · Pantalla oculta por privacidad",
+                                      15 * scale, NSFontWeightRegular,
+                                      [NSColor colorWithSRGBRed:148.0 / 255 green:163.0 / 255
+                                                           blue:184.0 / 255 alpha:1]);
+  const CGFloat logo_size = 64 * scale;
+  const CGFloat brand_text_width = std::ceil(std::max(brand.size.width, subtitle.size.width));
   const CGFloat brand_text_height = std::ceil(brand.size.height);
+  const CGFloat sub_height = std::ceil(subtitle.size.height);
   // Keep the corner branding fixed when local unlocking is toggled.
   const CGFloat brand_bottom = height - margin;
   const CGFloat logo_top = brand_bottom - logo_size;
@@ -137,12 +142,15 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
               fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
               fraction:1 respectFlipped:YES hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
   const CGFloat text_left = margin + logo_size + brand_gap;
-  [brand drawWithRect:NSMakeRect(text_left, brand_bottom - brand_text_height,
+  [brand drawWithRect:NSMakeRect(text_left, logo_top + 4 * scale,
                                 brand_text_width, brand_text_height)
              options:kTextOptions];
+  [subtitle drawWithRect:NSMakeRect(text_left, logo_top + brand_text_height + 8 * scale,
+                                    brand_text_width, sub_height)
+                 options:kTextOptions];
   if (!self.allowLocalUnlock) return;
   DrawUnlockInstructions(self.unlockHint, self.bounds.size, scale,
-                         brand_bottom - std::max(logo_size, brand_text_height));
+                         brand_bottom - std::max(logo_size, brand_text_height + sub_height + 12 * scale));
 }
 @end
 

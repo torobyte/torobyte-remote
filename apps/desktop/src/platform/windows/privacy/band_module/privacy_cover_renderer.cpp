@@ -71,7 +71,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::array<Line, kInstructionLines + 1> lines{{
       {unlock_hint, 17, FW_NORMAL, RGB(166, 174, 186)},
       {L"+", 16, FW_SEMIBOLD, RGB(229, 233, 240)},
-      {L" Torobyte Remote — Control remoto activo", 29, FW_SEMIBOLD, RGB(255, 255, 255)},
+      {L"Soporte técnico en curso — Torobyte", 28, FW_SEMIBOLD, RGB(255, 255, 255)},
   }};
   constexpr UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
   constexpr UINT brand_flags = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;
@@ -83,10 +83,11 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     if (!resources.fonts[i] || !Select(dc, resources.fonts[i])) return false;
-    line.bounds = {0, 0, text_width, 0};
+    const int max_w = (i == kBrandLine) ? (std::max)(text_width, width - 2 * margin - px(80)) : text_width;
+    line.bounds = {0, 0, max_w, 0};
     if (!DrawTextW(dc, line.text, -1, &line.bounds,
                    (i == 0 ? flags : brand_flags) | DT_CALCRECT) ||
-        line.bounds.right > text_width)
+        line.bounds.right > max_w)
       return false;
   }
   // Keep the logo and status text side by side, aligned along their bottom edge.

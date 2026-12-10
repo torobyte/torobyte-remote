@@ -1,15 +1,22 @@
 #include "agent_telemetry.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
+#include <string>
+#include <system_error>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -22,13 +29,19 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <mach/mach.h>
+#include <net/if_dl.h>
+#include <netinet/in.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/statvfs.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 #else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <linux/if_packet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
 #include <unistd.h>
@@ -36,6 +49,140 @@
 
 namespace crossdesk::telemetry {
 namespace {
+
+namespace fs = std::filesystem;
+
+constexpr size_t kMaxFileTransferBytes = 6 * 1024 * 1024;  // 6 MB
+
+std::string PathToUtf8(const fs::path& p) {
+#ifdef _WIN32
+  const std::wstring w = p.wstring();
+  if (w.empty()) return "";
+  const int needed = WideCharToMultiByte(
+      CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return p.string();
+  std::string out(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                      out.data(), needed, nullptr, nullptr);
+  return out;
+#else
+  return p.string();
+#endif
+}
+
+fs::path Utf8ToPath(const std::string& s) {
+#ifdef _WIN32
+  if (s.empty()) return {};
+  const int needed = MultiByteToWideChar(
+      CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+  if (needed <= 0) return fs::path(s);
+  std::wstring w(static_cast<size_t>(needed), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                      w.data(), needed);
+  return fs::path(w);
+#else
+  return fs::path(s);
+#endif
+}
+
+std::string TrimStr(const std::string& s) {
+  size_t a = 0;
+  while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+  size_t b = s.size();
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+  return s.substr(a, b - a);
+}
+
+std::string ToLowerAscii(std::string s) {
+  for (char& c : s) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return s;
+}
+
+std::string Base64Encode(const uint8_t* data, size_t len) {
+  static constexpr char kTable[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((len + 2) / 3) * 4);
+  size_t i = 0;
+  while (i + 3 <= len) {
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       (static_cast<uint32_t>(data[i + 1]) << 8) |
+                       static_cast<uint32_t>(data[i + 2]);
+    out.push_back(kTable[(v >> 18) & 0x3F]);
+    out.push_back(kTable[(v >> 12) & 0x3F]);
+    out.push_back(kTable[(v >> 6) & 0x3F]);
+    out.push_back(kTable[v & 0x3F]);
+    i += 3;
+  }
+  const size_t rem = len - i;
+  if (rem == 1) {
+    const uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+    out.push_back(kTable[(v >> 18) & 0x3F]);
+    out.push_back(kTable[(v >> 12) & 0x3F]);
+    out.push_back('=');
+    out.push_back('=');
+  } else if (rem == 2) {
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       (static_cast<uint32_t>(data[i + 1]) << 8);
+    out.push_back(kTable[(v >> 18) & 0x3F]);
+    out.push_back(kTable[(v >> 12) & 0x3F]);
+    out.push_back(kTable[(v >> 6) & 0x3F]);
+    out.push_back('=');
+  }
+  return out;
+}
+
+bool Base64Decode(const std::string& input, std::vector<uint8_t>* out) {
+  if (!out) return false;
+  out->clear();
+  out->reserve((input.size() * 3) / 4);
+  auto val = [](unsigned char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  uint32_t acc = 0;
+  int bits = 0;
+  for (unsigned char c : input) {
+    if (std::isspace(c)) continue;
+    if (c == '=') break;
+    const int d = val(c);
+    if (d < 0) return false;
+    acc = (acc << 6) | static_cast<uint32_t>(d);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out->push_back(static_cast<uint8_t>((acc >> bits) & 0xFF));
+    }
+  }
+  return true;
+}
+
+#ifdef _WIN32
+std::string EncodePowerShellUtf16LeBase64(const std::string& utf8_script) {
+  const std::string full =
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + utf8_script;
+  const int wlen = MultiByteToWideChar(
+      CP_UTF8, 0, full.data(), static_cast<int>(full.size()), nullptr, 0);
+  if (wlen <= 0) return "";
+  std::wstring ws(static_cast<size_t>(wlen), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, full.data(), static_cast<int>(full.size()),
+                      ws.data(), wlen);
+  std::vector<uint8_t> bytes;
+  bytes.reserve(ws.size() * 2);
+  for (wchar_t wc : ws) {
+    const uint16_t u = static_cast<uint16_t>(wc);
+    bytes.push_back(static_cast<uint8_t>(u & 0xFF));
+    bytes.push_back(static_cast<uint8_t>((u >> 8) & 0xFF));
+  }
+  return Base64Encode(bytes.data(), bytes.size());
+}
+#endif
 
 std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   std::string out;
@@ -51,7 +198,7 @@ std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   char buf[512];
   while (std::fgets(buf, sizeof(buf), fp)) {
     out.append(buf);
-    if (out.size() >= 28000) {
+    if (out.size() >= 60000) {
       out.append("\n... (salida truncada)");
       break;
     }
@@ -76,6 +223,556 @@ std::string SanitizeHostArg(const std::string& raw) {
   }
   return out.empty() ? "8.8.8.8" : out;
 }
+
+std::string FormatMacBytes(const uint8_t* mac, size_t len) {
+  if (!mac || len < 6) return "";
+  bool all_zero = true;
+  for (size_t i = 0; i < 6; ++i) {
+    if (mac[i] != 0) all_zero = false;
+  }
+  if (all_zero) return "";
+  char buf[24]{};
+  std::snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  return std::string(buf);
+}
+
+struct NetworkIdentity {
+  std::string ip_local;
+  std::string mac_address;
+  std::string subnet_broadcast;
+};
+
+NetworkIdentity DetectNetworkIdentity() {
+  NetworkIdentity id;
+#ifdef _WIN32
+  ULONG buf_len = 32768;
+  std::vector<uint8_t> buf(buf_len);
+  auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+  ULONG ret = GetAdaptersAddresses(
+      AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr, addrs,
+      &buf_len);
+  if (ret == ERROR_BUFFER_OVERFLOW && buf_len > 0) {
+    buf.resize(buf_len);
+    addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+    ret = GetAdaptersAddresses(
+        AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, nullptr,
+        addrs, &buf_len);
+  }
+  if (ret == NO_ERROR) {
+    for (auto* a = addrs; a; a = a->Next) {
+      if (a->OperStatus != IfOperStatusUp ||
+          a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) {
+        continue;
+      }
+      for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+        if (!u->Address.lpSockaddr ||
+            u->Address.lpSockaddr->sa_family != AF_INET) {
+          continue;
+        }
+        char ip[INET_ADDRSTRLEN]{};
+        auto* sin = reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr);
+        if (!InetNtopA(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
+        if (std::strncmp(ip, "169.254.", 8) == 0 ||
+            std::strcmp(ip, "127.0.0.1") == 0) {
+          continue;
+        }
+        std::string mac = FormatMacBytes(a->PhysicalAddress,
+                                         a->PhysicalAddressLength);
+        std::string bcast = "255.255.255.255";
+        if (u->OnLinkPrefixLength > 0 && u->OnLinkPrefixLength <= 32) {
+          const uint32_t ip_h = ntohl(sin->sin_addr.S_un.S_addr);
+          const uint32_t mask_h =
+              (u->OnLinkPrefixLength == 32)
+                  ? 0xFFFFFFFFu
+                  : (~0u << (32 - u->OnLinkPrefixLength));
+          const uint32_t bcast_h = (ip_h & mask_h) | (~mask_h);
+          in_addr ba{};
+          ba.S_un.S_addr = htonl(bcast_h);
+          char bstr[INET_ADDRSTRLEN]{};
+          if (InetNtopA(AF_INET, &ba, bstr, sizeof(bstr))) {
+            bcast = bstr;
+          }
+        }
+        if (id.ip_local.empty() || (!mac.empty() && id.mac_address.empty())) {
+          id.ip_local = ip;
+          id.mac_address = mac;
+          id.subnet_broadcast = bcast;
+        }
+        if (!id.ip_local.empty() && !id.mac_address.empty()) return id;
+      }
+    }
+  }
+#else
+  struct ifaddrs* ifaddr = nullptr;
+  if (getifaddrs(&ifaddr) != 0 || !ifaddr) return id;
+
+  std::unordered_map<std::string, std::string> if_macs;
+  for (auto* ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
+    if (!ifa->ifa_name || !ifa->ifa_addr) continue;
+#if defined(__APPLE__)
+    if (ifa->ifa_addr->sa_family == AF_LINK) {
+      auto* sdl = reinterpret_cast<sockaddr_dl*>(ifa->ifa_addr);
+      if (sdl->sdl_alen == 6) {
+        const auto* ptr = reinterpret_cast<const uint8_t*>(LLADDR(sdl));
+        const std::string mac = FormatMacBytes(ptr, 6);
+        if (!mac.empty()) if_macs[ifa->ifa_name] = mac;
+      }
+    }
+#else
+    if (ifa->ifa_addr->sa_family == AF_PACKET) {
+      auto* sll = reinterpret_cast<sockaddr_ll*>(ifa->ifa_addr);
+      if (sll->sll_halen == 6) {
+        const std::string mac = FormatMacBytes(sll->sll_addr, 6);
+        if (!mac.empty()) if_macs[ifa->ifa_name] = mac;
+      }
+    }
+#endif
+  }
+
+  for (auto* ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
+    if (!ifa->ifa_name || !ifa->ifa_addr ||
+        ifa->ifa_addr->sa_family != AF_INET) {
+      continue;
+    }
+    char ip[INET_ADDRSTRLEN]{};
+    auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
+    if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
+    if (std::strcmp(ip, "127.0.0.1") == 0 ||
+        std::strncmp(ip, "169.254.", 8) == 0) {
+      continue;
+    }
+    std::string bcast = "255.255.255.255";
+    if (ifa->ifa_netmask && ifa->ifa_netmask->sa_family == AF_INET) {
+      auto* mask_in = reinterpret_cast<sockaddr_in*>(ifa->ifa_netmask);
+      const uint32_t ip_h = ntohl(sin->sin_addr.s_addr);
+      const uint32_t mask_h = ntohl(mask_in->sin_addr.s_addr);
+      if (mask_h != 0) {
+        const uint32_t bcast_h = (ip_h & mask_h) | (~mask_h);
+        in_addr ba{};
+        ba.s_addr = htonl(bcast_h);
+        char bstr[INET_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET, &ba, bstr, sizeof(bstr))) {
+          bcast = bstr;
+        }
+      }
+    }
+    const auto mit = if_macs.find(ifa->ifa_name);
+    const std::string mac = (mit != if_macs.end()) ? mit->second : "";
+    if (id.ip_local.empty() || (!mac.empty() && id.mac_address.empty())) {
+      id.ip_local = ip;
+      id.mac_address = mac;
+      id.subnet_broadcast = bcast;
+    }
+    if (!id.ip_local.empty() && !id.mac_address.empty()) break;
+  }
+  freeifaddrs(ifaddr);
+#endif
+  return id;
+}
+
+bool ParseMacAddress(const std::string& raw, std::array<uint8_t, 6>* out) {
+  if (!out) return false;
+  std::string hex;
+  for (unsigned char c : raw) {
+    if (std::isxdigit(c)) hex.push_back(static_cast<char>(c));
+  }
+  if (hex.size() != 12) return false;
+  for (size_t i = 0; i < 6; ++i) {
+    const std::string byte_str = hex.substr(i * 2, 2);
+    (*out)[i] = static_cast<uint8_t>(std::strtoul(byte_str.c_str(), nullptr, 16));
+  }
+  return true;
+}
+
+CommandExecResult HandleWakeOnLan(const std::string& command_arg) {
+  CommandExecResult res;
+  std::string mac_str = command_arg;
+  std::string bcast_str = "255.255.255.255";
+  const auto bar = command_arg.find('|');
+  if (bar != std::string::npos) {
+    mac_str = TrimStr(command_arg.substr(0, bar));
+    const std::string b = TrimStr(command_arg.substr(bar + 1));
+    if (!b.empty()) bcast_str = b;
+  } else {
+    mac_str = TrimStr(mac_str);
+  }
+  std::array<uint8_t, 6> mac{};
+  if (!ParseMacAddress(mac_str, &mac)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Dirección MAC inválida para Wake-on-LAN: " + mac_str;
+    return res;
+  }
+  std::array<uint8_t, 102> packet{};
+  for (size_t i = 0; i < 6; ++i) packet[i] = 0xFF;
+  for (size_t rep = 0; rep < 16; ++rep) {
+    std::memcpy(packet.data() + 6 + rep * 6, mac.data(), 6);
+  }
+
+#ifdef _WIN32
+  WSADATA wsa{};
+  const bool wsa_ok = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+  SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (sock == INVALID_SOCKET) {
+    if (wsa_ok) WSACleanup();
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo abrir socket UDP para Wake-on-LAN.";
+    return res;
+  }
+  BOOL broadcast = TRUE;
+  setsockopt(sock, SOL_SOCKET, SO_BROADCAST,
+             reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
+#else
+  int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (sock < 0) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo abrir socket UDP para Wake-on-LAN.";
+    return res;
+  }
+  int broadcast = 1;
+  setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
+#endif
+
+  auto send_to_addr = [&](const std::string& ip, uint16_t port) -> bool {
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip.c_str(), &dst.sin_addr) != 1) return false;
+    const auto sent = sendto(
+        sock, reinterpret_cast<const char*>(packet.data()),
+        static_cast<int>(packet.size()), 0,
+        reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
+    return sent == static_cast<decltype(sent)>(packet.size());
+  };
+
+  bool ok = false;
+  ok |= send_to_addr(bcast_str, 9);
+  ok |= send_to_addr(bcast_str, 7);
+  if (bcast_str != "255.255.255.255") {
+    ok |= send_to_addr("255.255.255.255", 9);
+  }
+
+#ifdef _WIN32
+  closesocket(sock);
+  if (wsa_ok) WSACleanup();
+#else
+  close(sock);
+#endif
+
+  if (!ok) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo transmitir el paquete mágico UDP a " + bcast_str;
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Paquete mágico Wake-on-LAN enviado a " + mac_str +
+               " (broadcast " + bcast_str + ", puertos UDP 9 y 7).";
+  return res;
+}
+
+fs::path DefaultBrowsePath() {
+#ifdef _WIN32
+  if (const char* up = std::getenv("USERPROFILE"); up && *up) {
+    std::error_code ec;
+    fs::path p = Utf8ToPath(up);
+    if (fs::exists(p, ec) && fs::is_directory(p, ec)) return p;
+  }
+  return fs::path("C:\\");
+#else
+  if (const char* home = std::getenv("HOME"); home && *home) {
+    std::error_code ec;
+    fs::path p(home);
+    if (fs::exists(p, ec) && fs::is_directory(p, ec)) return p;
+  }
+  return fs::path("/");
+#endif
+}
+
+bool IsProtectedSystemRoot(const fs::path& p) {
+  std::string norm = ToLowerAscii(PathToUtf8(p));
+  while (norm.size() > 1 && (norm.back() == '/' || norm.back() == '\\')) {
+    norm.pop_back();
+  }
+  if (norm.empty() || norm == "/" || norm == "\\" ||
+      (norm.size() == 2 && std::isalpha(static_cast<unsigned char>(norm[0])) &&
+       norm[1] == ':')) {
+    return true;
+  }
+  if (norm == "c:\\windows" || norm == "c:/windows" || norm == "/system" ||
+      norm == "/usr" || norm == "/bin" || norm == "/etc") {
+    return true;
+  }
+  return false;
+}
+
+CommandExecResult HandleFsList(const std::string& raw_path) {
+  CommandExecResult res;
+  const std::string trimmed = TrimStr(raw_path);
+
+#ifdef _WIN32
+  if (trimmed == "__DRIVES__") {
+    nlohmann::json entries = nlohmann::json::array();
+    const DWORD mask = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+      if ((mask & (1u << i)) == 0) continue;
+      std::string drv;
+      drv.push_back(static_cast<char>('A' + i));
+      drv += ":\\";
+      entries.push_back({{"name", drv},
+                         {"full_path", drv},
+                         {"is_dir", true},
+                         {"size", 0}});
+    }
+    nlohmann::json j = {
+        {"path", "__DRIVES__"},
+        {"parent", "__DRIVES__"},
+        {"entries", entries},
+    };
+    res.status = "completed";
+    res.exit_code = 0;
+    res.output = j.dump();
+    return res;
+  }
+#endif
+
+  fs::path dir = trimmed.empty() ? DefaultBrowsePath() : Utf8ToPath(trimmed);
+  std::error_code ec;
+  if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "La carpeta no existe o no es accesible: " + PathToUtf8(dir);
+    return res;
+  }
+
+  std::string current_utf8 = PathToUtf8(dir);
+  std::string parent_utf8;
+  fs::path parent = dir.parent_path();
+#ifdef _WIN32
+  if (parent == dir || parent.empty()) {
+    parent_utf8 = "__DRIVES__";
+  } else {
+    parent_utf8 = PathToUtf8(parent);
+  }
+#else
+  parent_utf8 = parent.empty() ? "/" : PathToUtf8(parent);
+#endif
+
+  struct EntryItem {
+    std::string name;
+    std::string full_path;
+    bool is_dir = false;
+    int64_t size = 0;
+  };
+  std::vector<EntryItem> items;
+  items.reserve(128);
+  fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+  fs::directory_iterator end;
+  while (!ec && it != end && items.size() < 400) {
+    std::error_code entry_ec;
+    EntryItem item;
+    item.name = PathToUtf8(it->path().filename());
+    item.full_path = PathToUtf8(it->path());
+    item.is_dir = it->is_directory(entry_ec);
+    if (!item.is_dir) {
+      const auto sz = it->file_size(entry_ec);
+      item.size = entry_ec ? 0 : static_cast<int64_t>(sz);
+    }
+    if (!item.name.empty()) items.push_back(std::move(item));
+    it.increment(ec);
+  }
+  std::sort(items.begin(), items.end(), [](const EntryItem& a, const EntryItem& b) {
+    if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+    return ToLowerAscii(a.name) < ToLowerAscii(b.name);
+  });
+
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto& item : items) {
+    arr.push_back({{"name", item.name},
+                   {"full_path", item.full_path},
+                   {"is_dir", item.is_dir},
+                   {"size", item.size}});
+  }
+  nlohmann::json out = {
+      {"path", current_utf8},
+      {"parent", parent_utf8},
+      {"entries", arr},
+  };
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = out.dump();
+  return res;
+}
+
+CommandExecResult HandleFsDownload(const std::string& raw_path) {
+  CommandExecResult res;
+  const fs::path p = Utf8ToPath(TrimStr(raw_path));
+  std::error_code ec;
+  if (!fs::exists(p, ec) || !fs::is_regular_file(p, ec)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Archivo no encontrado: " + PathToUtf8(p);
+    return res;
+  }
+  const auto sz = fs::file_size(p, ec);
+  if (ec || sz > kMaxFileTransferBytes) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "El archivo supera el límite de 6 MB para descarga en segundo plano.";
+    return res;
+  }
+  std::ifstream in(p, std::ios::binary);
+  if (!in.is_open()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo abrir el archivo para lectura.";
+    return res;
+  }
+  std::vector<uint8_t> data(static_cast<size_t>(sz));
+  if (sz > 0) {
+    in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(sz));
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = Base64Encode(data.data(), data.size());
+  return res;
+}
+
+CommandExecResult HandleFsUpload(const std::string& arg) {
+  CommandExecResult res;
+  const auto nl = arg.find('\n');
+  if (nl == std::string::npos) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Formato de subida inválido.";
+    return res;
+  }
+  const std::string dest_str = TrimStr(arg.substr(0, nl));
+  const std::string b64 = arg.substr(nl + 1);
+  if (dest_str.empty()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Ruta de destino vacía.";
+    return res;
+  }
+  std::vector<uint8_t> decoded;
+  if (!Base64Decode(b64, &decoded) || decoded.size() > kMaxFileTransferBytes + 1024 * 1024) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Datos Base64 inválidos o archivo demasiado grande.";
+    return res;
+  }
+  const fs::path dest = Utf8ToPath(dest_str);
+  std::error_code ec;
+  if (dest.has_parent_path()) {
+    fs::create_directories(dest.parent_path(), ec);
+  }
+  std::ofstream out(dest, std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo escribir el archivo en destino: " + PathToUtf8(dest);
+    return res;
+  }
+  if (!decoded.empty()) {
+    out.write(reinterpret_cast<const char*>(decoded.data()),
+              static_cast<std::streamsize>(decoded.size()));
+  }
+  out.close();
+  if (!out) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Error de escritura en disco.";
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Archivo guardado (" + std::to_string(decoded.size()) + " bytes).";
+  return res;
+}
+
+CommandExecResult HandleFsMkdir(const std::string& raw_path) {
+  CommandExecResult res;
+  const fs::path p = Utf8ToPath(TrimStr(raw_path));
+  if (p.empty()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Ruta vacía.";
+    return res;
+  }
+  std::error_code ec;
+  fs::create_directories(p, ec);
+  if (ec) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo crear la carpeta: " + ec.message();
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Carpeta creada: " + PathToUtf8(p);
+  return res;
+}
+
+CommandExecResult HandleFsDelete(const std::string& raw_path) {
+  CommandExecResult res;
+  const fs::path p = Utf8ToPath(TrimStr(raw_path));
+  if (p.empty() || IsProtectedSystemRoot(p)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Operación bloqueada: no se puede eliminar una ruta raíz o crítica del sistema.";
+    return res;
+  }
+  std::error_code ec;
+  if (!fs::exists(p, ec)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Elemento no encontrado: " + PathToUtf8(p);
+    return res;
+  }
+  fs::remove_all(p, ec);
+  if (ec) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo eliminar: " + ec.message();
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Eliminado correctamente: " + PathToUtf8(p);
+  return res;
+}
+
+#ifndef _WIN32
+CommandExecResult RunPosixTempScript(const std::string& script_body) {
+  CommandExecResult res;
+  std::error_code ec;
+  const fs::path tmp_dir = fs::temp_directory_path(ec);
+  const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path script_path =
+      (ec ? fs::path("/tmp") : tmp_dir) /
+      ("torobyte_cmd_" + std::to_string(now_ns) + ".sh");
+  {
+    std::ofstream f(script_path, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "No se pudo preparar el script temporal.";
+      return res;
+    }
+    f << script_body << "\n";
+  }
+  const std::string cmd = "/bin/bash \"" + script_path.string() + "\" 2>&1";
+  res.output = RunCapturedPipe(cmd, &res.exit_code);
+  fs::remove(script_path, ec);
+  res.status = (res.exit_code == 0) ? "completed" : "failed";
+  return res;
+}
+#endif
 
 double SampleCpuPercent() {
 #ifdef _WIN32
@@ -147,45 +844,6 @@ double SampleCpuPercent() {
 #endif
 }
 
-std::string DetectLocalIp() {
-#ifdef _WIN32
-  ULONG buf_len = 16384;
-  std::vector<uint8_t> buf(buf_len);
-  auto* addrs = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
-  if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
-                           nullptr, addrs, &buf_len) == NO_ERROR) {
-    for (auto* a = addrs; a; a = a->Next) {
-      if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-      for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
-        if (u->Address.lpSockaddr && u->Address.lpSockaddr->sa_family == AF_INET) {
-          char ip[INET_ADDRSTRLEN]{};
-          auto* sin = reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr);
-          if (InetNtopA(AF_INET, &sin->sin_addr, ip, sizeof(ip))) {
-            if (std::strncmp(ip, "169.254.", 8) != 0) return std::string(ip);
-          }
-        }
-      }
-    }
-  }
-  return "";
-#else
-  struct ifaddrs* ifaddr = nullptr;
-  if (getifaddrs(&ifaddr) != 0 || !ifaddr) return "";
-  std::string best;
-  for (auto* ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
-    if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
-    char ip[INET_ADDRSTRLEN]{};
-    auto* sin = reinterpret_cast<sockaddr_in*>(ifa->ifa_addr);
-    if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
-    if (std::strcmp(ip, "127.0.0.1") == 0 || std::strncmp(ip, "169.254.", 8) == 0) continue;
-    best = ip;
-    break;
-  }
-  freeifaddrs(ifaddr);
-  return best;
-#endif
-}
-
 }  // namespace
 
 account::TelemetryPayload CollectSystemTelemetry(
@@ -194,7 +852,10 @@ account::TelemetryPayload CollectSystemTelemetry(
   p.device_id = device_id;
   p.app_version = app_version;
   p.cpu_percent = SampleCpuPercent();
-  p.ip_local = DetectLocalIp();
+  const NetworkIdentity net = DetectNetworkIdentity();
+  p.ip_local = net.ip_local;
+  p.mac_address = net.mac_address;
+  p.subnet_broadcast = net.subnet_broadcast;
 
 #ifdef _WIN32
   p.os_name = "Windows";
@@ -328,6 +989,13 @@ account::TelemetryPayload CollectSystemTelemetry(
 
 CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
                                          const std::string& command_arg) {
+  if (command_type == "wake_on_lan") return HandleWakeOnLan(command_arg);
+  if (command_type == "fs_list") return HandleFsList(command_arg);
+  if (command_type == "fs_download") return HandleFsDownload(command_arg);
+  if (command_type == "fs_upload") return HandleFsUpload(command_arg);
+  if (command_type == "fs_mkdir") return HandleFsMkdir(command_arg);
+  if (command_type == "fs_delete") return HandleFsDelete(command_arg);
+
   CommandExecResult res;
   std::string cmd;
 #ifdef _WIN32
@@ -339,8 +1007,26 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "powershell -NoProfile -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
-  } else if (command_type == "shell") {
-    cmd = "cmd /C \"" + command_arg + "\" 2>&1";
+  } else if (command_type == "powershell" || command_type == "script") {
+    const std::string trimmed = TrimStr(command_arg);
+    if (trimmed.empty()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "Script vacío.";
+      return res;
+    }
+    const std::string enc = EncodePowerShellUtf16LeBase64(trimmed);
+    cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+          enc + " 2>&1";
+  } else if (command_type == "shell" || command_type == "bash") {
+    const std::string trimmed = TrimStr(command_arg);
+    if (trimmed.empty()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "Comando vacío.";
+      return res;
+    }
+    cmd = "cmd /C \"chcp 65001>nul & " + trimmed + "\" 2>&1";
   }
 #elif defined(__APPLE__)
   if (command_type == "diag_sysinfo") {
@@ -351,8 +1037,19 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ps -Ao pid,pcpu,pmem,comm -r | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
-  } else if (command_type == "shell") {
-    cmd = "/bin/sh -c \"" + command_arg + "\" 2>&1";
+  } else if (command_type == "shell" || command_type == "bash" ||
+             command_type == "script" || command_type == "powershell") {
+    std::string body = TrimStr(command_arg);
+    if (body.empty()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "Comando vacío.";
+      return res;
+    }
+    if (ToLowerAscii(body) == "ipconfig /flushdns") {
+      body = "dscacheutil -flushcache && echo 'Caché DNS vaciada en macOS.'";
+    }
+    return RunPosixTempScript(body);
   }
 #else
   if (command_type == "diag_sysinfo") {
@@ -363,8 +1060,19 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
-  } else if (command_type == "shell") {
-    cmd = "/bin/sh -c \"" + command_arg + "\" 2>&1";
+  } else if (command_type == "shell" || command_type == "bash" ||
+             command_type == "script" || command_type == "powershell") {
+    std::string body = TrimStr(command_arg);
+    if (body.empty()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "Comando vacío.";
+      return res;
+    }
+    if (ToLowerAscii(body) == "ipconfig /flushdns") {
+      body = "(resolvectl flush-caches 2>/dev/null || systemd-resolve --flush-caches 2>/dev/null || true) && echo 'Caché DNS vaciada.'";
+    }
+    return RunPosixTempScript(body);
   }
 #endif
   if (cmd.empty()) {

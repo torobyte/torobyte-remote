@@ -223,6 +223,8 @@ struct TelemetryPayload {
   int64_t uptime_seconds = 0;
   std::string logged_user;
   std::string ip_local;
+  std::string mac_address;
+  std::string subnet_broadcast;
 };
 
 struct PendingRemoteCommand {
