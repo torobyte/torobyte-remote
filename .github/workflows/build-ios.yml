@@ -2,11 +2,9 @@ name: Compilar Torobyte Remoto (iPhone y iPad)
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'apps/ios/**'
-      - '.github/workflows/build-ios.yml'
+    tags:
+      - "v*"
+      - "ios-v*"
   workflow_dispatch:
     inputs:
       upload_testflight:

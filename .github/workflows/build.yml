@@ -2,8 +2,6 @@ name: Compilar Torobyte Remote (macOS, Windows y Android)
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
       - "desktop-v*"
