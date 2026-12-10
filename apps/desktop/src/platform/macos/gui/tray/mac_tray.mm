@@ -320,14 +320,29 @@ MacTray::MacTray(std::function<void()> show_window,
 MacTray::~MacTray() = default;
 
 void MacActivateWindow(void *appkit_view) {
-  // IPC/Finder activation bypasses the tray's ShowWindow(), including when
-  // MinimizeToTray() previously removed the app from the Dock.
+  // IPC/Finder/AccessRequest activation bypasses the tray's ShowWindow(),
+  // including when MinimizeToTray() previously removed the app from the Dock.
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  auto activate = ^(NSView *view) {
+    NSWindow *window = [view window];
+    if (!window) return;
+    [window setCollectionBehavior:
+        ([window collectionBehavior] | NSWindowCollectionBehaviorMoveToActiveSpace)];
+    if ([window isMiniaturized]) [window deminiaturize:nil];
+    [NSApp unhide:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    [NSApp requestUserAttention:NSCriticalRequest];
+    [window makeKeyAndOrderFront:nil];
+    [window orderFrontRegardless];
+  };
   NSView *view = (__bridge NSView *)appkit_view;
-  NSWindow *window = [view window];
-  [window deminiaturize:nil];
-  [NSApp activateIgnoringOtherApps:YES];
-  [window makeKeyAndOrderFront:nil];
+  activate(view);
+  // If the window was just restored from the menu bar tray, NSWindow may attach
+  // on the next main-queue pass; re-activate cleanly after 60ms.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_MSEC)),
+                 dispatch_get_main_queue(), ^{
+                   activate(view);
+                 });
 }
 
 bool MacTray::MinimizeToTray() { return impl_->MinimizeToTray(); }

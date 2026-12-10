@@ -319,6 +319,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::atomic<bool> host_call_stop_pending_{false};
   std::string host_call_status_text_;
   std::string host_call_peer_id_;
+  std::string host_call_room_;
   std::mutex host_wallpaper_mutex_;
   std::unordered_set<std::string> wallpaper_override_controllers_;
   std::unordered_set<std::string> input_blocked_controllers_;
@@ -371,6 +372,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   };
   mutable std::mutex access_request_mutex_;
   IncomingAccessRequest incoming_access_request_;
+  std::function<void()> on_urgent_ui_wakeup_;
   PendingAccessResponse pending_access_response_;
   DesktopAutomation desktop_automation_;
   std::mutex automation_mutex_;

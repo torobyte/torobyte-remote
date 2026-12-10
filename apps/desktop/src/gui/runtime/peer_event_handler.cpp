@@ -221,13 +221,16 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
     const std::string request_id = j.value("request_id", std::string{});
     const std::string requester_name = j.value("requester_name", std::string{});
     if (!from_id.empty() && !request_id.empty()) {
-      std::lock_guard<std::mutex> lock(runtime->access_request_mutex_);
-      runtime->incoming_access_request_.active = true;
-      runtime->incoming_access_request_.from_id = from_id;
-      runtime->incoming_access_request_.request_id = request_id;
-      runtime->incoming_access_request_.requester_name = requester_name;
-      runtime->incoming_access_request_.received_at = std::chrono::steady_clock::now();
-      runtime->incoming_access_request_.presented = false;
+      {
+        std::lock_guard<std::mutex> lock(runtime->access_request_mutex_);
+        runtime->incoming_access_request_.active = true;
+        runtime->incoming_access_request_.from_id = from_id;
+        runtime->incoming_access_request_.request_id = request_id;
+        runtime->incoming_access_request_.requester_name = requester_name;
+        runtime->incoming_access_request_.received_at = std::chrono::steady_clock::now();
+        runtime->incoming_access_request_.presented = false;
+      }
+      if (runtime->on_urgent_ui_wakeup_) runtime->on_urgent_ui_wakeup_();
     }
   } else if (type == "access_response") {
     const std::string request_id = j.value("request_id", std::string{});

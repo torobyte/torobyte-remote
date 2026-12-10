@@ -411,10 +411,37 @@ final class AddressBookPage {
         container.addView(allRow);
         ui.divider(container);
 
-        List<AddressBookClient.Folder> sorted = new ArrayList<>(folders);
-        Collections.sort(sorted, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        // Order folders as a recursive subfolder tree
+        java.util.Map<Long, List<AddressBookClient.Folder>> byParent = new java.util.HashMap<>();
+        java.util.Set<Long> allIds = new java.util.HashSet<>();
+        for (AddressBookClient.Folder f : folders) allIds.add(f.id);
+        for (AddressBookClient.Folder f : folders) {
+            long pid = (f.parentId > 0 && allIds.contains(f.parentId)) ? f.parentId : 0L;
+            byParent.computeIfAbsent(pid, k -> new ArrayList<>()).add(f);
+        }
+        for (List<AddressBookClient.Folder> ch : byParent.values()) {
+            Collections.sort(ch, (a, b) -> a.name.compareToIgnoreCase(b.name));
+        }
+        List<AddressBookClient.Folder> ordered = new ArrayList<>();
+        List<Integer> depths = new ArrayList<>();
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        java.util.ArrayDeque<long[]> stack = new java.util.ArrayDeque<>();
+        List<AddressBookClient.Folder> roots = byParent.getOrDefault(0L, Collections.emptyList());
+        for (int i = roots.size() - 1; i >= 0; i--) stack.push(new long[]{roots.get(i).id, 0});
+        java.util.Map<Long, AddressBookClient.Folder> fById = new java.util.HashMap<>();
+        for (AddressBookClient.Folder f : folders) fById.put(f.id, f);
+        while (!stack.isEmpty()) {
+            long[] cur = stack.pop();
+            if (!visited.add(cur[0])) continue;
+            AddressBookClient.Folder f = fById.get(cur[0]);
+            if (f == null) continue;
+            ordered.add(f);
+            depths.add((int) cur[1]);
+            List<AddressBookClient.Folder> ch = byParent.getOrDefault(f.id, Collections.emptyList());
+            for (int i = ch.size() - 1; i >= 0; i--) stack.push(new long[]{ch.get(i).id, cur[1] + 1});
+        }
 
-        if (sorted.isEmpty() && !loading) {
+        if (ordered.isEmpty() && !loading) {
             TextView empty = ui.text(tr("Aún no tienes grupos ni equipos. Pulsa + para crear uno.",
                     "No groups or devices yet. Tap + to create one."), 14, false);
             empty.setTextColor(SECONDARY);
@@ -424,17 +451,19 @@ final class AddressBookPage {
             return;
         }
 
-        for (AddressBookClient.Folder f : sorted) {
+        for (int idx = 0; idx < ordered.size(); idx++) {
+            AddressBookClient.Folder f = ordered.get(idx);
+            int depth = Math.min(depths.get(idx), 4);
             LinearLayout row = ui.row();
-            row.setPadding(ui.dp(16), ui.dp(14), ui.dp(10), ui.dp(14));
+            row.setPadding(ui.dp(16 + depth * 18), ui.dp(14), ui.dp(10), ui.dp(14));
             row.setBackgroundColor(Color.WHITE);
 
             int folderTint = "Soporte Rápido".equalsIgnoreCase(f.name) ? BLUE : TORO_AMBER;
             row.addView(ui.icon("folder", folderTint), ui.size(24, 24));
-            row.addView(new View(activity), ui.size(16, 1));
+            row.addView(new View(activity), ui.size(14, 1));
 
             LinearLayout nameCol = ui.column();
-            TextView nameTxt = ui.text(f.name, 16, false);
+            TextView nameTxt = ui.text((depth > 0 ? "↳ " : "") + f.name, 16, false);
             nameTxt.setTextColor(INK);
             nameTxt.setSingleLine(true);
             nameTxt.setEllipsize(TextUtils.TruncateAt.END);
@@ -537,13 +566,36 @@ final class AddressBookPage {
 
         StringBuilder meta = new StringBuilder(MainActivity.formatId(d.deviceId));
         if (drilledFolderId == 0 && !d.folderName.isEmpty()) meta.append(" · ").append(d.folderName);
-        if (d.cpuPercent >= 0) meta.append(" · CPU ").append(d.cpuPercent).append("%");
-        if (d.ramPercent >= 0) meta.append(" · RAM ").append(d.ramPercent).append("%");
         TextView sub = ui.text(meta.toString(), 11, false);
         sub.setTextColor(SECONDARY);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(sub);
+        if (!d.osName.isEmpty() || d.cpuPercent >= 0 || d.ramPercent >= 0 || d.diskPercent >= 0) {
+            StringBuilder resLine = new StringBuilder();
+            if (!d.osName.isEmpty()) resLine.append(d.osName);
+            if (!d.appVersion.isEmpty()) {
+                if (resLine.length() > 0) resLine.append(" · ");
+                resLine.append("v").append(d.appVersion);
+            }
+            if (d.cpuPercent >= 0) {
+                if (resLine.length() > 0) resLine.append(" · ");
+                resLine.append("CPU ").append(d.cpuPercent).append("%");
+            }
+            if (d.ramPercent >= 0) {
+                if (resLine.length() > 0) resLine.append(" · ");
+                resLine.append("RAM ").append(d.ramPercent).append("%");
+            }
+            if (d.diskPercent >= 0) {
+                if (resLine.length() > 0) resLine.append(" · ");
+                resLine.append("Disco ").append(d.diskPercent).append("%");
+            }
+            TextView resTv = ui.text(resLine.toString(), 10, true);
+            resTv.setTextColor(BLUE);
+            resTv.setSingleLine(true);
+            resTv.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(resTv);
+        }
         row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
 
         // Favorite star
@@ -587,15 +639,17 @@ final class AddressBookPage {
 
     private void showFolderMenu(AddressBookClient.Folder folder) {
         String[] items = {
-                tr("Renombrar empresa", "Rename company"),
+                tr("+ Crear subcarpeta aquí", "+ Create subfolder here"),
+                tr("Renombrar carpeta", "Rename folder"),
                 tr("Compartir con técnico", "Share with technician"),
-                tr("Eliminar empresa", "Delete company")
+                tr("Eliminar carpeta", "Delete folder")
         };
         new AlertDialog.Builder(activity)
                 .setTitle(folder.name)
                 .setItems(items, (d, which) -> {
-                    if (which == 0) showFolderDialog(folder);
-                    else if (which == 1) showShareDialog(folder);
+                    if (which == 0) showFolderDialog(null, folder.id, folder.name);
+                    else if (which == 1) showFolderDialog(folder, folder.parentId, "");
+                    else if (which == 2) showShareDialog(folder);
                     else confirmDeleteFolder(folder);
                 })
                 .show();
@@ -603,30 +657,244 @@ final class AddressBookPage {
 
     private void showDeviceMenu(AddressBookClient.Device device) {
         List<String> items = new ArrayList<>();
-        items.add(tr("Conectar ahora", "Connect now"));
-        items.add(tr("Abrir chat", "Open chat"));
-        items.add(device.isFavorite ? tr("Quitar de favoritos", "Remove favorite")
-                : tr("Agregar a favoritos", "Add to favorites"));
+        List<String> keys = new ArrayList<>();
+        items.add(tr("🖥 Conectar ahora", "🖥 Connect now")); keys.add("connect");
+        items.add(tr("🩺 Diagnóstico, consola y scripts", "🩺 Diagnostics, console & scripts")); keys.add("diag");
+        if (device.online) {
+            items.add(tr("📁 Explorador de archivos", "📁 Background file explorer")); keys.add("files");
+        } else if (!device.macAddress.isEmpty()) {
+            items.add(tr("⚡ Encender equipo (Wake-on-LAN)", "⚡ Wake-on-LAN")); keys.add("wol");
+        }
+        items.add(tr("📹 Videollamada HD WebRTC", "📹 HD WebRTC Call")); keys.add("call");
+        items.add(tr("💬 Abrir chat", "💬 Open chat")); keys.add("chat");
+        items.add(device.isFavorite ? tr("☆ Quitar de favoritos", "☆ Remove favorite")
+                : tr("★ Agregar a favoritos", "★ Add to favorites")); keys.add("fav");
         if (device.canEdit) {
-            items.add(tr("Editar equipo", "Edit device"));
-            items.add(tr("Eliminar equipo", "Delete device"));
+            items.add(tr("✏ Editar equipo", "✏ Edit device")); keys.add("edit");
+            items.add(tr("🗑 Eliminar equipo", "🗑 Delete device")); keys.add("delete");
         }
         new AlertDialog.Builder(activity)
                 .setTitle(device.name)
                 .setItems(items.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) host.onConnectDevice(device.deviceId, device.password);
-                    else if (which == 1) host.onOpenChat(device);
-                    else if (which == 2) {
-                        device.isFavorite = !device.isFavorite;
-                        renderAddressBook();
-                        client.setDeviceFavorite(device.id, device.deviceId, device.isFavorite, boolCallback());
-                    } else if (which == 3 && device.canEdit) {
-                        showDeviceDialog(device);
-                    } else if (which == 4 && device.canEdit) {
-                        confirmDeleteDevice(device);
+                    String k = keys.get(which);
+                    switch (k) {
+                        case "connect": host.onConnectDevice(device.deviceId, device.password); break;
+                        case "diag": showDiagnosticsDialog(device); break;
+                        case "files": showFileExplorerDialog(device, ""); break;
+                        case "wol":
+                            toast(tr("Enviando paquete Wake-on-LAN…", "Sending Wake-on-LAN…"));
+                            client.triggerWakeOnLan(device.deviceId, new AddressBookClient.Callback<String>() {
+                                @Override public void onSuccess(String msg) { toast("✓ " + msg); }
+                                @Override public void onError(String m, boolean u) { toast(m); }
+                            });
+                            break;
+                        case "call":
+                            String room = "tb_" + device.deviceId + "_" + (System.currentTimeMillis() % 1000000L);
+                            String techName = client.getCurrentUser() != null ? client.getCurrentUser().displayName : "Técnico";
+                            String url = "https://" + client.getHost() + "/call/?room=" + room + "&mode=video&name=" + android.net.Uri.encode(techName);
+                            try {
+                                activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                            } catch (Exception e) { toast("No se pudo abrir navegador"); }
+                            break;
+                        case "chat": host.onOpenChat(device); break;
+                        case "fav":
+                            device.isFavorite = !device.isFavorite;
+                            renderAddressBook();
+                            client.setDeviceFavorite(device.id, device.deviceId, device.isFavorite, boolCallback());
+                            break;
+                        case "edit": showDeviceDialog(device); break;
+                        case "delete": confirmDeleteDevice(device); break;
                     }
                 })
                 .show();
+    }
+
+    private void showDiagnosticsDialog(AddressBookClient.Device device) {
+        LinearLayout box = dialogBody();
+        StringBuilder resInfo = new StringBuilder("ID: " + MainActivity.formatId(device.deviceId));
+        if (!device.osName.isEmpty()) resInfo.append(" · ").append(device.osName);
+        if (device.cpuPercent >= 0) resInfo.append(" · CPU ").append(device.cpuPercent).append("%");
+        if (device.ramPercent >= 0) resInfo.append(" · RAM ").append(device.ramPercent).append("%");
+        if (device.diskPercent >= 0) resInfo.append(" · Disco ").append(device.diskPercent).append("%");
+        if (!device.ipLocal.isEmpty()) resInfo.append("\nIP: ").append(device.ipLocal);
+        if (!device.macAddress.isEmpty()) resInfo.append(" · MAC: ").append(device.macAddress);
+        TextView metaTv = ui.text(resInfo.toString(), 12, true);
+        metaTv.setTextColor(BLUE);
+        box.addView(metaTv);
+        ui.gap(box, 10);
+
+        EditText cmdInput = styledField("Comando PowerShell / Bash...", InputType.TYPE_CLASS_TEXT);
+        box.addView(cmdInput, ui.size(-1, 44));
+        ui.gap(box, 8);
+
+        TextView outTv = ui.text("Elige una acción rápida, script o escribe un comando.", 11, false);
+        outTv.setTypeface(Typeface.MONOSPACE);
+        outTv.setTextColor(0xFFE2E8F0);
+        outTv.setBackgroundColor(0xFF0F172A);
+        outTv.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
+        outTv.setTextIsSelectable(true);
+        ScrollView outScroll = new ScrollView(activity);
+        outScroll.addView(outTv);
+
+        java.util.function.BiConsumer<String, String> exec = (ctype, carg) -> {
+            outTv.setText("Ejecutando " + ctype + " en segundo plano…");
+            client.runRemoteCommandAndWait(device.deviceId, ctype, carg, new AddressBookClient.Callback<AddressBookClient.CommandResult>() {
+                @Override public void onSuccess(AddressBookClient.CommandResult r) {
+                    outTv.setText(r.output.isEmpty() ? (r.ok ? "✓ Completado sin salida." : "Error al ejecutar.") : r.output);
+                }
+                @Override public void onError(String m, boolean u) { outTv.setText("Error: " + m); }
+            });
+        };
+
+        HorizontalScrollView qScroll = new HorizontalScrollView(activity);
+        LinearLayout qRow = ui.row();
+        String[][] quick = {{"Info", "diag_sysinfo", ""}, {"Red", "diag_net", ""}, {"Procesos", "diag_processes", ""}, {"Ping", "diag_ping", "8.8.8.8"}};
+        for (String[] q : quick) {
+            TextView b = ui.action(q[0], BLUE, () -> exec.accept(q[1], q[2]));
+            b.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
+            qRow.addView(b);
+        }
+        qScroll.addView(qRow);
+        box.addView(qScroll);
+        ui.gap(box, 6);
+
+        LinearLayout scriptsWrap = ui.column();
+        box.addView(scriptsWrap);
+        client.fetchScripts(new AddressBookClient.Callback<List<AddressBookClient.SavedScript>>() {
+            @Override public void onSuccess(List<AddressBookClient.SavedScript> scripts) {
+                scriptsWrap.removeAllViews();
+                if (scripts.isEmpty()) return;
+                HorizontalScrollView scScroll = new HorizontalScrollView(activity);
+                LinearLayout scRow = ui.row();
+                for (AddressBookClient.SavedScript sc : scripts) {
+                    TextView b = ui.action("▶ " + sc.name, TORO_NAVY, () -> exec.accept(sc.commandType, sc.commandText));
+                    b.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+                    scRow.addView(b);
+                }
+                scScroll.addView(scRow);
+                scriptsWrap.addView(scScroll);
+            }
+            @Override public void onError(String m, boolean u) {}
+        });
+
+        ui.gap(box, 8);
+        box.addView(outScroll, ui.size(-1, 210));
+
+        AlertDialog dlg = new AlertDialog.Builder(activity)
+                .setTitle("🩺 " + device.name)
+                .setView(box)
+                .setNegativeButton(tr("Cerrar", "Close"), null)
+                .setPositiveButton(tr("Ejecutar comando", "Run command"), null)
+                .create();
+        dlg.setOnShowListener(di -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String txt = cmdInput.getText().toString().trim();
+            if (!txt.isEmpty()) exec.accept("powershell", txt);
+        }));
+        dlg.show();
+    }
+
+    private void showFileExplorerDialog(AddressBookClient.Device device, String startPath) {
+        LinearLayout box = dialogBody();
+        TextView pathTv = ui.text(startPath.isEmpty() ? "Cargando carpeta remota…" : startPath, 12, true);
+        pathTv.setTextColor(BLUE);
+        box.addView(pathTv);
+        ui.gap(box, 6);
+
+        LinearLayout navRow = ui.row();
+        LinearLayout listWrap = ui.column();
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(listWrap);
+
+        final String[] curPath = {startPath};
+        final String[] parPath = {""};
+        final org.json.JSONObject[] shortcuts = {new org.json.JSONObject()};
+
+        final Runnable[] loader = new Runnable[1];
+        loader[0] = () -> {
+            pathTv.setText("Cargando " + (curPath[0].isEmpty() ? "Inicio" : curPath[0]) + "…");
+            client.runRemoteCommandAndWait(device.deviceId, "fs_list", curPath[0], new AddressBookClient.Callback<AddressBookClient.CommandResult>() {
+                @Override public void onSuccess(AddressBookClient.CommandResult r) {
+                    if (!r.ok) { pathTv.setText("Error: " + r.output); return; }
+                    try {
+                        org.json.JSONObject j = new org.json.JSONObject(r.output);
+                        curPath[0] = j.optString("path", "");
+                        parPath[0] = j.optString("parent", "");
+                        if (j.optJSONObject("shortcuts") != null) shortcuts[0] = j.optJSONObject("shortcuts");
+                        pathTv.setText(curPath[0]);
+                        listWrap.removeAllViews();
+                        org.json.JSONArray entries = j.optJSONArray("entries");
+                        if (entries == null || entries.length() == 0) {
+                            listWrap.addView(ui.text("(Carpeta vacía)", 13, false));
+                            return;
+                        }
+                        for (int i = 0; i < entries.length(); i++) {
+                            org.json.JSONObject e = entries.optJSONObject(i);
+                            if (e == null) continue;
+                            boolean isDir = e.optBoolean("is_dir", false);
+                            String eName = e.optString("name", "");
+                            String eFull = e.optString("full_path", "");
+                            long eSize = e.optLong("size", 0);
+                            LinearLayout erow = ui.row();
+                            erow.setPadding(ui.dp(6), ui.dp(10), ui.dp(6), ui.dp(10));
+                            TextView tv = ui.text((isDir ? "📁 " : "📄 ") + eName + (isDir ? "" : " (" + (eSize / 1024) + " KB)"), 13, isDir);
+                            tv.setTextColor(INK);
+                            erow.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+                            erow.setClickable(true);
+                            erow.setOnClickListener(v -> {
+                                if (isDir) {
+                                    curPath[0] = eFull;
+                                    loader[0].run();
+                                } else {
+                                    String[] acts = {"⬇ Descargar a Descargas", "🗑 Eliminar"};
+                                    new AlertDialog.Builder(activity).setTitle(eName).setItems(acts, (d2, w2) -> {
+                                        if (w2 == 0) {
+                                            toast("Descargando " + eName + "…");
+                                            client.runRemoteCommandAndWait(device.deviceId, "fs_download", eFull, new AddressBookClient.Callback<AddressBookClient.CommandResult>() {
+                                                @Override public void onSuccess(AddressBookClient.CommandResult dr) {
+                                                    if (!dr.ok) { toast(dr.output); return; }
+                                                    try {
+                                                        byte[] bytes = android.util.Base64.decode(dr.output.trim(), android.util.Base64.DEFAULT);
+                                                        java.io.File outDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                                                        if (outDir == null || !outDir.exists()) outDir = activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+                                                        java.io.File outFile = new java.io.File(outDir, eName);
+                                                        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) { fos.write(bytes); }
+                                                        toast("✓ Guardado en: " + outFile.getAbsolutePath());
+                                                    } catch (Exception ex) { toast("Error guardando: " + ex.getMessage()); }
+                                                }
+                                                @Override public void onError(String m, boolean u) { toast(m); }
+                                            });
+                                        } else {
+                                            client.runRemoteCommandAndWait(device.deviceId, "fs_delete", eFull, new AddressBookClient.Callback<AddressBookClient.CommandResult>() {
+                                                @Override public void onSuccess(AddressBookClient.CommandResult dr) { toast(dr.output); loader[0].run(); }
+                                                @Override public void onError(String m, boolean u) { toast(m); }
+                                            });
+                                        }
+                                    }).show();
+                                }
+                            });
+                            listWrap.addView(erow);
+                            ui.divider(listWrap);
+                        }
+                    } catch (Exception ex) { pathTv.setText("Error leyendo listado."); }
+                }
+                @Override public void onError(String m, boolean u) { pathTv.setText("Error: " + m); }
+            });
+        };
+
+        navRow.addView(ui.action("🏠", BLUE, () -> { curPath[0] = shortcuts[0].optString("home", ""); loader[0].run(); }));
+        navRow.addView(ui.action("⬆", BLUE, () -> { curPath[0] = parPath[0]; loader[0].run(); }));
+        navRow.addView(ui.action("Escritorio", BLUE, () -> { curPath[0] = shortcuts[0].optString("desktop", ""); loader[0].run(); }));
+        navRow.addView(ui.action("Descargas", BLUE, () -> { curPath[0] = shortcuts[0].optString("downloads", ""); loader[0].run(); }));
+        box.addView(navRow);
+        ui.gap(box, 6);
+        box.addView(scroll, ui.size(-1, 300));
+
+        new AlertDialog.Builder(activity)
+                .setTitle("📁 " + device.name)
+                .setView(box)
+                .setNegativeButton(tr("Cerrar", "Close"), null)
+                .show();
+        loader[0].run();
     }
 
     private View tvFilterPill(String iconName, String label, boolean active, Runnable click) {
@@ -647,22 +915,29 @@ final class AddressBookPage {
     }
 
     private void showFolderDialog(AddressBookClient.Folder existing) {
+        showFolderDialog(existing, 0L, "");
+    }
+
+    private void showFolderDialog(AddressBookClient.Folder existing, long parentId, String parentName) {
         LinearLayout box = dialogBody();
-        EditText input = styledField(tr("Nombre de la empresa", "Company name"),
+        EditText input = styledField(parentId > 0 ? tr("Nombre de la subcarpeta", "Subfolder name")
+                        : tr("Nombre de la empresa", "Company name"),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         if (existing != null) input.setText(existing.name);
         box.addView(input, ui.size(-1, 46));
 
+        String title = existing != null ? tr("Renombrar carpeta", "Rename folder")
+                : (parentId > 0 ? tr("Nueva subcarpeta en «" + parentName + "»", "New subfolder in «" + parentName + "»")
+                : tr("Nueva empresa", "New company"));
         new AlertDialog.Builder(activity)
-                .setTitle(existing == null ? tr("Nueva empresa", "New company")
-                        : tr("Renombrar empresa", "Rename company"))
+                .setTitle(title)
                 .setView(box)
                 .setNegativeButton(tr("Cancelar", "Cancel"), null)
                 .setPositiveButton(tr("Guardar", "Save"), (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) return;
                     if (existing == null) {
-                        client.createFolder(name, new AddressBookClient.Callback<Long>() {
+                        client.createFolder(name, parentId, new AddressBookClient.Callback<Long>() {
                             @Override public void onSuccess(Long id) { refresh(); }
                             @Override public void onError(String m, boolean unauth) { handleOpError(m, unauth); }
                         });

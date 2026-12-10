@@ -291,6 +291,7 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
       if (!fj.is_object()) continue;
       FolderInfo f;
       f.id = fj.value("id", int64_t{0});
+      f.parent_id = fj.value("parent_id", int64_t{0});
       f.name = fj.value("name", "");
       f.owned = fj.value("owned", false);
       f.permission = fj.value("permission", "view");
@@ -320,6 +321,34 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
           d.notes = dj.value("notes", "");
           d.is_favorite = dj.value("is_favorite", false);
           d.online = dj.value("online", false);
+          if (dj.contains("telemetry") && dj["telemetry"].is_object()) {
+            const auto& tj = dj["telemetry"];
+            d.has_telemetry = true;
+            d.os_name = tj.value("os_name", "");
+            d.app_version = tj.value("app_version", "");
+            while (!d.app_version.empty() &&
+                   (d.app_version.front() == 'v' || d.app_version.front() == 'V')) {
+              d.app_version.erase(0, 1);
+            }
+            d.ip_local = tj.value("ip_local", "");
+            d.mac_address = tj.value("mac_address", "");
+            d.hostname = tj.value("hostname", "");
+            d.logged_user = tj.value("logged_user", "");
+            d.cpu_percent = tj.value("cpu_percent", 0.0);
+            d.ram_used_mb = tj.value("ram_used_mb", int64_t{0});
+            d.ram_total_mb = tj.value("ram_total_mb", int64_t{0});
+            d.disk_used_gb = tj.value("disk_used_gb", 0.0);
+            d.disk_total_gb = tj.value("disk_total_gb", 0.0);
+            if (d.ram_total_mb > 0) {
+              d.ram_percent = static_cast<int>(
+                  (static_cast<double>(d.ram_used_mb) * 100.0) /
+                  static_cast<double>(d.ram_total_mb) + 0.5);
+            }
+            if (d.disk_total_gb > 0.0) {
+              d.disk_percent = static_cast<int>(
+                  (d.disk_used_gb * 100.0) / d.disk_total_gb + 0.5);
+            }
+          }
           f.devices.push_back(std::move(d));
         }
       }
@@ -355,9 +384,10 @@ TechniciansResponse FetchTechnicians(const std::string& host, int port,
 
 MutationResponse CreateFolder(const std::string& host, int port,
                               const std::string& token,
-                              const std::string& name) {
+                              const std::string& name,
+                              int64_t parent_id) {
   return DoPostMutation(host, port, token, "/api/account/folders",
-                        {{"name", name}});
+                        {{"name", name}, {"parent_id", parent_id}});
 }
 
 MutationResponse RenameFolder(const std::string& host, int port,
@@ -903,6 +933,118 @@ bool ReportCommandResult(const std::string& host, int port,
   auto res = cli.Post("/api/account/telemetry/result", body.dump(),
                       "application/json; charset=utf-8");
   return res && res->status == 200;
+}
+
+std::vector<SavedScriptInfo> FetchSavedScripts(const std::string& host, int port,
+                                               const std::string& token) {
+  std::vector<SavedScriptInfo> out;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get("/api/account/scripts", AuthHeaders(token));
+  if (!res || res->status != 200) return out;
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (!j.is_object() || !j.contains("scripts") || !j["scripts"].is_array()) return out;
+  for (const auto& sj : j["scripts"]) {
+    if (!sj.is_object()) continue;
+    SavedScriptInfo s;
+    s.id = sj.value("id", int64_t{0});
+    s.name = sj.value("name", "");
+    s.description = sj.value("description", "");
+    s.command_type = sj.value("command_type", "powershell");
+    s.command_text = sj.value("command_text", "");
+    s.is_builtin = sj.value("is_builtin", false);
+    if (!s.name.empty()) out.push_back(std::move(s));
+  }
+  return out;
+}
+
+MutationResponse EnqueueRemoteCommand(const std::string& host, int port,
+                                      const std::string& token,
+                                      const std::string& device_id,
+                                      const std::string& command_type,
+                                      const std::string& command_arg) {
+  MutationResponse out;
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (dev9.size() != 9) {
+    out.error = {400, "invalid_device_id", ""};
+    return out;
+  }
+  auto cli = MakeClient(host, port);
+  cli.set_write_timeout(30);
+  cli.set_read_timeout(30);
+  cli.set_max_timeout(std::chrono::seconds(45));
+  nlohmann::json body = {{"command_type", command_type}, {"command_arg", command_arg}};
+  auto res = cli.Post("/api/account/devices/" + dev9 + "/commands",
+                      AuthHeaders(token), body.dump(),
+                      "application/json; charset=utf-8");
+  if (!res || (res->status != 200 && res->status != 201)) {
+    out.error = ExtractError(res);
+    return out;
+  }
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (j.is_object()) {
+    if (j.contains("command") && j["command"].is_object()) {
+      out.created_id = j["command"].value("id", int64_t{0});
+    } else {
+      out.created_id = j.value("id", int64_t{0});
+    }
+  }
+  out.ok = true;
+  return out;
+}
+
+std::vector<RemoteCommandResultInfo> FetchDeviceCommands(
+    const std::string& host, int port, const std::string& token,
+    const std::string& device_id) {
+  std::vector<RemoteCommandResultInfo> out;
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (dev9.size() != 9) return out;
+  auto cli = MakeClient(host, port);
+  cli.set_read_timeout(30);
+  auto res = cli.Get("/api/account/devices/" + dev9 + "/commands", AuthHeaders(token));
+  if (!res || res->status != 200) return out;
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (!j.is_object() || !j.contains("commands") || !j["commands"].is_array()) return out;
+  for (const auto& cj : j["commands"]) {
+    if (!cj.is_object()) continue;
+    RemoteCommandResultInfo r;
+    r.id = cj.value("id", int64_t{0});
+    r.command_type = cj.value("command_type", "");
+    r.command_arg = cj.value("command_arg", "");
+    r.status = cj.value("status", "");
+    r.output = cj.value("output", "");
+    r.exit_code = cj.value("exit_code", 0);
+    r.created_at = cj.value("created_at", int64_t{0});
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
+WolResult TriggerWakeOnLan(const std::string& host, int port,
+                           const std::string& token,
+                           const std::string& device_id) {
+  WolResult out;
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (dev9.size() != 9) {
+    out.error_code = "invalid_device_id";
+    out.message = "ID de equipo inválido.";
+    return out;
+  }
+  auto cli = MakeClient(host, port);
+  auto res = cli.Post("/api/account/devices/" + dev9 + "/wol",
+                      AuthHeaders(token), "{}", "application/json; charset=utf-8");
+  if (!res || res->status != 200) {
+    auto err = ExtractError(res);
+    out.error_code = err.code;
+    out.message = (err.code == "no_online_lan_bridge")
+                      ? "No hay otro equipo en línea en la misma empresa para actuar como puente Wake-on-LAN."
+                      : "No se pudo enviar Wake-on-LAN (" + err.code + ").";
+    return out;
+  }
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  out.ok = true;
+  out.message = "Paquete Wake-on-LAN enviado a " + j.value("mac_address", "") +
+                " vía " + j.value("bridge_device_name", "puente LAN") + ".";
+  return out;
 }
 
 }  // namespace crossdesk::account

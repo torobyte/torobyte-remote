@@ -165,6 +165,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sessionDefaults = preferences;
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
+        appUpdates.setEnabled(true);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
         announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
         announcementInbox.sender=(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.announcementRequest(request,id);else announcementInbox.failed(id);};
@@ -1797,6 +1798,9 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(hasNetworkConsent())appUpdates.checkNow();
         else consent(appUpdates::checkNow);
     }
+    private boolean updatePromptShown = false;
+    private boolean updateDownloading = false;
+
     private void renderAppUpdates(){
         boolean available=appUpdates.updateAvailable();
         if(settingsUpdateDot!=null)settingsUpdateDot.setVisibility(available?View.VISIBLE:View.GONE);
@@ -1805,6 +1809,133 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(settingsUpdateButton!=null)settingsUpdateButton.setContentDescription(available?L10n.tr("设置，有新版本"):L10n.tr("设置"));
         if(aboutUpdateRow!=null)aboutUpdateRow.setContentDescription(available?L10n.tr("关于，有新版本"):L10n.tr("关于"));
         if(aboutPages!=null&&page.equals("about"))aboutPages.renderUpdates();
+        if(available&&!updatePromptShown&&!isFinishing()&&!page.equals("session")){
+            updatePromptShown=true;
+            showUpdateAvailableDialog();
+        }
+    }
+
+    private void showUpdateAvailableDialog(){
+        String ver=appUpdates.availableVersion;
+        new AlertDialog.Builder(this)
+            .setTitle(L10n.isEnglish()?"Update available (v"+ver+")":"Nueva actualización disponible (v"+ver+")")
+            .setMessage(L10n.isEnglish()
+                ?"A new version of Torobyte Remote is ready to download and install."
+                :"Hay una nueva versión de Torobyte Remoto lista para descargar e instalar directamente.")
+            .setNegativeButton(L10n.isEnglish()?"Later":"Más tarde",null)
+            .setPositiveButton(L10n.isEnglish()?"Update now":"Actualizar ahora",(d,w)->installAvailableUpdate())
+            .show();
+    }
+
+    void installAvailableUpdate(){
+        String url=appUpdates.availableDownloadUrl;
+        if(url==null||url.isEmpty()||!url.endsWith(".apk")){
+            try{
+                startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(
+                    (url!=null&&url.startsWith("https://"))?url:"https://remoto.torobyte.com")));
+            }catch(Exception e){
+                toast(L10n.isEnglish()?"Unable to open browser":"No se pudo abrir el navegador");
+            }
+            return;
+        }
+        if(android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O&&!getPackageManager().canRequestPackageInstalls()){
+            new AlertDialog.Builder(this)
+                .setTitle(L10n.isEnglish()?"Allow app installation":"Permitir instalar actualizaciones")
+                .setMessage(L10n.isEnglish()
+                    ?"Enable 'Install unknown apps' for Torobyte Remote so Android can install the update directly."
+                    :"Activa «Permitir desde esta fuente» para Torobyte Remoto y vuelve a presionar Actualizar ahora.")
+                .setNegativeButton(L10n.isEnglish()?"Cancel":"Cancelar",null)
+                .setPositiveButton(L10n.isEnglish()?"Open Settings":"Abrir Ajustes",(d,w)->{
+                    try{
+                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:"+getPackageName())));
+                    }catch(Exception ignored){}
+                })
+                .show();
+            return;
+        }
+        if(updateDownloading)return;
+        updateDownloading=true;
+        android.widget.LinearLayout box=ui.column();
+        box.setPadding(ui.dp(20),ui.dp(18),ui.dp(20),ui.dp(14));
+        TextView statusTv=ui.text(L10n.isEnglish()?"Downloading update…":"Descargando actualización…",14,false);
+        box.addView(statusTv);
+        ui.gap(box,10);
+        android.widget.ProgressBar bar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.setMax(100);
+        box.addView(bar,ui.size(-1,16));
+        AlertDialog dlg=new AlertDialog.Builder(this)
+            .setTitle("Torobyte Remoto v"+appUpdates.availableVersion)
+            .setView(box)
+            .setCancelable(false)
+            .create();
+        dlg.show();
+        new Thread(()->{
+            java.io.File outFile=ApkFileProvider.apkFile(this);
+            javax.net.ssl.HttpsURLConnection conn=null;
+            try{
+                String currentUrl=url;
+                for(int redir=0;redir<5;redir++){
+                    conn=(javax.net.ssl.HttpsURLConnection)new java.net.URL(currentUrl).openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(false);
+                    int code=conn.getResponseCode();
+                    if(code==301||code==302||code==303||code==307||code==308){
+                        String loc=conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if(loc==null||loc.isEmpty())throw new java.io.IOException("Redirect sin destino");
+                        currentUrl=loc;
+                        continue;
+                    }
+                    if(code!=200)throw new java.io.IOException("HTTP "+code);
+                    break;
+                }
+                long total=conn.getContentLengthLong();
+                try(java.io.InputStream in=conn.getInputStream();
+                    java.io.FileOutputStream fos=new java.io.FileOutputStream(outFile)){
+                    byte[] buf=new byte[16384];
+                    long done=0;
+                    int n;
+                    while((n=in.read(buf))!=-1){
+                        fos.write(buf,0,n);
+                        done+=n;
+                        if(total>0){
+                            final int pct=(int)Math.min(100,(done*100)/total);
+                            final long mbDone=done/(1024*1024);
+                            final long mbTot=Math.max(1,total/(1024*1024));
+                            runOnUiThread(()->{
+                                bar.setIndeterminate(false);
+                                bar.setProgress(pct);
+                                statusTv.setText("Descargando… "+pct+"% ("+mbDone+"/"+mbTot+" MB)");
+                            });
+                        }
+                    }
+                }
+                runOnUiThread(()->{
+                    updateDownloading=false;
+                    dlg.dismiss();
+                    try{
+                        android.net.Uri apkUri=ApkFileProvider.apkUri(this);
+                        Intent install=new Intent(Intent.ACTION_VIEW);
+                        install.setDataAndType(apkUri,"application/vnd.android.package-archive");
+                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(install);
+                    }catch(Exception err){
+                        toast("Error al abrir instalador: "+err.getMessage());
+                    }
+                });
+            }catch(Exception err){
+                runOnUiThread(()->{
+                    updateDownloading=false;
+                    dlg.dismiss();
+                    toast("Error al descargar actualización: "+err.getMessage());
+                });
+            }finally{
+                if(conn!=null)conn.disconnect();
+            }
+        },"TorobyteApkUpdater").start();
     }
     private void about(){
         if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates);aboutPages.show();

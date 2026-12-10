@@ -14,6 +14,7 @@ final class AppUpdateChecker {
     private long generation;
     Status status = Status.IDLE;
     String availableVersion = "";
+    String availableDownloadUrl = "";
 
     AppUpdateChecker(String currentVersion, Runnable changed) {
         this(currentVersion, RemoteVersionCheck.ReleaseRequest::start,
@@ -55,9 +56,26 @@ final class AppUpdateChecker {
                 status = Status.FAILED;
             } else {
                 availableVersion = result;
+                availableDownloadUrl = extractAndroidApkUrl(data);
                 status = updateAvailable() ? Status.AVAILABLE : Status.UP_TO_DATE;
             }
             changed.run();
         });
+    }
+
+    private static String extractAndroidApkUrl(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
+            org.json.JSONObject dls = root.optJSONObject("downloads");
+            if (dls != null) {
+                org.json.JSONObject and = dls.optJSONObject("android");
+                if (and != null) {
+                    String u = and.optString("url", "").trim();
+                    if (u.startsWith("https://")) return u;
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 }

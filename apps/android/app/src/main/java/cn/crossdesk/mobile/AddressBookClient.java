@@ -84,6 +84,30 @@ final class AddressBookClient {
         }
     }
 
+    static final class SavedScript {
+        final long id;
+        final String name;
+        final String commandType;
+        final String commandText;
+        SavedScript(long id, String name, String commandType, String commandText) {
+            this.id = id;
+            this.name = name == null ? "" : name;
+            this.commandType = commandType == null ? "powershell" : commandType;
+            this.commandText = commandText == null ? "" : commandText;
+        }
+    }
+
+    static final class CommandResult {
+        final boolean ok;
+        final String status;
+        final String output;
+        CommandResult(boolean ok, String status, String output) {
+            this.ok = ok;
+            this.status = status == null ? "" : status;
+            this.output = output == null ? "" : output;
+        }
+    }
+
     static final class Device {
         final long id;
         final long folderId;
@@ -97,17 +121,22 @@ final class AddressBookClient {
         final String notes;
         final boolean canEdit;
         final String osName;
+        final String appVersion;
+        final String macAddress;
+        final String ipLocal;
         final int cpuPercent;
         final int ramPercent;
+        final int diskPercent;
         Device(long id, long folderId, String folderName, String name, String deviceId,
                String password, boolean hasPassword, boolean online, boolean isFavorite,
                String notes, boolean canEdit) {
             this(id, folderId, folderName, name, deviceId, password, hasPassword, online,
-                    isFavorite, notes, canEdit, "", -1, -1);
+                    isFavorite, notes, canEdit, "", "", "", "", -1, -1, -1);
         }
         Device(long id, long folderId, String folderName, String name, String deviceId,
                String password, boolean hasPassword, boolean online, boolean isFavorite,
-               String notes, boolean canEdit, String osName, int cpuPercent, int ramPercent) {
+               String notes, boolean canEdit, String osName, String appVersion,
+               String macAddress, String ipLocal, int cpuPercent, int ramPercent, int diskPercent) {
             this.id = id;
             this.folderId = folderId;
             this.folderName = folderName == null ? "" : folderName;
@@ -120,13 +149,18 @@ final class AddressBookClient {
             this.notes = notes == null ? "" : notes;
             this.canEdit = canEdit;
             this.osName = osName == null ? "" : osName;
+            this.appVersion = appVersion == null ? "" : appVersion;
+            this.macAddress = macAddress == null ? "" : macAddress;
+            this.ipLocal = ipLocal == null ? "" : ipLocal;
             this.cpuPercent = cpuPercent;
             this.ramPercent = ramPercent;
+            this.diskPercent = diskPercent;
         }
     }
 
     static final class Folder {
         final long id;
+        final long parentId;
         final String name;
         final boolean owned;
         final String permission;
@@ -134,10 +168,11 @@ final class AddressBookClient {
         final String ownerDisplayName;
         final List<Device> devices;
         final List<Share> shares;
-        Folder(long id, String name, boolean owned, String permission,
+        Folder(long id, long parentId, String name, boolean owned, String permission,
                String ownerUsername, String ownerDisplayName,
                List<Device> devices, List<Share> shares) {
             this.id = id;
+            this.parentId = parentId;
             this.name = name == null ? "" : name;
             this.owned = owned;
             this.permission = permission == null ? "view" : permission;
@@ -364,10 +399,15 @@ final class AddressBookClient {
     }
 
     void createFolder(String name, Callback<Long> cb) {
+        createFolder(name, 0L, cb);
+    }
+
+    void createFolder(String name, long parentId, Callback<Long> cb) {
         executor.execute(() -> {
             try {
                 JSONObject body = new JSONObject();
                 body.put("name", name.trim());
+                if (parentId > 0) body.put("parent_id", parentId);
                 ApiResult res = request("POST", "/api/account/folders", body.toString(), true);
                 if (!res.ok) {
                     if (res.status == 401) saveSession("", null);
@@ -376,6 +416,90 @@ final class AddressBookClient {
                 }
                 long id = res.json.optLong("id", 0);
                 mainHandler.post(() -> cb.onSuccess(id));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    String getHost() { return host; }
+
+    void fetchScripts(Callback<List<SavedScript>> cb) {
+        executor.execute(() -> {
+            try {
+                ApiResult res = request("GET", "/api/account/scripts", null, true);
+                if (!res.ok) { postError(cb, translateError(res.errorCode), res.status == 401); return; }
+                List<SavedScript> list = new ArrayList<>();
+                JSONArray arr = res.json.optJSONArray("scripts");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject s = arr.optJSONObject(i);
+                        if (s == null) continue;
+                        list.add(new SavedScript(s.optLong("id", 0), s.optString("name", ""),
+                                s.optString("command_type", "powershell"), s.optString("command_text", "")));
+                    }
+                }
+                mainHandler.post(() -> cb.onSuccess(list));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    void runRemoteCommandAndWait(String deviceId, String commandType, String commandArg, Callback<CommandResult> cb) {
+        new Thread(() -> {
+            try {
+                String dev9 = deviceId == null ? "" : deviceId.replaceAll("[^0-9]", "");
+                JSONObject body = new JSONObject();
+                body.put("command_type", commandType);
+                body.put("command_arg", commandArg == null ? "" : commandArg);
+                ApiResult enq = request("POST", "/api/account/devices/" + dev9 + "/commands", body.toString(), true);
+                if (!enq.ok) {
+                    postError(cb, translateError(enq.errorCode), enq.status == 401);
+                    return;
+                }
+                long cid = enq.json.optJSONObject("command") != null
+                        ? enq.json.optJSONObject("command").optLong("id", 0)
+                        : enq.json.optLong("id", 0);
+                for (int attempt = 0; attempt < 40; attempt++) {
+                    Thread.sleep(800);
+                    ApiResult poll = request("GET", "/api/account/devices/" + dev9 + "/commands", null, true);
+                    if (!poll.ok) continue;
+                    JSONArray cmds = poll.json.optJSONArray("commands");
+                    if (cmds == null) continue;
+                    for (int i = 0; i < cmds.length(); i++) {
+                        JSONObject c = cmds.optJSONObject(i);
+                        if (c == null || c.optLong("id", 0) != cid) continue;
+                        String st = c.optString("status", "");
+                        if ("completed".equals(st) || "failed".equals(st)) {
+                            CommandResult r = new CommandResult("completed".equals(st), st, c.optString("output", ""));
+                            mainHandler.post(() -> cb.onSuccess(r));
+                            return;
+                        }
+                    }
+                }
+                postError(cb, "Tiempo de espera agotado: el equipo remoto no respondió.", false);
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        }, "TorobyteRemoteCmd").start();
+    }
+
+    void triggerWakeOnLan(String deviceId, Callback<String> cb) {
+        executor.execute(() -> {
+            try {
+                String dev9 = deviceId == null ? "" : deviceId.replaceAll("[^0-9]", "");
+                ApiResult res = request("POST", "/api/account/devices/" + dev9 + "/wol", "{}", true);
+                if (!res.ok) {
+                    String msg = "no_online_lan_bridge".equals(res.errorCode)
+                            ? "No hay otro equipo en línea en esta empresa para actuar como puente Wake-on-LAN."
+                            : translateError(res.errorCode);
+                    postError(cb, msg, res.status == 401);
+                    return;
+                }
+                String msg = "Paquete Wake-on-LAN enviado a " + res.json.optString("mac_address", "")
+                        + " vía " + res.json.optString("bridge_device_name", "puente LAN") + ".";
+                mainHandler.post(() -> cb.onSuccess(msg));
             } catch (Exception e) {
                 postError(cb, networkErrorMessage(), false);
             }
@@ -537,12 +661,19 @@ final class AddressBookClient {
                             || prefs.getBoolean("fav:" + devId, false);
                     JSONObject tel = d.optJSONObject("telemetry");
                     String osName = tel != null ? tel.optString("os_name", "") : "";
+                    String appVer = tel != null ? tel.optString("app_version", "").replaceFirst("^[vV]+", "") : "";
+                    String macAddr = tel != null ? tel.optString("mac_address", "") : "";
+                    String ipLoc = tel != null ? tel.optString("ip_local", "") : "";
                     int cpuPct = tel != null ? (int) Math.round(tel.optDouble("cpu_percent", -1)) : -1;
                     int ramPct = -1;
+                    int diskPct = -1;
                     if (tel != null) {
                         long rt = tel.optLong("ram_total_mb", 0);
                         long ru = tel.optLong("ram_used_mb", 0);
                         if (rt > 0) ramPct = (int) Math.round((ru * 100.0) / rt);
+                        double dt = tel.optDouble("disk_total_gb", 0);
+                        double du = tel.optDouble("disk_used_gb", 0);
+                        if (dt > 0) diskPct = (int) Math.round((du * 100.0) / dt);
                     }
                     devices.add(new Device(
                             d.optLong("id", 0),
@@ -557,8 +688,12 @@ final class AddressBookClient {
                             d.optString("notes", ""),
                             canEdit,
                             osName,
+                            appVer,
+                            macAddr,
+                            ipLoc,
                             cpuPct,
-                            ramPct));
+                            ramPct,
+                            diskPct));
                 }
             }
             List<Share> shares = new ArrayList<>();
@@ -574,7 +709,7 @@ final class AddressBookClient {
                             s.optString("permission", "view")));
                 }
             }
-            folders.add(new Folder(fid, fname, owned, perm,
+            folders.add(new Folder(fid, f.optLong("parent_id", 0), fname, owned, perm,
                     f.optString("owner_username", ""),
                     f.optString("owner_display_name", ""),
                     devices, shares));

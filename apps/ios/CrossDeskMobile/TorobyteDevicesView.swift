@@ -14,6 +14,12 @@ struct TorobyteDevicesView: View {
     @State private var promptDevice: TorobyteSavedDevice?
     @State private var promptPassword = ""
     @State private var promptViewOnly = false
+    @State private var diagDevice: TorobyteSavedDevice?
+    @State private var filesDevice: TorobyteSavedDevice?
+    @State private var wolAlertMessage: String?
+    @State private var newSubfolderOpen = false
+    @State private var newSubfolderParentId: Int64 = 0
+    @State private var newSubfolderName = ""
 
     private enum DeviceFilter: Hashable {
         case all
@@ -98,6 +104,17 @@ struct TorobyteDevicesView: View {
                                     Text("Plan \(u.planName) · \(u.roleDisplayName)")
                                 }
                                 Divider()
+                                Button {
+                                    if case .folder(let fid) = selectedFilter {
+                                        newSubfolderParentId = fid
+                                    } else {
+                                        newSubfolderParentId = 0
+                                    }
+                                    newSubfolderName = ""
+                                    newSubfolderOpen = true
+                                } label: {
+                                    Label("Nueva carpeta / subcarpeta", systemImage: "folder.badge.plus")
+                                }
                                 Button("Cerrar sesión", role: .destructive) {
                                     account.logout()
                                 }
@@ -107,6 +124,30 @@ struct TorobyteDevicesView: View {
                             }
                         }
                     }
+                }
+            }
+            .sheet(item: $diagDevice) { dev in
+                TorobyteDiagSheet(account: account, device: dev)
+            }
+            .sheet(item: $filesDevice) { dev in
+                TorobyteFilesSheet(account: account, device: dev)
+            }
+            .alert("Wake-on-LAN", isPresented: Binding(
+                get: { wolAlertMessage != nil },
+                set: { if !$0 { wolAlertMessage = nil } }
+            )) {
+                Button("Aceptar", role: .cancel) { wolAlertMessage = nil }
+            } message: {
+                Text(wolAlertMessage ?? "")
+            }
+            .alert("Nueva carpeta / subcarpeta", isPresented: $newSubfolderOpen) {
+                TextField("Nombre", text: $newSubfolderName)
+                Button("Cancelar", role: .cancel) {}
+                Button("Crear") {
+                    let name = newSubfolderName
+                    let pid = newSubfolderParentId
+                    newSubfolderName = ""
+                    Task { _ = await account.createFolder(name: name, parentId: pid) }
                 }
             }
             .sheet(item: $promptDevice) { dev in
@@ -382,13 +423,17 @@ struct TorobyteDevicesView: View {
                         telemetryPill(os)
                     }
                     if let ver = tel.appVersion, !ver.isEmpty {
-                        telemetryPill("v\(ver)")
+                        let cleanV = ver.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                        telemetryPill("v\(cleanV)")
                     }
                     if let cpu = tel.cpuPercent {
                         telemetryPill("CPU \(Int(cpu.rounded()))%")
                     }
                     if let ru = tel.ramUsedMb, let rt = tel.ramTotalMb, rt > 0 {
                         telemetryPill("RAM \(Int((Double(ru) / Double(rt)) * 100.0))%")
+                    }
+                    if let du = tel.diskUsedGb, let dt = tel.diskTotalGb, dt > 0 {
+                        telemetryPill("Disco \(Int((du / dt) * 100.0))%")
                     }
                 }
             }
@@ -407,16 +452,62 @@ struct TorobyteDevicesView: View {
 
                 if !isViewer {
                     Button {
-                        triggerConnect(d, viewOnly: true)
+                        diagDevice = d
                     } label: {
-                        Image(systemName: "eye")
+                        Image(systemName: "terminal")
                             .font(.caption.bold())
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 9)
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 9))
                             .foregroundStyle(.primary)
                     }
-                    .accessibilityLabel("Conectar en modo Solo ver")
+                    .accessibilityLabel("Diagnóstico y scripts")
+
+                    if d.online {
+                        Button {
+                            filesDevice = d
+                        } label: {
+                            Image(systemName: "folder")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 9))
+                                .foregroundStyle(.primary)
+                        }
+                        .accessibilityLabel("Explorador de archivos")
+                    } else if let mac = d.telemetry?.macAddress, !mac.isEmpty {
+                        Button {
+                            Task {
+                                let res = await account.triggerWakeOnLan(deviceId: d.deviceId)
+                                wolAlertMessage = res.message
+                            }
+                        } label: {
+                            Image(systemName: "bolt.fill")
+                                .font(.caption.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 9))
+                                .foregroundStyle(.orange)
+                        }
+                        .accessibilityLabel("Encender equipo Wake-on-LAN")
+                    }
+
+                    Button {
+                        let room = "tb_\(d.deviceId.filter(\.isNumber))_\(Int(Date().timeIntervalSince1970) % 1000000)"
+                        let tech = account.user?.displayName ?? "Técnico"
+                        let encName = tech.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Tecnico"
+                        if let u = URL(string: "https://remoto.torobyte.com/call/?room=\(room)&mode=video&name=\(encName)") {
+                            UIApplication.shared.open(u)
+                        }
+                    } label: {
+                        Image(systemName: "video.fill")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 9)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 9))
+                            .foregroundStyle(brandBlue)
+                    }
+                    .accessibilityLabel("Videollamada HD")
                 }
             }
         }
@@ -514,6 +605,189 @@ struct TorobyteAccountTabView: View {
             }
             .navigationTitle("Mi Cuenta")
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+struct TorobyteDiagSheet: View {
+    @ObservedObject var account: TorobyteAccountStore
+    let device: TorobyteSavedDevice
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scripts: [TorobyteSavedScript] = []
+    @State private var commandText = ""
+    @State private var outputText = "Selecciona una acción rápida, un script o escribe un comando."
+    @State private var isRunning = false
+
+    private func runCmd(_ type: String, _ arg: String) {
+        isRunning = true
+        outputText = "Ejecutando \(type) en segundo plano..."
+        Task {
+            let res = await account.runRemoteCommandAndWait(deviceId: device.deviceId, commandType: type, commandArg: arg)
+            isRunning = false
+            outputText = res.output.isEmpty ? (res.ok ? "✓ Completado sin salida." : "Error al ejecutar comando.") : res.output
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button("Info sistema") { runCmd("diag_sysinfo", "") }.buttonStyle(.bordered)
+                        Button("Red / IPs") { runCmd("diag_net", "") }.buttonStyle(.bordered)
+                        Button("Procesos") { runCmd("diag_processes", "") }.buttonStyle(.bordered)
+                        Button("Ping") { runCmd("diag_ping", "8.8.8.8") }.buttonStyle(.bordered)
+                    }
+                    .padding(.horizontal)
+                }
+                .disabled(isRunning)
+
+                if !scripts.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(scripts) { sc in
+                                Button("▶ \(sc.name)") {
+                                    runCmd(sc.commandType, sc.commandText)
+                                }
+                                .buttonStyle(.bordered)
+                                .font(.caption)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+                    .disabled(isRunning)
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Comando PowerShell / Bash...", text: $commandText)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(isRunning ? "…" : "Ejecutar") {
+                        let cmd = commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cmd.isEmpty { runCmd("powershell", cmd) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isRunning || commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal)
+
+                ScrollView {
+                    Text(outputText)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .textSelection(.enabled)
+                }
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal)
+            }
+            .padding(.vertical, 12)
+            .navigationTitle("🩺 \(device.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { dismiss() }
+                }
+            }
+            .task {
+                scripts = await account.fetchScripts()
+            }
+        }
+    }
+}
+
+struct TorobyteFilesSheet: View {
+    @ObservedObject var account: TorobyteAccountStore
+    let device: TorobyteSavedDevice
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var currentPath = ""
+    @State private var parentPath = ""
+    @State private var shortcuts: [String: String] = [:]
+    @State private var entries: [TorobyteRemoteFileEntry] = []
+    @State private var statusText = "Cargando carpeta remota..."
+    @State private var isLoading = false
+
+    private func browse(_ path: String) {
+        isLoading = true
+        statusText = "Cargando..."
+        Task {
+            let res = await account.runRemoteCommandAndWait(deviceId: device.deviceId, commandType: "fs_list", commandArg: path)
+            isLoading = false
+            guard res.ok, let data = res.output.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                statusText = res.output.isEmpty ? "No se pudo listar carpeta." : res.output
+                return
+            }
+            currentPath = (obj["path"] as? String) ?? ""
+            parentPath = (obj["parent"] as? String) ?? ""
+            if let sc = obj["shortcuts"] as? [String: String] { shortcuts = sc }
+            var list: [TorobyteRemoteFileEntry] = []
+            if let arr = obj["entries"] as? [[String: Any]] {
+                for e in arr {
+                    let name = (e["name"] as? String) ?? ""
+                    let fp = (e["full_path"] as? String) ?? ""
+                    let isDir = (e["is_dir"] as? Bool) ?? false
+                    let sz = (e["size"] as? NSNumber)?.int64Value ?? 0
+                    if !name.isEmpty {
+                        list.append(TorobyteRemoteFileEntry(name: name, fullPath: fp, isDir: isDir, size: sz))
+                    }
+                }
+            }
+            entries = list
+            statusText = currentPath
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button("Inicio") { browse(shortcuts["home"] ?? "") }.buttonStyle(.bordered)
+                        Button("⬆ Subir") { browse(parentPath) }.buttonStyle(.bordered)
+                        Button("Escritorio") { browse(shortcuts["desktop"] ?? "") }.buttonStyle(.bordered)
+                        Button("Descargas") { browse(shortcuts["downloads"] ?? "") }.buttonStyle(.bordered)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal)
+                }
+                .disabled(isLoading)
+
+                Text(statusText)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+
+                List(entries) { entry in
+                    HStack {
+                        Image(systemName: entry.isDir ? "folder.fill" : "doc.fill")
+                            .foregroundStyle(entry.isDir ? Color.orange : Color.blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name).font(.subheadline).lineLimit(1)
+                            if !entry.isDir {
+                                Text("\(max(1, entry.size / 1024)) KB").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if entry.isDir {
+                            Button("Abrir") { browse(entry.fullPath) }.buttonStyle(.bordered).font(.caption)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("📁 \(device.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { dismiss() }
+                }
+            }
+            .task { browse("") }
         }
     }
 }

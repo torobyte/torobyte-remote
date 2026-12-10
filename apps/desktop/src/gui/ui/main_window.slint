@@ -1,5 +1,5 @@
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
-import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician } from "address_book.slint";
+import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbRemoteFileRow } from "address_book.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { TrustedDevicesDialog, TrustedDeviceEntry, TrustStrings } from "trusted_devices.slint";
 import { ControllerEntry, ServerPanel, ServerStrings } from "server_window.slint";
@@ -535,7 +535,25 @@ export component MainWindow inherits Window {
     in property <[int]> ab-editable-folder-ids;
     in-out property <bool> ab-folder-modal-open: false;
     in-out property <int> ab-folder-modal-id: 0;
+    in-out property <int> ab-folder-modal-parent-id: 0;
+    in-out property <string> ab-folder-modal-parent-name: "";
     in-out property <string> ab-folder-modal-name: "";
+    in-out property <bool> ab-diag-modal-open: false;
+    in property <string> ab-diag-device-id: "";
+    in property <string> ab-diag-device-name: "";
+    in property <string> ab-diag-metrics-text: "";
+    in property <bool> ab-diag-busy: false;
+    in property <string> ab-diag-output: "";
+    in-out property <string> ab-diag-shell-input: "";
+    in property <[AbScriptRow]> ab-diag-scripts;
+    in-out property <bool> ab-files-modal-open: false;
+    in property <string> ab-files-device-id: "";
+    in property <string> ab-files-device-name: "";
+    in-out property <string> ab-files-current-path: "";
+    in property <string> ab-files-status-text: "";
+    in property <bool> ab-files-busy: false;
+    in-out property <string> ab-files-mkdir-name: "";
+    in property <[AbRemoteFileRow]> ab-files-entries;
     in-out property <bool> ab-device-modal-open: false;
     in-out property <int> ab-device-modal-id: 0;
     in-out property <int> ab-device-modal-folder-index: 0;
@@ -580,9 +598,21 @@ export component MainWindow inherits Window {
     callback approve-access-request();
     callback reject-access-request();
     callback ab-toggle-favorite(int, bool);
-    callback ab-save-folder(int, string);
+    callback ab-save-folder(int, int, string);
     callback ab-confirm-delete(string, int);
     callback ab-open-add-device();
+    callback ab-open-diag-device(string, string);
+    callback ab-run-diag-command(string, string, string);
+    callback ab-open-files-device(string, string);
+    callback ab-files-browse(string);
+    callback ab-files-shortcut(string);
+    callback ab-files-up();
+    callback ab-files-mkdir(string);
+    callback ab-files-upload();
+    callback ab-files-download(string, string);
+    callback ab-files-delete(string);
+    callback ab-wol-device(string, string);
+    callback ab-call-device(string, string);
     callback ab-open-edit-device(int);
     callback ab-save-device(int, int, string, string, string, string);
     callback ab-open-share-folder(int);
@@ -2083,7 +2113,25 @@ export component MainWindow inherits Window {
             editable-folder-ids: root.ab-editable-folder-ids;
             folder-modal-open <=> root.ab-folder-modal-open;
             folder-modal-id <=> root.ab-folder-modal-id;
+            folder-modal-parent-id <=> root.ab-folder-modal-parent-id;
+            folder-modal-parent-name <=> root.ab-folder-modal-parent-name;
             folder-modal-name <=> root.ab-folder-modal-name;
+            diag-modal-open <=> root.ab-diag-modal-open;
+            diag-device-id: root.ab-diag-device-id;
+            diag-device-name: root.ab-diag-device-name;
+            diag-metrics-text: root.ab-diag-metrics-text;
+            diag-busy: root.ab-diag-busy;
+            diag-output: root.ab-diag-output;
+            diag-shell-input <=> root.ab-diag-shell-input;
+            diag-scripts: root.ab-diag-scripts;
+            files-modal-open <=> root.ab-files-modal-open;
+            files-device-id: root.ab-files-device-id;
+            files-device-name: root.ab-files-device-name;
+            files-current-path <=> root.ab-files-current-path;
+            files-status-text: root.ab-files-status-text;
+            files-busy: root.ab-files-busy;
+            files-mkdir-name <=> root.ab-files-mkdir-name;
+            files-entries: root.ab-files-entries;
             device-modal-open <=> root.ab-device-modal-open;
             device-modal-id <=> root.ab-device-modal-id;
             device-modal-folder-index <=> root.ab-device-modal-folder-index;
@@ -2111,7 +2159,7 @@ export component MainWindow inherits Window {
             connect-device(id) => { root.ab-connect-device(id); }
             chat-device(did, name) => { root.open-peer-chat(did, name); }
             toggle-favorite(id, fav) => { root.ab-toggle-favorite(id, fav); }
-            save-folder(id, name) => { root.ab-save-folder(id, name); }
+            save-folder(id, pid, name) => { root.ab-save-folder(id, pid, name); }
             confirm-delete(kind, id) => { root.ab-confirm-delete(kind, id); }
             open-add-device => { root.ab-open-add-device(); }
             open-edit-device(id) => { root.ab-open-edit-device(id); }
@@ -2119,6 +2167,18 @@ export component MainWindow inherits Window {
             open-share-folder(id) => { root.ab-open-share-folder(id); }
             share-folder-submit(fid, uname, edit) => { root.ab-share-folder-submit(fid, uname, edit); }
             unshare-folder-submit(fid, uid) => { root.ab-unshare-folder-submit(fid, uid); }
+            open-diag-device(did, name) => { root.ab-open-diag-device(did, name); }
+            run-diag-command(did, ctype, carg) => { root.ab-run-diag-command(did, ctype, carg); }
+            open-files-device(did, name) => { root.ab-open-files-device(did, name); }
+            files-browse(p) => { root.ab-files-browse(p); }
+            files-shortcut(k) => { root.ab-files-shortcut(k); }
+            files-up => { root.ab-files-up(); }
+            files-mkdir(n) => { root.ab-files-mkdir(n); }
+            files-upload => { root.ab-files-upload(); }
+            files-download(p, n) => { root.ab-files-download(p, n); }
+            files-delete(p) => { root.ab-files-delete(p); }
+            wol-device(did, name) => { root.ab-wol-device(did, name); }
+            call-device(did, name) => { root.ab-call-device(did, name); }
         }
         // Integrated Full-Page Settings embedded inside MainWindow (same workspace slot as Equipos).
         if !root.host-only-mode && !root.gallery-mode && root.settings-open: integrated-settings := Rectangle {

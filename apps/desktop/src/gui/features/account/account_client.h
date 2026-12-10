@@ -42,10 +42,26 @@ struct DeviceInfo {
   std::string notes;
   bool is_favorite = false;
   bool online = false;
+  // Telemetry / resources
+  bool has_telemetry = false;
+  std::string os_name;
+  std::string app_version;
+  std::string ip_local;
+  std::string mac_address;
+  std::string hostname;
+  std::string logged_user;
+  double cpu_percent = 0.0;
+  int ram_percent = 0;
+  int disk_percent = 0;
+  int64_t ram_used_mb = 0;
+  int64_t ram_total_mb = 0;
+  double disk_used_gb = 0.0;
+  double disk_total_gb = 0.0;
 };
 
 struct FolderInfo {
   int64_t id = 0;
+  int64_t parent_id = 0;
   std::string name;
   bool owned = false;
   std::string permission;  // "owner", "edit", "view"
@@ -53,6 +69,31 @@ struct FolderInfo {
   std::string owner_display_name;
   std::vector<ShareInfo> shares;
   std::vector<DeviceInfo> devices;
+};
+
+struct SavedScriptInfo {
+  int64_t id = 0;
+  std::string name;
+  std::string description;
+  std::string command_type;
+  std::string command_text;
+  bool is_builtin = false;
+};
+
+struct RemoteCommandResultInfo {
+  int64_t id = 0;
+  std::string command_type;
+  std::string command_arg;
+  std::string status;  // pending, running, completed, failed
+  std::string output;
+  int exit_code = 0;
+  int64_t created_at = 0;
+};
+
+struct WolResult {
+  bool ok = false;
+  std::string message;
+  std::string error_code;
 };
 
 struct SavedSession {
@@ -142,12 +183,27 @@ TechniciansResponse FetchTechnicians(const std::string& host, int port,
 
 MutationResponse CreateFolder(const std::string& host, int port,
                               const std::string& token,
-                              const std::string& name);
+                              const std::string& name,
+                              int64_t parent_id = 0);
 MutationResponse RenameFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id,
                               const std::string& name);
 MutationResponse DeleteFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id);
+
+std::vector<SavedScriptInfo> FetchSavedScripts(const std::string& host, int port,
+                                               const std::string& token);
+MutationResponse EnqueueRemoteCommand(const std::string& host, int port,
+                                      const std::string& token,
+                                      const std::string& device_id,
+                                      const std::string& command_type,
+                                      const std::string& command_arg);
+std::vector<RemoteCommandResultInfo> FetchDeviceCommands(
+    const std::string& host, int port, const std::string& token,
+    const std::string& device_id);
+WolResult TriggerWakeOnLan(const std::string& host, int port,
+                           const std::string& token,
+                           const std::string& device_id);
 
 MutationResponse ShareFolder(const std::string& host, int port,
                              const std::string& token, int64_t folder_id,

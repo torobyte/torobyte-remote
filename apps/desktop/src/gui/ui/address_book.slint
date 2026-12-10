@@ -32,6 +32,8 @@ global AbTheme {
 
 export struct AddressBookFolder {
     id: int,
+    parent-id: int,
+    depth: int,
     name: string,
     owned: bool,
     permission: string,
@@ -53,6 +55,22 @@ export struct AddressBookDevice {
     is-favorite: bool,
     online: bool,
     can-edit: bool,
+    resource-summary: string,
+    has-mac: bool,
+}
+
+export struct AbScriptRow {
+    name: string,
+    command-type: string,
+    command-text: string,
+}
+
+export struct AbRemoteFileRow {
+    name: string,
+    full-path: string,
+    is-dir: bool,
+    size-label: string,
+    modified-label: string,
 }
 
 export struct AddressBookShare {
@@ -246,7 +264,30 @@ export component AddressBookPanel inherits Rectangle {
     // Folder modal state
     in-out property <bool> folder-modal-open: false;
     in-out property <int> folder-modal-id: 0;
+    in-out property <int> folder-modal-parent-id: 0;
+    in-out property <string> folder-modal-parent-name: "";
     in-out property <string> folder-modal-name: "";
+
+    // Diagnostics & Remote Console modal state
+    in-out property <bool> diag-modal-open: false;
+    in property <string> diag-device-id: "";
+    in property <string> diag-device-name: "";
+    in property <string> diag-metrics-text: "";
+    in property <bool> diag-busy: false;
+    in property <string> diag-output: "";
+    in-out property <string> diag-shell-input: "";
+    in-out property <int> diag-shell-mode: 0;  // 0=PowerShell, 1=CMD/Shell, 2=Bash
+    in property <[AbScriptRow]> diag-scripts;
+
+    // Background File Explorer modal state
+    in-out property <bool> files-modal-open: false;
+    in property <string> files-device-id: "";
+    in property <string> files-device-name: "";
+    in-out property <string> files-current-path: "";
+    in property <string> files-status-text: "";
+    in property <bool> files-busy: false;
+    in-out property <string> files-mkdir-name: "";
+    in property <[AbRemoteFileRow]> files-entries;
 
     // Device modal state
     in-out property <bool> device-modal-open: false;
@@ -281,7 +322,7 @@ export component AddressBookPanel inherits Rectangle {
     callback connect-device(int);
     callback chat-device(string, string);
     callback toggle-favorite(int, bool);
-    callback save-folder(int, string);
+    callback save-folder(int, int, string);
     callback confirm-delete(string, int);
     callback open-add-device();
     callback open-edit-device(int);
@@ -289,6 +330,18 @@ export component AddressBookPanel inherits Rectangle {
     callback open-share-folder(int);
     callback share-folder-submit(int, string, bool);
     callback unshare-folder-submit(int, int);
+    callback open-diag-device(string, string);
+    callback run-diag-command(string, string, string);
+    callback open-files-device(string, string);
+    callback files-browse(string);
+    callback files-shortcut(string);
+    callback files-up();
+    callback files-mkdir(string);
+    callback files-upload();
+    callback files-download(string, string);
+    callback files-delete(string);
+    callback wol-device(string, string);
+    callback call-device(string, string);
 
     // ==================== LOGIN VIEW ====================
     if !root.logged-in: Rectangle {
@@ -677,6 +730,8 @@ export component AddressBookPanel inherits Rectangle {
                             enabled: !root.busy;
                             clicked => {
                                 root.folder-modal-id = 0;
+                                root.folder-modal-parent-id = 0;
+                                root.folder-modal-parent-name = "";
                                 root.folder-modal-name = "";
                                 root.folder-modal-open = true;
                             }
@@ -705,7 +760,7 @@ export component AddressBookPanel inherits Rectangle {
                                 border-color: #3b82f6;
 
                                 HorizontalLayout {
-                                    padding-left: 10px;
+                                    padding-left: 10px + min(folder.depth, 4) * 14px;
                                     padding-right: 8px;
                                     spacing: 6px;
                                     VerticalLayout {
@@ -713,7 +768,7 @@ export component AddressBookPanel inherits Rectangle {
                                         alignment: center;
                                         spacing: 1px;
                                         Text {
-                                            text: folder.name;
+                                            text: (folder.depth > 0 ? "↳ " : "") + folder.name;
                                             font-size: 12px;
                                             font-weight: root.selected-folder-id == folder.id ? 700 : 500;
                                             color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
@@ -761,7 +816,7 @@ export component AddressBookPanel inherits Rectangle {
                                 border-color: #3b82f6;
 
                                 HorizontalLayout {
-                                    padding-left: 10px;
+                                    padding-left: 10px + min(folder.depth, 4) * 14px;
                                     padding-right: 8px;
                                     spacing: 6px;
                                     VerticalLayout {
@@ -769,7 +824,7 @@ export component AddressBookPanel inherits Rectangle {
                                         alignment: center;
                                         spacing: 1px;
                                         Text {
-                                            text: folder.name;
+                                            text: (folder.depth > 0 ? "↳ " : "") + folder.name;
                                             font-size: 12px;
                                             font-weight: root.selected-folder-id == folder.id ? 700 : 500;
                                             color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
@@ -833,6 +888,17 @@ export component AddressBookPanel inherits Rectangle {
                             }
                         }
                         if root.selected-folder-owned: AbButton {
+                            text: "+ Subcarpeta";
+                            enabled: !root.busy;
+                            clicked => {
+                                root.folder-modal-id = 0;
+                                root.folder-modal-parent-id = root.selected-folder-id;
+                                root.folder-modal-parent-name = root.selected-folder-name;
+                                root.folder-modal-name = "";
+                                root.folder-modal-open = true;
+                            }
+                        }
+                        if root.selected-folder-owned: AbButton {
                             text: "Compartir";
                             enabled: !root.busy;
                             clicked => { root.open-share-folder(root.selected-folder-id); }
@@ -842,6 +908,8 @@ export component AddressBookPanel inherits Rectangle {
                             enabled: !root.busy;
                             clicked => {
                                 root.folder-modal-id = root.selected-folder-id;
+                                root.folder-modal-parent-id = -1;
+                                root.folder-modal-parent-name = "";
                                 root.folder-modal-name = root.selected-folder-name;
                                 root.folder-modal-open = true;
                             }
@@ -1041,7 +1109,7 @@ export component AddressBookPanel inherits Rectangle {
                             for dev in root.devices: Rectangle {
                                 visible: !root.filter-online-only || dev.online;
                                 height: (!root.filter-online-only || dev.online)
-                                    ? (root.list-view ? 38px : 56px) : 0px;
+                                    ? (root.list-view ? (dev.resource-summary != "" ? 48px : 38px) : (dev.resource-summary != "" ? 68px : 56px)) : 0px;
                                 clip: true;
                                 border-radius: root.list-view ? 7px : 9px;
                                 background: AbTheme.canvas;
@@ -1082,17 +1150,26 @@ export component AddressBookPanel inherits Rectangle {
                                         background: dev.online ? #16a34a : #94a3b8;
                                     }
 
-                                    Text {
-                                        text: dev.name;
-                                        font-size: 12px; font-weight: 700;
-                                        color: AbTheme.text-primary;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                    VerticalLayout {
                                         horizontal-stretch: 2;
+                                        alignment: center;
+                                        spacing: 1px;
+                                        Text {
+                                            text: dev.name;
+                                            font-size: 12px; font-weight: 700;
+                                            color: AbTheme.text-primary;
+                                            overflow: elide;
+                                        }
+                                        if dev.resource-summary != "": Text {
+                                            text: dev.resource-summary;
+                                            font-size: 10px; font-weight: 600;
+                                            color: AbTheme.text-muted;
+                                            overflow: elide;
+                                        }
                                     }
 
                                     Text {
-                                        width: 82px;
+                                        width: 78px;
                                         text: dev.formatted-id;
                                         font-size: 11px; font-weight: 600;
                                         color: AbTheme.text-body;
@@ -1102,7 +1179,7 @@ export component AddressBookPanel inherits Rectangle {
                                     Rectangle {
                                         height: 18px;
                                         y: (parent.height - self.height) / 2;
-                                        width: min(92px, lftag.preferred-width + 10px);
+                                        width: min(86px, lftag.preferred-width + 10px);
                                         border-radius: 9px;
                                         background: AbTheme.accent-chip;
                                         lftag := Text {
@@ -1119,12 +1196,32 @@ export component AddressBookPanel inherits Rectangle {
                                     HorizontalLayout {
                                         y: (parent.height - 26px) / 2;
                                         height: 26px;
-                                        spacing: 4px;
+                                        spacing: 3px;
                                         AbIconButton {
                                             primary: true;
                                             icon: FontAwesomeIcons.arrow-right-long;
                                             tooltip: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
+                                        }
+                                        AbIconButton {
+                                            icon: FontAwesomeIcons.code;
+                                            tooltip: "Diagnóstico, consola y scripts";
+                                            clicked => { root.open-diag-device(dev.device-id, dev.name); }
+                                        }
+                                        if dev.online: AbIconButton {
+                                            icon: FontAwesomeIcons.folder-open;
+                                            tooltip: "Explorador de archivos en segundo plano";
+                                            clicked => { root.open-files-device(dev.device-id, dev.name); }
+                                        }
+                                        if !dev.online && dev.has-mac: AbIconButton {
+                                            icon: FontAwesomeIcons.bolt;
+                                            tooltip: "Encender por Wake-on-LAN";
+                                            clicked => { root.wol-device(dev.device-id, dev.name); }
+                                        }
+                                        AbIconButton {
+                                            icon: FontAwesomeIcons.video;
+                                            tooltip: "Llamada HD WebRTC";
+                                            clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
                                             icon: FontAwesomeIcons.comment;
@@ -1256,12 +1353,18 @@ export component AddressBookPanel inherits Rectangle {
                                                 vertical-alignment: center;
                                             }
                                         }
+                                        if dev.resource-summary != "": Text {
+                                            text: dev.resource-summary;
+                                            font-size: 10px; font-weight: 600;
+                                            color: #0284c7;
+                                            overflow: elide;
+                                        }
                                     }
 
                                     HorizontalLayout {
                                         y: (parent.height - 28px) / 2;
                                         height: 28px;
-                                        spacing: 4px;
+                                        spacing: 3px;
                                         alignment: end;
                                         AbIconButton {
                                             btn-size: 28px;
@@ -1270,6 +1373,34 @@ export component AddressBookPanel inherits Rectangle {
                                             icon: FontAwesomeIcons.arrow-right-long;
                                             tooltip: "Conectar";
                                             clicked => { root.connect-device(dev.id); }
+                                        }
+                                        AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.code;
+                                            tooltip: "Diagnóstico, consola y scripts";
+                                            clicked => { root.open-diag-device(dev.device-id, dev.name); }
+                                        }
+                                        if dev.online: AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.folder-open;
+                                            tooltip: "Explorador de archivos";
+                                            clicked => { root.open-files-device(dev.device-id, dev.name); }
+                                        }
+                                        if !dev.online && dev.has-mac: AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.bolt;
+                                            tooltip: "Encender Wake-on-LAN";
+                                            clicked => { root.wol-device(dev.device-id, dev.name); }
+                                        }
+                                        AbIconButton {
+                                            btn-size: 28px;
+                                            icon-size: 12px;
+                                            icon: FontAwesomeIcons.video;
+                                            tooltip: "Llamada HD WebRTC";
+                                            clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
                                             btn-size: 28px;
@@ -1341,7 +1472,9 @@ export component AddressBookPanel inherits Rectangle {
                 padding: 20px;
                 spacing: 12px;
                 Text {
-                    text: root.folder-modal-id == 0 ? "Nueva empresa / carpeta" : "Renombrar empresa / carpeta";
+                    text: root.folder-modal-id == 0
+                        ? (root.folder-modal-parent-id > 0 ? "Nueva subcarpeta en «" + root.folder-modal-parent-name + "»" : "Nueva empresa / carpeta")
+                        : "Renombrar empresa / carpeta";
                     font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
                 }
                 VerticalLayout {
@@ -1349,10 +1482,10 @@ export component AddressBookPanel inherits Rectangle {
                     Text { text: "Nombre"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
                         text <=> root.folder-modal-name;
-                        placeholder: "ej: SERVIDORES, TOROBYTE, SLIMMING";
+                        placeholder: "ej: SERVIDORES, Sucursal Norte, Contabilidad";
                         accepted => {
                             if root.folder-modal-name != "" {
-                                root.save-folder(root.folder-modal-id, root.folder-modal-name);
+                                root.save-folder(root.folder-modal-id, root.folder-modal-parent-id, root.folder-modal-name);
                             }
                         }
                     }
@@ -1364,7 +1497,7 @@ export component AddressBookPanel inherits Rectangle {
                         primary: true;
                         text: "Guardar";
                         enabled: !root.busy && root.folder-modal-name != "";
-                        clicked => { root.save-folder(root.folder-modal-id, root.folder-modal-name); }
+                        clicked => { root.save-folder(root.folder-modal-id, root.folder-modal-parent-id, root.folder-modal-name); }
                     }
                 }
             }
@@ -1590,6 +1723,257 @@ export component AddressBookPanel inherits Rectangle {
                 HorizontalLayout {
                     alignment: end;
                     AbButton { text: "Cerrar"; clicked => { root.share-modal-open = false; } }
+                }
+            }
+        }
+    }
+
+    // ==================== MODAL: DIAGNOSTICS & REMOTE CONSOLE ====================
+    if root.diag-modal-open: Rectangle {
+        width: parent.width; height: parent.height;
+        background: #0f172a66;
+        z: 65;
+        TouchArea {}
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 28px, 680px);
+            height: min(parent.height - 28px, 510px);
+            background: AbTheme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: AbTheme.border-input;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "🩺 Diagnóstico, Consola y Scripts · " + root.diag-device-name;
+                            font-size: 14px; font-weight: 700; color: AbTheme.text-primary; overflow: elide;
+                        }
+                        if root.diag-metrics-text != "": Text {
+                            text: root.diag-metrics-text;
+                            font-size: 11px; color: #0284c7; font-weight: 600; overflow: elide;
+                        }
+                    }
+                    AbButton { text: "Cerrar"; clicked => { root.diag-modal-open = false; } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    AbButton { height: 26px; font-size: 11px; text: "Info sistema"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_sysinfo", ""); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Red / IPs"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_net", ""); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Procesos"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_processes", ""); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Ping 8.8.8.8"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_ping", "8.8.8.8"); } }
+                    AbButton { height: 26px; font-size: 11px; primary: true; text: "⬆ Actualizar"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "remote_update", ""); } }
+                }
+                if root.diag-scripts.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Biblioteca de scripts en 1 clic:"; font-size: 11px; font-weight: 700; color: AbTheme.text-muted; }
+                    ScrollView {
+                        height: 62px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for sc in root.diag-scripts: HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "▶ " + sc.name + " [" + sc.command-type + "]";
+                                    font-size: 11px; color: AbTheme.text-strong; vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                AbButton {
+                                    height: 24px; font-size: 10.5px; text: "Ejecutar";
+                                    enabled: !root.diag-busy;
+                                    clicked => { root.run-diag-command(root.diag-device-id, sc.command-type, sc.command-text); }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    AbButton {
+                        height: 32px; font-size: 11px;
+                        text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD/Shell" : "Bash");
+                        clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
+                    }
+                    AbInput {
+                        horizontal-stretch: 1;
+                        text <=> root.diag-shell-input;
+                        placeholder: "Comando remoto sin abrir escritorio (ej: Get-Service Spooler, df -h)...";
+                        accepted => {
+                            if root.diag-shell-input != "" && !root.diag-busy {
+                                root.run-diag-command(root.diag-device-id,
+                                    root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                    root.diag-shell-input);
+                            }
+                        }
+                    }
+                    AbButton {
+                        height: 32px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
+                        enabled: !root.diag-busy && root.diag-shell-input != "";
+                        clicked => {
+                            root.run-diag-command(root.diag-device-id,
+                                root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                root.diag-shell-input);
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: #0b1322;
+                    border-width: 1px;
+                    border-color: #23334e;
+                    ScrollView {
+                        width: parent.width; height: parent.height;
+                        VerticalLayout {
+                            padding: 10px;
+                            Text {
+                                text: root.diag-output != "" ? root.diag-output : "Selecciona una acción rápida, un script o escribe un comando para ejecutarlo en segundo plano.";
+                                font-size: 11px;
+                                color: #cbd5e1;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== MODAL: BACKGROUND FILE EXPLORER ====================
+    if root.files-modal-open: Rectangle {
+        width: parent.width; height: parent.height;
+        background: #0f172a66;
+        z: 65;
+        TouchArea {}
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 24px, 720px);
+            height: min(parent.height - 24px, 520px);
+            background: AbTheme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: AbTheme.border-input;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "📁 Explorador de Archivos · " + root.files-device-name;
+                            font-size: 14px; font-weight: 700; color: AbTheme.text-primary; overflow: elide;
+                        }
+                        Text {
+                            text: root.files-status-text != "" ? root.files-status-text : "Acceso en segundo plano sin abrir escritorio remoto (hasta 12 MB)";
+                            font-size: 11px; color: AbTheme.text-muted; overflow: elide;
+                        }
+                    }
+                    AbButton { text: "Cerrar"; clicked => { root.files-modal-open = false; } }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    AbButton { height: 26px; font-size: 11px; text: "Inicio"; enabled: !root.files-busy; clicked => { root.files-shortcut("home"); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Escritorio"; enabled: !root.files-busy; clicked => { root.files-shortcut("desktop"); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Documentos"; enabled: !root.files-busy; clicked => { root.files-shortcut("documents"); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Descargas"; enabled: !root.files-busy; clicked => { root.files-shortcut("downloads"); } }
+                    AbButton { height: 26px; font-size: 11px; text: "Discos"; enabled: !root.files-busy; clicked => { root.files-shortcut("drives"); } }
+                    AbButton { height: 26px; font-size: 11px; text: "⬆ Subir"; enabled: !root.files-busy; clicked => { root.files-up(); } }
+                    AbButton { height: 26px; font-size: 11px; primary: true; text: "📤 Subir archivo"; enabled: !root.files-busy; clicked => { root.files-upload(); } }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    AbInput {
+                        horizontal-stretch: 2;
+                        text <=> root.files-current-path;
+                        placeholder: "Ruta remota...";
+                        accepted => { root.files-browse(root.files-current-path); }
+                    }
+                    AbButton { height: 32px; font-size: 11px; text: "Ir"; enabled: !root.files-busy; clicked => { root.files-browse(root.files-current-path); } }
+                    AbInput {
+                        horizontal-stretch: 1;
+                        text <=> root.files-mkdir-name;
+                        placeholder: "Nueva carpeta...";
+                    }
+                    AbButton {
+                        height: 32px; font-size: 11px; text: "+ Carpeta";
+                        enabled: !root.files-busy && root.files-mkdir-name != "";
+                        clicked => { root.files-mkdir(root.files-mkdir-name); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: AbTheme.canvas-alt;
+                    border-width: 1px;
+                    border-color: AbTheme.border-subtle;
+                    ScrollView {
+                        width: parent.width; height: parent.height;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 4px;
+                            alignment: start;
+                            if root.files-entries.length == 0: Text {
+                                text: root.files-busy ? "Cargando carpeta remota…" : "(Carpeta vacía)";
+                                font-size: 12px; color: AbTheme.text-muted; horizontal-alignment: center;
+                            }
+                            for entry in root.files-entries: Rectangle {
+                                height: 34px;
+                                border-radius: 6px;
+                                background: AbTheme.surface;
+                                border-width: 1px;
+                                border-color: AbTheme.border-subtle;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 6px; spacing: 6px;
+                                    Text {
+                                        text: (entry.is-dir ? "📁 " : "📄 ") + entry.name;
+                                        font-size: 12px;
+                                        font-weight: entry.is-dir ? 700 : 500;
+                                        color: AbTheme.text-primary;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 2;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 70px;
+                                        text: entry.size-label;
+                                        font-size: 10.5px;
+                                        color: AbTheme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 112px;
+                                        text: entry.modified-label;
+                                        font-size: 10px;
+                                        color: AbTheme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    if entry.is-dir: AbButton {
+                                        height: 24px; font-size: 10.5px; text: "Abrir";
+                                        enabled: !root.files-busy;
+                                        clicked => { root.files-browse(entry.full-path); }
+                                    }
+                                    if !entry.is-dir: AbButton {
+                                        height: 24px; font-size: 10.5px; primary: true; text: "⬇ Descargar";
+                                        enabled: !root.files-busy;
+                                        clicked => { root.files-download(entry.full-path, entry.name); }
+                                    }
+                                    AbButton {
+                                        height: 24px; font-size: 10.5px; danger: true; text: "🗑";
+                                        enabled: !root.files-busy;
+                                        clicked => { root.files-delete(entry.full-path); }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

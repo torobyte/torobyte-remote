@@ -324,6 +324,7 @@ struct RemoteSession {
   bool call_incoming_video_ = false;
   std::atomic<bool> call_stop_pending_{false};
   std::string call_status_text_;
+  std::string call_room_;
   std::string action_feedback_text_;
 
   void UpdatePresentationFps(bool connected,

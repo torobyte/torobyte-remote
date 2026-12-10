@@ -1516,6 +1516,14 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<slint::SharedString>>();
   std::shared_ptr<slint::VectorModel<int>> ab_edit_folder_ids =
       std::make_shared<slint::VectorModel<int>>();
+  std::shared_ptr<slint::VectorModel<ui::AbScriptRow>> ab_scripts_model =
+      std::make_shared<slint::VectorModel<ui::AbScriptRow>>();
+  std::shared_ptr<slint::VectorModel<ui::AbRemoteFileRow>> ab_files_model =
+      std::make_shared<slint::VectorModel<ui::AbRemoteFileRow>>();
+  std::string ab_files_device_id;
+  std::string ab_files_current_path;
+  std::string ab_files_parent_path;
+  std::map<std::string, std::string> ab_files_shortcuts;
   int64_t ab_selected_folder_id = 0;
   std::string ab_search_query;
   int64_t ab_share_folder_id = 0;
@@ -5925,39 +5933,196 @@ void GuiRuntime::ApplySavedCallVideoConfig(SupportCallManager& mgr) {
   mgr.SetVideoBgMode(static_cast<VideoBgMode>(mode));
 }
 
+namespace {
+std::string UrlEncodeCallParam(const std::string& raw) {
+  static constexpr char kHex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(raw.size() * 2);
+  for (unsigned char c : raw) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else if (c == ' ') {
+      out.push_back('+');
+    } else {
+      out.push_back('%');
+      out.push_back(kHex[(c >> 4) & 0xF]);
+      out.push_back(kHex[c & 0xF]);
+    }
+  }
+  return out;
+}
+
+std::string MakeCallRoomId(const std::string& a, const std::string& b) {
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::system_clock::now().time_since_epoch())
+                      .count();
+  std::string sa, sb;
+  for (char c : a) if (std::isalnum(static_cast<unsigned char>(c))) sa.push_back(c);
+  for (char c : b) if (std::isalnum(static_cast<unsigned char>(c))) sb.push_back(c);
+  if (sa.size() > 9) sa.resize(9);
+  if (sb.size() > 9) sb.resize(9);
+  return "tb_" + (sa.empty() ? "a" : sa) + "_" + (sb.empty() ? "b" : sb) + "_" +
+         std::to_string(ms % 100000000LL);
+}
+
+void OpenHdWebRtcCallBrowser(const std::string& server_host,
+                             const std::string& room_id, bool with_video,
+                             const std::string& display_name) {
+  std::string host = server_host;
+  if (host.empty()) host = "remoto.torobyte.com";
+  auto p = host.find("://");
+  if (p != std::string::npos) host = host.substr(p + 3);
+  auto sl = host.find('/');
+  if (sl != std::string::npos) host = host.substr(0, sl);
+  const std::string url = "https://" + host + "/call/?room=" +
+                          UrlEncodeCallParam(room_id) + "&mode=" +
+                          (with_video ? "video" : "audio") + "&name=" +
+                          UrlEncodeCallParam(display_name.empty() ? "Participante" : display_name);
+#ifdef _WIN32
+  std::wstring wurl(url.begin(), url.end());
+  ShellExecuteW(nullptr, L"open", wurl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+  std::string cmd = "open \"" + url + "\" >/dev/null 2>&1 &";
+  std::system(cmd.c_str());
+#else
+  std::string cmd = "xdg-open \"" + url + "\" >/dev/null 2>&1 &";
+  std::system(cmd.c_str());
+#endif
+}
+
+std::string DesktopBase64Encode(const uint8_t* data, size_t len) {
+  static constexpr char kT[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((len + 2) / 3) * 4);
+  size_t i = 0;
+  while (i + 3 <= len) {
+    uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                 (static_cast<uint32_t>(data[i + 1]) << 8) | data[i + 2];
+    out.push_back(kT[(v >> 18) & 63]);
+    out.push_back(kT[(v >> 12) & 63]);
+    out.push_back(kT[(v >> 6) & 63]);
+    out.push_back(kT[v & 63]);
+    i += 3;
+  }
+  if (len - i == 1) {
+    uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+    out.push_back(kT[(v >> 18) & 63]);
+    out.push_back(kT[(v >> 12) & 63]);
+    out.push_back('=');
+    out.push_back('=');
+  } else if (len - i == 2) {
+    uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                 (static_cast<uint32_t>(data[i + 1]) << 8);
+    out.push_back(kT[(v >> 18) & 63]);
+    out.push_back(kT[(v >> 12) & 63]);
+    out.push_back(kT[(v >> 6) & 63]);
+    out.push_back('=');
+  }
+  return out;
+}
+
+std::vector<uint8_t> DesktopBase64Decode(const std::string& input) {
+  auto val = [](unsigned char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  std::vector<uint8_t> out;
+  out.reserve((input.size() * 3) / 4);
+  uint32_t acc = 0;
+  int bits = 0;
+  for (unsigned char c : input) {
+    if (std::isspace(c)) continue;
+    if (c == '=') break;
+    int d = val(c);
+    if (d < 0) break;
+    acc = (acc << 6) | static_cast<uint32_t>(d);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<uint8_t>((acc >> bits) & 0xFF));
+    }
+  }
+  return out;
+}
+
+std::string FormatShortBytes(int64_t bytes) {
+  char buf[32]{};
+  if (bytes >= 1024LL * 1024LL) {
+    std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  } else if (bytes >= 1024LL) {
+    std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+  } else {
+    std::snprintf(buf, sizeof(buf), "%lld B", static_cast<long long>(bytes));
+  }
+  return std::string(buf);
+}
+
+std::string FormatShortEpoch(int64_t ts) {
+  if (ts <= 0) return "—";
+  std::time_t tt = static_cast<std::time_t>(ts);
+  std::tm tm_val{};
+#ifdef _WIN32
+  localtime_s(&tm_val, &tt);
+#else
+  localtime_r(&tt, &tm_val);
+#endif
+  char buf[32]{};
+  std::strftime(buf, sizeof(buf), "%d/%m/%Y %H:%M", &tm_val);
+  return std::string(buf);
+}
+}  // namespace
+
 void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                             bool with_video) {
   if (!props) return;
-  ApplySavedCallVideoConfig(props->support_call_);
-  props->support_call_.Start(true, with_video);
+  const std::string room = MakeCallRoomId(client_id_, props->remote_id_);
+  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
+                               ? config_center_->GetSignalServerHost()
+                               : "remoto.torobyte.com";
   {
     std::lock_guard lock(props->call_ui_mutex_);
-    props->call_state_ = 2;
+    props->call_room_ = room;
+    props->call_state_ = 0;  // Handled in HD WebRTC room window (zero legacy jitter)
     props->call_incoming_video_ = with_video;
-    props->call_status_text_ = props->support_call_.LastError();
+    props->call_status_text_ = "Llamada HD WebRTC abierta en ventana dedicada.";
   }
   SendSessionControlJson(props, {
       {"type", "torobyte_call_ctrl"},
       {"action", with_video ? "start_video" : "start_voice"},
-      {"cam", props->support_call_.IsCamEnabled()},
+      {"room", room},
+      {"cam", with_video},
   });
+  OpenHdWebRtcCallBrowser(host, room, with_video, "Técnico");
 }
 
 void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                              bool with_video) {
   if (!props) return;
-  ApplySavedCallVideoConfig(props->support_call_);
-  props->support_call_.Start(true, with_video);
+  std::string room;
   {
     std::lock_guard lock(props->call_ui_mutex_);
-    props->call_state_ = 2;
-    props->call_status_text_ = props->support_call_.LastError();
+    room = props->call_room_;
+    if (room.empty()) room = MakeCallRoomId(client_id_, props->remote_id_);
+    props->call_room_ = room;
+    props->call_state_ = 0;
+    props->call_status_text_ = "Llamada HD WebRTC abierta.";
   }
+  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
+                               ? config_center_->GetSignalServerHost()
+                               : "remoto.torobyte.com";
   SendSessionControlJson(props, {
       {"type", "torobyte_call_ctrl"},
       {"action", "accept"},
-      {"cam", props->support_call_.IsCamEnabled()},
+      {"room", room},
+      {"cam", with_video},
   });
+  OpenHdWebRtcCallBrowser(host, room, with_video, "Técnico");
 }
 
 void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
@@ -5980,34 +6145,49 @@ void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& 
 }
 
 void GuiRuntime::StartHostSupportCall(bool with_video) {
-  ApplySavedCallVideoConfig(host_support_call_);
-  host_support_call_.Start(true, with_video);
+  std::string peer_id;
+  std::string room;
   {
     std::lock_guard lock(host_call_mutex_);
-    host_call_state_ = 2;
+    peer_id = host_call_peer_id_;
+    room = MakeCallRoomId(client_id_, peer_id);
+    host_call_room_ = room;
+    host_call_state_ = 0;
     host_call_incoming_video_ = with_video;
-    host_call_status_text_ = host_support_call_.LastError();
+    host_call_status_text_ = "Llamada HD WebRTC abierta.";
   }
+  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
+                               ? config_center_->GetSignalServerHost()
+                               : "remoto.torobyte.com";
   SendHostCallJson({
       {"type", "torobyte_call_ctrl"},
       {"action", with_video ? "start_video" : "start_voice"},
-      {"cam", host_support_call_.IsCamEnabled()},
+      {"room", room},
+      {"cam", with_video},
   });
+  OpenHdWebRtcCallBrowser(host, room, with_video, "Cliente");
 }
 
 void GuiRuntime::AcceptHostSupportCall(bool with_video) {
-  ApplySavedCallVideoConfig(host_support_call_);
-  host_support_call_.Start(true, with_video);
+  std::string room;
   {
     std::lock_guard lock(host_call_mutex_);
-    host_call_state_ = 2;
-    host_call_status_text_ = host_support_call_.LastError();
+    room = host_call_room_;
+    if (room.empty()) room = MakeCallRoomId(client_id_, host_call_peer_id_);
+    host_call_room_ = room;
+    host_call_state_ = 0;
+    host_call_status_text_ = "Llamada HD WebRTC abierta.";
   }
+  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
+                               ? config_center_->GetSignalServerHost()
+                               : "remoto.torobyte.com";
   SendHostCallJson({
       {"type", "torobyte_call_ctrl"},
       {"action", "accept"},
-      {"cam", host_support_call_.IsCamEnabled()},
+      {"room", room},
+      {"cam", with_video},
   });
+  OpenHdWebRtcCallBrowser(host, room, with_video, "Cliente");
 }
 
 void GuiRuntime::EndHostSupportCall(bool notify_peer) {
@@ -6058,10 +6238,12 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
     if (!props) return;
     if (action == "start_voice" || action == "start_video") {
       std::lock_guard lock(props->call_ui_mutex_);
+      props->call_room_ = msg.value("room", std::string{});
       if (props->call_state_ == 0) {
         props->call_state_ = 1;
         props->call_incoming_video_ = (action == "start_video");
       }
+      if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
     } else if (action == "end") {
       // Never close SDL camera/audio off the UI thread (MiniRTC callback thread).
       // Mark state idle immediately and let the UI thread call support_call_.Stop().
@@ -6082,6 +6264,7 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
     {
       std::lock_guard lock(host_call_mutex_);
       host_call_peer_id_ = remote_id;
+      host_call_room_ = msg.value("room", std::string{});
       if (host_call_state_ == 0) {
         host_call_state_ = 1;
         host_call_incoming_video_ = (action == "start_video");
@@ -6092,6 +6275,7 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
       host_chat_peer_id_ = remote_id;
       host_chat_open_requested_ = true;
     }
+    if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
   } else if (action == "end") {
     {
       std::lock_guard lock(host_call_mutex_);
@@ -7267,12 +7451,18 @@ void GuiApplication::SyncConnectionDialog() {
       (status == MiniRtcConnectionStatus::MiniRtcConnectionIncorrectPassword && auth.validating);
   const bool pending = !password_required &&
       (status == MiniRtcConnectionStatus::MiniRtcConnectionConnecting || status == MiniRtcConnectionStatus::MiniRtcConnectionGathering);
-  if (password_required && !auth.validating && !props->lan_session_) {
-    // Automatically notify the remote client so they can click "Permitir" without the technician typing a password.
-    if (ui_->access_request_sent_target != props->remote_id_ && peer_ && signal_connected_) {
-      ui_->access_request_sent_target = props->remote_id_;
-      ui_->access_request_id = "ar-" + std::to_string(++ui_->access_request_seq);
-      ui_->access_request_state = 1;
+  if ((password_required || (pending && props->remote_password_[0] == '\0')) &&
+      !auth.validating && !props->lan_session_) {
+    // Automatically notify the remote client immediately so macOS/Windows shows
+    // the "Permitir / Rechazar" popup right away. Fallback to props->peer_ when
+    // Windows managed_host_frontend_ does not hold a direct host peer_.
+    MiniRtcPeerPtr* signal_peer =
+        (peer_ && signal_connected_) ? peer_
+        : (props->peer_ && props->signal_connected_) ? props->peer_
+        : peer_;
+    if (ui_->access_request_sent_target != props->remote_id_ && signal_peer) {
+      const std::string candidate_req_id =
+          "ar-" + std::to_string(ui_->access_request_seq + 1);
       std::string req_name;
       if (ui_->account_session.has_value()) {
         const auto& u = ui_->account_session->user;
@@ -7286,9 +7476,14 @@ void GuiApplication::SyncConnectionDialog() {
       const std::string payload = nlohmann::json{
           {"type", "access_request"},
           {"target_id", props->remote_id_},
-          {"request_id", ui_->access_request_id},
+          {"request_id", candidate_req_id},
           {"requester_name", req_name}}.dump();
-      PeerSendSignalMessage(peer_, payload.data(), payload.size());
+      if (PeerSendSignalMessage(signal_peer, payload.data(), payload.size()) == 0) {
+        ++ui_->access_request_seq;
+        ui_->access_request_sent_target = props->remote_id_;
+        ui_->access_request_id = candidate_req_id;
+        ui_->access_request_state = 1;
+      }
     }
     // Check if the remote client clicked Permitir or Rechazar.
     PendingAccessResponse resp{};
@@ -10326,6 +10521,16 @@ void GuiApplication::InitAccountSession() {
       sr_status_text_ = "Modo Soporte Rápido activo · Vinculando automáticamente…";
     }
   }
+  // Wake up Slint event loop immediately on incoming access_request / call_invite (critical for macOS App Nap).
+  if (ui_) {
+    auto alive = ui_->account_alive;
+    on_urgent_ui_wakeup_ = [this, alive]() {
+      slint::invoke_from_event_loop([this, alive]() {
+        if (!alive->load() || !ui_) return;
+        SyncMainWindow();
+      });
+    };
+  }
 #if !TOROBYTE_HOST_ONLY
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
@@ -10342,6 +10547,8 @@ void GuiApplication::InitAccountSession() {
     ab->set_ab_available_technicians(ui_->ab_techs_model);
     ab->set_ab_editable_folder_names(ui_->ab_edit_folder_names);
     ab->set_ab_editable_folder_ids(ui_->ab_edit_folder_ids);
+    ab->set_ab_diag_scripts(ui_->ab_scripts_model);
+    ab->set_ab_files_entries(ui_->ab_files_model);
 
     ab->on_ab_login_submitted([this](slint::SharedString username,
                                      slint::SharedString password) {
@@ -10442,7 +10649,7 @@ void GuiApplication::InitAccountSession() {
       }).detach();
     });
 
-    ab->on_ab_save_folder([this](int folder_id, slint::SharedString name) {
+    ab->on_ab_save_folder([this](int folder_id, int parent_id, slint::SharedString name) {
       if (!ui_ || !ui_->account_session) return;
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -10450,9 +10657,9 @@ void GuiApplication::InitAccountSession() {
       auto alive = ui_->account_alive;
       ui_->main->set_ab_busy(true);
       ui_->main->set_ab_error_text("");
-      std::thread([this, alive, host, port, token, folder_id, name_str] {
+      std::thread([this, alive, host, port, token, folder_id, parent_id, name_str] {
         auto res = folder_id == 0
-                       ? account::CreateFolder(host, port, token, name_str)
+                       ? account::CreateFolder(host, port, token, name_str, parent_id > 0 ? parent_id : 0)
                        : account::RenameFolder(host, port, token, folder_id,
                                                name_str);
         slint::invoke_from_event_loop(
@@ -10471,6 +10678,346 @@ void GuiApplication::InitAccountSession() {
               RefreshAddressBook();
             });
       }).detach();
+    });
+
+    // Helper lambda to run a remote command and poll until completion (up to 35s)
+    auto run_remote_cmd_async = [this](const std::string& dev_id,
+                                       const std::string& cmd_type,
+                                       const std::string& cmd_arg,
+                                       std::function<void(bool ok, const std::string& output)> cb) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      auto alive = ui_->account_alive;
+      std::thread([alive, host, port, token, dev_id, cmd_type, cmd_arg, cb = std::move(cb)]() mutable {
+        auto enq = account::EnqueueRemoteCommand(host, port, token, dev_id, cmd_type, cmd_arg);
+        if (!enq.ok || enq.created_id <= 0) {
+          slint::invoke_from_event_loop([alive, cb = std::move(cb), err = enq.error.code]() {
+            if (!alive->load()) return;
+            cb(false, "Error al enviar comando: " + (err.empty() ? "sin respuesta" : err));
+          });
+          return;
+        }
+        const int64_t cid = enq.created_id;
+        for (int attempt = 0; attempt < 45; ++attempt) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(800));
+          if (!alive->load()) return;
+          auto cmds = account::FetchDeviceCommands(host, port, token, dev_id);
+          for (const auto& c : cmds) {
+            if (c.id == cid && (c.status == "completed" || c.status == "failed")) {
+              const bool ok = (c.status == "completed");
+              const std::string out = c.output;
+              slint::invoke_from_event_loop([alive, cb = std::move(cb), ok, out]() {
+                if (!alive->load()) return;
+                cb(ok, out);
+              });
+              return;
+            }
+          }
+        }
+        slint::invoke_from_event_loop([alive, cb = std::move(cb)]() {
+          if (!alive->load()) return;
+          cb(false, "Tiempo de espera agotado: el equipo remoto no respondió a tiempo.");
+        });
+      }).detach();
+    };
+
+    ab->on_ab_open_diag_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
+      if (!ui_ || !ui_->account_session) return;
+      const std::string did(dev_id);
+      const std::string dname(dev_name);
+      ui_->main->set_ab_diag_device_id(dev_id);
+      ui_->main->set_ab_diag_device_name(dev_name);
+      ui_->main->set_ab_diag_output(UiText("Listo. Selecciona una acción rápida, un script o escribe un comando."));
+      ui_->main->set_ab_diag_busy(false);
+      // Populate resource summary from cached telemetry
+      std::string metrics;
+      for (const auto& f : ui_->account_folders) {
+        for (const auto& d : f.devices) {
+          if (d.device_id == did && d.has_telemetry) {
+            metrics = d.os_name;
+            if (!d.app_version.empty()) metrics += " · v" + d.app_version;
+            metrics += " · CPU " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
+            if (d.ram_total_mb > 0) metrics += " · RAM " + std::to_string(d.ram_percent) + "%";
+            if (d.disk_total_gb > 0.0) metrics += " · Disco " + std::to_string(d.disk_percent) + "%";
+            if (!d.ip_local.empty()) metrics += " · IP " + d.ip_local;
+            if (!d.mac_address.empty()) metrics += " · MAC " + d.mac_address;
+            break;
+          }
+        }
+      }
+      ui_->main->set_ab_diag_metrics_text(UiText(metrics));
+      ui_->main->set_ab_diag_modal_open(true);
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      auto alive = ui_->account_alive;
+      std::thread([this, alive, host, port, token] {
+        auto scripts = account::FetchSavedScripts(host, port, token);
+        slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts)] {
+          if (!alive->load() || !ui_) return;
+          std::vector<ui::AbScriptRow> rows;
+          for (const auto& s : scripts) {
+            rows.push_back({UiText(s.name), UiText(s.command_type), UiText(s.command_text)});
+          }
+          ui_->ab_scripts_model->set_vector(rows);
+        });
+      }).detach();
+    });
+
+    ab->on_ab_run_diag_command([this, run_remote_cmd_async](slint::SharedString dev_id,
+                                                            slint::SharedString cmd_type,
+                                                            slint::SharedString cmd_arg) {
+      if (!ui_) return;
+      ui_->main->set_ab_diag_busy(true);
+      ui_->main->set_ab_diag_output(UiText("Ejecutando comando en segundo plano en el equipo remoto…"));
+      run_remote_cmd_async(std::string(dev_id), std::string(cmd_type), std::string(cmd_arg),
+                           [this](bool ok, const std::string& output) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_diag_busy(false);
+                             ui_->main->set_ab_diag_output(
+                                 UiText(output.empty()
+                                            ? (ok ? "✓ Comando completado sin salida." : "Error al ejecutar comando.")
+                                            : output));
+                           });
+    });
+
+    auto browse_remote_files = [this, run_remote_cmd_async](const std::string& path_str) {
+      if (!ui_ || ui_->ab_files_device_id.empty()) return;
+      ui_->main->set_ab_files_busy(true);
+      ui_->main->set_ab_files_status_text(UiText("Cargando carpeta remota en segundo plano…"));
+      run_remote_cmd_async(ui_->ab_files_device_id, "fs_list", path_str,
+                           [this](bool ok, const std::string& output) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_files_busy(false);
+                             if (!ok) {
+                               ui_->main->set_ab_files_status_text(UiText(output));
+                               return;
+                             }
+                             auto j = nlohmann::json::parse(output, nullptr, false);
+                             if (!j.is_object()) {
+                               ui_->main->set_ab_files_status_text(UiText("Respuesta inválida del equipo remoto."));
+                               return;
+                             }
+                             ui_->ab_files_current_path = j.value("path", "");
+                             ui_->ab_files_parent_path = j.value("parent", "");
+                             ui_->main->set_ab_files_current_path(UiText(ui_->ab_files_current_path));
+                             if (j.contains("shortcuts") && j["shortcuts"].is_object()) {
+                               for (auto& [k, v] : j["shortcuts"].items()) {
+                                 if (v.is_string()) ui_->ab_files_shortcuts[k] = v.get<std::string>();
+                               }
+                             }
+                             std::vector<ui::AbRemoteFileRow> rows;
+                             if (j.contains("entries") && j["entries"].is_array()) {
+                               for (const auto& e : j["entries"]) {
+                                 if (!e.is_object()) continue;
+                                 ui::AbRemoteFileRow r{};
+                                 r.name = UiText(e.value("name", ""));
+                                 r.full_path = UiText(e.value("full_path", ""));
+                                 r.is_dir = e.value("is_dir", false);
+                                 r.size_label = UiText(r.is_dir ? "Carpeta" : FormatShortBytes(e.value("size", int64_t{0})));
+                                 r.modified_label = UiText(FormatShortEpoch(e.value("modified", int64_t{0})));
+                                 rows.push_back(std::move(r));
+                               }
+                             }
+                             ui_->ab_files_model->set_vector(rows);
+                             ui_->main->set_ab_files_status_text(
+                                 UiText(std::to_string(rows.size()) + " elementos en " + ui_->ab_files_current_path));
+                           });
+    };
+
+    ab->on_ab_open_files_device([this, browse_remote_files](slint::SharedString dev_id,
+                                                            slint::SharedString dev_name) {
+      if (!ui_) return;
+      ui_->ab_files_device_id = std::string(dev_id);
+      ui_->ab_files_current_path.clear();
+      ui_->ab_files_parent_path.clear();
+      ui_->ab_files_shortcuts.clear();
+      ui_->ab_files_model->set_vector({});
+      ui_->main->set_ab_files_device_id(dev_id);
+      ui_->main->set_ab_files_device_name(dev_name);
+      ui_->main->set_ab_files_current_path("");
+      ui_->main->set_ab_files_modal_open(true);
+      browse_remote_files("");
+    });
+
+    ab->on_ab_files_browse([browse_remote_files](slint::SharedString path) {
+      browse_remote_files(std::string(path));
+    });
+
+    ab->on_ab_files_shortcut([this, browse_remote_files](slint::SharedString key) {
+      if (!ui_) return;
+      const std::string k(key);
+      if (k == "drives") {
+        const bool is_win = ui_->ab_files_current_path.find('\\') != std::string::npos ||
+                            (ui_->ab_files_current_path.size() >= 2 && ui_->ab_files_current_path[1] == ':');
+        browse_remote_files(is_win ? "__DRIVES__" : "/");
+        return;
+      }
+      auto it = ui_->ab_files_shortcuts.find(k);
+      browse_remote_files(it != ui_->ab_files_shortcuts.end() ? it->second : "");
+    });
+
+    ab->on_ab_files_up([this, browse_remote_files]() {
+      if (!ui_) return;
+      browse_remote_files(ui_->ab_files_parent_path);
+    });
+
+    ab->on_ab_files_mkdir([this, run_remote_cmd_async, browse_remote_files](slint::SharedString folder_name) {
+      if (!ui_ || ui_->ab_files_device_id.empty()) return;
+      const std::string name = Trim(std::string(folder_name));
+      if (name.empty()) return;
+      const std::string sep = (ui_->ab_files_current_path.find('\\') != std::string::npos) ? "\\" : "/";
+      std::string base = ui_->ab_files_current_path;
+      while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.pop_back();
+      const std::string full = base.empty() ? name : (base + sep + name);
+      ui_->main->set_ab_files_busy(true);
+      run_remote_cmd_async(ui_->ab_files_device_id, "fs_mkdir", full,
+                           [this, browse_remote_files](bool ok, const std::string& out) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_files_busy(false);
+                             ui_->main->set_ab_files_mkdir_name("");
+                             ui_->main->set_ab_files_status_text(UiText(out));
+                             if (ok) browse_remote_files(ui_->ab_files_current_path);
+                           });
+    });
+
+    ab->on_ab_files_upload([this, run_remote_cmd_async, browse_remote_files]() {
+      if (!ui_ || ui_->ab_files_device_id.empty()) return;
+      const char* chosen = tinyfd_openFileDialog("Seleccionar archivo para subir (máx. 12 MB)", "", 0, nullptr, nullptr, 0);
+      if (!chosen || !*chosen) return;
+      const std::filesystem::path src(chosen);
+      std::error_code ec;
+      const auto sz = std::filesystem::file_size(src, ec);
+      if (ec || sz > 12 * 1024 * 1024) {
+        ui_->main->set_ab_files_status_text(UiText("El archivo supera el límite de 12 MB."));
+        return;
+      }
+      std::ifstream in(src, std::ios::binary);
+      if (!in.is_open()) {
+        ui_->main->set_ab_files_status_text(UiText("No se pudo leer el archivo local."));
+        return;
+      }
+      std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+      if (sz > 0) in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz));
+      const std::string b64 = DesktopBase64Encode(bytes.data(), bytes.size());
+      const std::string sep = (ui_->ab_files_current_path.find('\\') != std::string::npos) ? "\\" : "/";
+      std::string base = ui_->ab_files_current_path;
+      while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.pop_back();
+      const std::string fname = src.filename().string();
+      const std::string dest = base.empty() ? fname : (base + sep + fname);
+      ui_->main->set_ab_files_busy(true);
+      ui_->main->set_ab_files_status_text(UiText("Subiendo " + fname + "…"));
+      run_remote_cmd_async(ui_->ab_files_device_id, "fs_upload", dest + "\n" + b64,
+                           [this, browse_remote_files](bool ok, const std::string& out) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_files_busy(false);
+                             ui_->main->set_ab_files_status_text(UiText(out));
+                             if (ok) browse_remote_files(ui_->ab_files_current_path);
+                           });
+    });
+
+    ab->on_ab_files_download([this, run_remote_cmd_async](slint::SharedString full_path,
+                                                          slint::SharedString file_name) {
+      if (!ui_ || ui_->ab_files_device_id.empty()) return;
+      const std::string fname(file_name);
+      ui_->main->set_ab_files_busy(true);
+      ui_->main->set_ab_files_status_text(UiText("Descargando " + fname + "…"));
+      run_remote_cmd_async(ui_->ab_files_device_id, "fs_download", std::string(full_path),
+                           [this, fname](bool ok, const std::string& out) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_files_busy(false);
+                             if (!ok) {
+                               ui_->main->set_ab_files_status_text(UiText(out));
+                               return;
+                             }
+                             auto bytes = DesktopBase64Decode(out);
+                             std::filesystem::path dl_dir;
+#ifdef _WIN32
+                             if (const char* up = std::getenv("USERPROFILE"); up && *up) {
+                               dl_dir = std::filesystem::path(up) / "Downloads";
+                             }
+#else
+                             if (const char* home = std::getenv("HOME"); home && *home) {
+                               dl_dir = std::filesystem::path(home) / "Downloads";
+                             }
+#endif
+                             std::error_code ec;
+                             if (dl_dir.empty() || !std::filesystem::exists(dl_dir, ec)) {
+                               dl_dir = std::filesystem::temp_directory_path(ec);
+                             }
+                             const auto dest = dl_dir / fname;
+                             std::ofstream f(dest, std::ios::binary | std::ios::trunc);
+                             if (!f.is_open()) {
+                               ui_->main->set_ab_files_status_text(UiText("No se pudo guardar en Descargas."));
+                               return;
+                             }
+                             if (!bytes.empty()) {
+                               f.write(reinterpret_cast<const char*>(bytes.data()),
+                                       static_cast<std::streamsize>(bytes.size()));
+                             }
+                             ui_->main->set_ab_files_status_text(UiText("✓ Descargado en: " + dest.string()));
+                           });
+    });
+
+    ab->on_ab_files_delete([this, run_remote_cmd_async, browse_remote_files](slint::SharedString full_path) {
+      if (!ui_ || ui_->ab_files_device_id.empty()) return;
+      ui_->main->set_ab_files_busy(true);
+      run_remote_cmd_async(ui_->ab_files_device_id, "fs_delete", std::string(full_path),
+                           [this, browse_remote_files](bool ok, const std::string& out) {
+                             if (!ui_) return;
+                             ui_->main->set_ab_files_busy(false);
+                             ui_->main->set_ab_files_status_text(UiText(out));
+                             if (ok) browse_remote_files(ui_->ab_files_current_path);
+                           });
+    });
+
+    ab->on_ab_wol_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string did(dev_id);
+      const std::string dname(dev_name);
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_status_text(UiText("Enviando paquete mágico Wake-on-LAN a " + dname + "…"));
+      std::thread([this, alive, host, port, token, did] {
+        auto r = account::TriggerWakeOnLan(host, port, token, did);
+        slint::invoke_from_event_loop([this, alive, r = std::move(r)] {
+          if (!alive->load() || !ui_) return;
+          if (r.ok) {
+            ui_->main->set_ab_error_text("");
+            ui_->main->set_ab_status_text(UiText("✓ " + r.message));
+          } else {
+            ui_->main->set_ab_error_text(UiText(r.message));
+          }
+        });
+      }).detach();
+    });
+
+    ab->on_ab_call_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
+      if (!ui_) return;
+      const std::string did(dev_id);
+      const std::string dname(dev_name);
+      const auto [host, port] = ActiveAccountServer();
+      const std::string room = MakeCallRoomId(client_id_, did);
+      std::string my_name = "Técnico";
+      if (ui_->account_session.has_value()) {
+        const auto& u = ui_->account_session->user;
+        my_name = u.display_name.empty() ? u.username : u.display_name;
+      }
+      OpenHdWebRtcCallBrowser(host, room, true, my_name);
+      // Also notify the remote device via 15-day pre-session chat relay with the direct HD room link!
+      const std::string my_id = StripNineDigits(std::string(client_id_));
+      const std::string clean_host = host.empty() ? "remoto.torobyte.com" : host;
+      const std::string invite_url = "https://" + clean_host + "/call/?room=" +
+                                     UrlEncodeCallParam(room) + "&mode=video&name=" +
+                                     UrlEncodeCallParam(dname);
+      if (my_id.size() == 9) {
+        std::thread([host, port, my_id, did, my_name, invite_url] {
+          account::SendChatRelay(host, port, my_id, did, my_name,
+                                 "📞 Invitación a videollamada HD: " + invite_url);
+        }).detach();
+      }
+      ui_->main->set_ab_status_text(UiText("📹 Llamada HD WebRTC iniciada con " + dname));
     });
 
     ab->on_ab_confirm_delete([this](slint::SharedString kind, int target_id) {
@@ -10982,6 +11529,11 @@ void GuiApplication::RenderAddressBook() {
   int total_online = 0;
 
   const account::FolderInfo* selected_folder = nullptr;
+  std::map<int64_t, const account::FolderInfo*> owned_by_id;
+  std::map<int64_t, std::vector<const account::FolderInfo*>> owned_children;
+  for (const auto& f : ui_->account_folders) {
+    if (f.owned) owned_by_id[f.id] = &f;
+  }
   for (const auto& f : ui_->account_folders) {
     int f_online = 0;
     for (const auto& d : f.devices) {
@@ -10989,27 +11541,62 @@ void GuiApplication::RenderAddressBook() {
     }
     total_devices += static_cast<int>(f.devices.size());
     total_online += f_online;
-
-    ui::AddressBookFolder row{};
-    row.id = static_cast<int>(f.id);
-    row.name = UiText(f.name);
-    row.owned = f.owned;
-    row.permission = UiText(f.permission);
-    row.owner_label = UiText(f.owned ? "Propia" : ("de " + f.owner_username));
-    row.device_count = static_cast<int>(f.devices.size());
-    row.online_count = f_online;
-    row.shared_count = static_cast<int>(f.shares.size());
     if (f.owned) {
-      owned_rows.push_back(std::move(row));
+      const int64_t pid = (f.parent_id > 0 && owned_by_id.count(f.parent_id)) ? f.parent_id : 0;
+      owned_children[pid].push_back(&f);
     } else {
+      ui::AddressBookFolder row{};
+      row.id = static_cast<int>(f.id);
+      row.parent_id = 0;
+      row.depth = 0;
+      row.name = UiText(f.name);
+      row.owned = false;
+      row.permission = UiText(f.permission);
+      row.owner_label = UiText("de " + f.owner_username);
+      row.device_count = static_cast<int>(f.devices.size());
+      row.online_count = f_online;
+      row.shared_count = static_cast<int>(f.shares.size());
       shared_rows.push_back(std::move(row));
-    }
-    if (f.owned || f.permission == "edit") {
-      edit_names.push_back(UiText(f.owned ? f.name : (f.name + " (de " + f.owner_username + ")")));
-      edit_ids.push_back(static_cast<int>(f.id));
     }
     if (f.id == ui_->ab_selected_folder_id) {
       selected_folder = &f;
+    }
+  }
+  // Build recursive subfolder tree for owned folders
+  std::set<int64_t> visited_folders;
+  std::function<void(int64_t, int)> append_owned_tree = [&](int64_t parent_id, int depth) {
+    auto it = owned_children.find(parent_id);
+    if (it == owned_children.end()) return;
+    for (const auto* f : it->second) {
+      if (!visited_folders.insert(f->id).second) continue;
+      int f_online = 0;
+      for (const auto& d : f->devices) if (d.online) ++f_online;
+      ui::AddressBookFolder row{};
+      row.id = static_cast<int>(f->id);
+      row.parent_id = static_cast<int>(f->parent_id);
+      row.depth = depth;
+      row.name = UiText(f->name);
+      row.owned = true;
+      row.permission = UiText(f->permission);
+      row.owner_label = UiText("Propia");
+      row.device_count = static_cast<int>(f->devices.size());
+      row.online_count = f_online;
+      row.shared_count = static_cast<int>(f->shares.size());
+      owned_rows.push_back(std::move(row));
+
+      std::string prefix;
+      for (int i = 0; i < depth; ++i) prefix += "↳ ";
+      edit_names.push_back(UiText(prefix + f->name));
+      edit_ids.push_back(static_cast<int>(f->id));
+
+      append_owned_tree(f->id, depth + 1);
+    }
+  };
+  append_owned_tree(0, 0);
+  for (const auto& f : ui_->account_folders) {
+    if (!f.owned && f.permission == "edit") {
+      edit_names.push_back(UiText(f.name + " (de " + f.owner_username + ")"));
+      edit_ids.push_back(static_cast<int>(f.id));
     }
   }
 
@@ -11077,10 +11664,23 @@ void GuiApplication::RenderAddressBook() {
     }
   }
 
+  std::set<int64_t> selected_tree_ids;
+  if (ui_->ab_selected_folder_id > 0) {
+    std::vector<int64_t> stack = {ui_->ab_selected_folder_id};
+    while (!stack.empty()) {
+      const int64_t cur = stack.back();
+      stack.pop_back();
+      if (!selected_tree_ids.insert(cur).second) continue;
+      if (auto it = owned_children.find(cur); it != owned_children.end()) {
+        for (const auto* ch : it->second) stack.push_back(ch->id);
+      }
+    }
+  }
+
   const std::string q = to_lower(Trim(ui_->ab_search_query));
   std::vector<ui::AddressBookDevice> dev_rows;
   for (const auto& f : ui_->account_folders) {
-    if (ui_->ab_selected_folder_id > 0 && f.id != ui_->ab_selected_folder_id) {
+    if (ui_->ab_selected_folder_id > 0 && !selected_tree_ids.count(f.id)) {
       continue;
     }
     const bool can_edit = f.owned || f.permission == "edit";
@@ -11105,6 +11705,20 @@ void GuiApplication::RenderAddressBook() {
       dr.is_favorite = is_fav;
       dr.online = d.online;
       dr.can_edit = can_edit;
+      dr.has_mac = !d.mac_address.empty();
+      if (d.has_telemetry) {
+        std::string res_str;
+        if (!d.os_name.empty()) res_str += d.os_name;
+        if (!d.app_version.empty()) {
+          if (!res_str.empty()) res_str += " · ";
+          res_str += "v" + d.app_version;
+        }
+        if (!res_str.empty()) res_str += " · ";
+        res_str += "CPU " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
+        if (d.ram_total_mb > 0) res_str += " · RAM " + std::to_string(d.ram_percent) + "%";
+        if (d.disk_total_gb > 0.0) res_str += " · Disco " + std::to_string(d.disk_percent) + "%";
+        dr.resource_summary = UiText(res_str);
+      }
       dev_rows.push_back(std::move(dr));
     }
   }

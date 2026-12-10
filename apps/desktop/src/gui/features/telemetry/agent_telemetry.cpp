@@ -52,7 +52,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr size_t kMaxFileTransferBytes = 6 * 1024 * 1024;  // 6 MB
+constexpr size_t kMaxFileTransferBytes = 12 * 1024 * 1024;  // 12 MB
 
 std::string PathToUtf8(const fs::path& p) {
 #ifdef _WIN32
@@ -567,12 +567,13 @@ CommandExecResult HandleFsList(const std::string& raw_path) {
     std::string full_path;
     bool is_dir = false;
     int64_t size = 0;
+    int64_t modified = 0;
   };
   std::vector<EntryItem> items;
   items.reserve(128);
   fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
   fs::directory_iterator end;
-  while (!ec && it != end && items.size() < 400) {
+  while (!ec && it != end && items.size() < 500) {
     std::error_code entry_ec;
     EntryItem item;
     item.name = PathToUtf8(it->path().filename());
@@ -581,6 +582,17 @@ CommandExecResult HandleFsList(const std::string& raw_path) {
     if (!item.is_dir) {
       const auto sz = it->file_size(entry_ec);
       item.size = entry_ec ? 0 : static_cast<int64_t>(sz);
+    }
+    {
+      std::error_code mt_ec;
+      const auto ftime = it->last_write_time(mt_ec);
+      if (!mt_ec) {
+        const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+        item.modified = std::chrono::duration_cast<std::chrono::seconds>(
+                            sctp.time_since_epoch())
+                            .count();
+      }
     }
     if (!item.name.empty()) items.push_back(std::move(item));
     it.increment(ec);
@@ -595,11 +607,28 @@ CommandExecResult HandleFsList(const std::string& raw_path) {
     arr.push_back({{"name", item.name},
                    {"full_path", item.full_path},
                    {"is_dir", item.is_dir},
-                   {"size", item.size}});
+                   {"size", item.size},
+                   {"modified", item.modified}});
   }
+  const fs::path home_dir = DefaultBrowsePath();
+  auto first_existing = [&](std::initializer_list<const char*> subs) -> std::string {
+    for (const char* s : subs) {
+      std::error_code sec;
+      fs::path cand = home_dir / s;
+      if (fs::exists(cand, sec) && fs::is_directory(cand, sec)) return PathToUtf8(cand);
+    }
+    return PathToUtf8(home_dir);
+  };
+  nlohmann::json shortcuts = {
+      {"home", PathToUtf8(home_dir)},
+      {"desktop", first_existing({"Desktop", "Escritorio"})},
+      {"documents", first_existing({"Documents", "Documentos"})},
+      {"downloads", first_existing({"Downloads", "Descargas"})},
+  };
   nlohmann::json out = {
       {"path", current_utf8},
       {"parent", parent_utf8},
+      {"shortcuts", shortcuts},
       {"entries", arr},
   };
   res.status = "completed";
@@ -622,7 +651,7 @@ CommandExecResult HandleFsDownload(const std::string& raw_path) {
   if (ec || sz > kMaxFileTransferBytes) {
     res.status = "failed";
     res.exit_code = 1;
-    res.output = "El archivo supera el límite de 6 MB para descarga en segundo plano.";
+    res.output = "El archivo supera el límite de 12 MB para descarga en segundo plano.";
     return res;
   }
   std::ifstream in(p, std::ios::binary);
@@ -715,6 +744,37 @@ CommandExecResult HandleFsMkdir(const std::string& raw_path) {
   res.status = "completed";
   res.exit_code = 0;
   res.output = "Carpeta creada: " + PathToUtf8(p);
+  return res;
+}
+
+CommandExecResult HandleFsRename(const std::string& arg) {
+  CommandExecResult res;
+  const auto nl = arg.find('\n');
+  if (nl == std::string::npos) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Formato de renombrado inválido.";
+    return res;
+  }
+  const fs::path src = Utf8ToPath(TrimStr(arg.substr(0, nl)));
+  const fs::path dst = Utf8ToPath(TrimStr(arg.substr(nl + 1)));
+  if (src.empty() || dst.empty() || IsProtectedSystemRoot(src)) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Ruta inválida o protegida.";
+    return res;
+  }
+  std::error_code ec;
+  fs::rename(src, dst, ec);
+  if (ec) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo renombrar: " + ec.message();
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Renombrado correctamente a: " + PathToUtf8(dst);
   return res;
 }
 
@@ -994,6 +1054,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   if (command_type == "fs_download") return HandleFsDownload(command_arg);
   if (command_type == "fs_upload") return HandleFsUpload(command_arg);
   if (command_type == "fs_mkdir") return HandleFsMkdir(command_arg);
+  if (command_type == "fs_rename") return HandleFsRename(command_arg);
   if (command_type == "fs_delete") return HandleFsDelete(command_arg);
 
   CommandExecResult res;
