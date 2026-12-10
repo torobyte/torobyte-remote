@@ -332,11 +332,7 @@ private struct ConnectionHomeView: View {
 
         }
         .toolbar {
-            if #available(iOS 26.0, *) {
-                navigationToolbar.sharedBackgroundVisibility(.hidden)
-            } else {
-                navigationToolbar
-            }
+            navigationToolbar
         }
         .background {
             KeyboardDismissTapView {
@@ -437,11 +433,6 @@ private struct ConnectionHomeView: View {
             .disabled(session.isConnecting)
             .accessibilityLabel(appUpdates.updateAvailable ? NSLocalizedString("设置，有新版本", comment: "") : NSLocalizedString("设置", comment: ""))
         }
-    }
-
-    private var announcementPlacement: ToolbarItemPlacement {
-        if #available(iOS 27.0, *) { return .topBarPinnedTrailing }
-        return .navigationBarTrailing
     }
 
     private var signalStatusBadge: some View {
