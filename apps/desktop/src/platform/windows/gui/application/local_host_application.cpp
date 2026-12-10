@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "interactive_desktop.h"
@@ -15,6 +16,8 @@
 #include "signal_server_settings.h"
 #include "localization.h"
 #include "rd_log.h"
+#include "features/account/account_client.h"
+#include "features/telemetry/agent_telemetry.h"
 #include "platform/windows/screen_capturer/dxgi_cursor_state.h"
 
 namespace crossdesk {
@@ -716,6 +719,53 @@ void GuiApplication::TickLocalHost() {
     if (show_offline_warning_window_) {
       error(offline_warning_text_);
       show_offline_warning_window_ = false;
+    }
+  }
+  if (unattended_host_ && GetTickCount64() >= next_host_telemetry_poll_ &&
+      !host_telemetry_in_flight_.exchange(true)) {
+    std::string raw_id = settings_.ActiveIdentity();
+    if (auto at = raw_id.find('@'); at != std::string::npos) raw_id = raw_id.substr(0, at);
+    std::string id9;
+    for (char c : raw_id) {
+      if (c >= '0' && c <= '9') id9.push_back(c);
+    }
+    if (id9.size() != 9) {
+      id9.clear();
+      for (char c : std::string(client_id_)) {
+        if (c >= '0' && c <= '9') id9.push_back(c);
+      }
+    }
+    if (id9.size() == 9) {
+      next_host_telemetry_poll_ = GetTickCount64() + 25000;
+      const bool self_hosted = config_center_ && config_center_->IsSelfHosted();
+      std::string host = self_hosted ? config_center_->GetSignalServerHost() : "";
+      int port = self_hosted ? config_center_->GetSignalServerPort() : 0;
+      if (host.empty()) host = config_center_ ? config_center_->GetDefaultServerHost() : "";
+      if (port <= 0 || port > 65535) {
+        port = config_center_ ? config_center_->GetDefaultSignalServerPort() : 9099;
+      }
+      std::thread([this, host, port, id9]() {
+        const auto payload = telemetry::CollectSystemTelemetry(id9, CROSSDESK_VERSION);
+        const auto cmds = account::SendTelemetryHeartbeat(host, port, payload);
+        for (const auto& cmd : cmds) {
+          if (cmd.command_type == "remote_update") {
+            account::ReportCommandResult(
+                host, port, cmd.id, id9, "completed",
+                "Actualización remota registrada en Torobyte Remoto Service v" +
+                    std::string(CROSSDESK_VERSION) + ".",
+                0);
+          } else {
+            const auto res = telemetry::ExecuteHeadlessCommand(
+                cmd.command_type, cmd.command_arg);
+            account::ReportCommandResult(host, port, cmd.id, id9,
+                                         res.status, res.output, res.exit_code);
+          }
+        }
+        host_telemetry_in_flight_.store(false);
+      }).detach();
+    } else {
+      next_host_telemetry_poll_ = GetTickCount64() + 5000;
+      host_telemetry_in_flight_.store(false);
     }
   }
 }

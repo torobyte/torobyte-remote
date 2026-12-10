@@ -351,12 +351,9 @@ int SessionDeviceManager::InitializeScreenCapturer() {
 }
 
 bool SessionDeviceManager::ShouldCaptureCursor() const {
-  std::shared_lock lock(owner_.connection_status_mutex_);
-  return std::any_of(owner_.connection_status_.begin(),
-                     owner_.connection_status_.end(), [](const auto& entry) {
-    return entry.second == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
-           PrivacySessionPolicy::IsWebController(entry.first);
-  });
+  // Always capture the remote partner's cursor into the video stream so
+  // technicians can see the associate's mouse movements across all platforms.
+  return true;
 }
 
 int SessionDeviceManager::StartScreenCapturer() {

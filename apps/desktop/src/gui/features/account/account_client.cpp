@@ -855,7 +855,16 @@ std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
   };
   auto res = cli.Post("/api/account/telemetry", body.dump(),
                       "application/json; charset=utf-8");
-  if (!res || res->status != 200) return cmds;
+  if (!res) {
+    LOG_WARN("SendTelemetryHeartbeat network error to {}:{}: {}",
+             host, port, static_cast<int>(res.error()));
+    return cmds;
+  }
+  if (res->status != 200) {
+    LOG_WARN("SendTelemetryHeartbeat HTTP {} from {}:{}: {}",
+             res->status, host, port, res->body);
+    return cmds;
+  }
   auto j = nlohmann::json::parse(res->body, nullptr, false);
   if (!j.is_object() || !j.contains("commands") || !j["commands"].is_array()) {
     return cmds;

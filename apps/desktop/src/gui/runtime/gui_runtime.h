@@ -440,6 +440,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
   uint64_t next_controller_epoch_ = 0;
   uint64_t next_local_host_status_ = 0;
+  uint64_t next_host_telemetry_poll_ = 0;
+  std::atomic<bool> host_telemetry_in_flight_{false};
   uint64_t local_reconnect_request_ = 0;
   uint64_t local_reconnect_deadline_ = 0;
   bool local_reconnect_on_attach_ = false;

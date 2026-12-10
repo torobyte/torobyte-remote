@@ -25,14 +25,19 @@ final class AddressBookClient {
         final String username;
         final String displayName;
         final String planName;
+        final String role;
         User(long id, String username, String displayName) {
-            this(id, username, displayName, "Pro");
+            this(id, username, displayName, "Pro", "technician");
         }
         User(long id, String username, String displayName, String planName) {
+            this(id, username, displayName, planName, "technician");
+        }
+        User(long id, String username, String displayName, String planName, String role) {
             this.id = id;
             this.username = username == null ? "" : username;
             this.displayName = displayName == null ? "" : displayName;
             this.planName = (planName == null || planName.trim().isEmpty()) ? "Pro" : planName.trim();
+            this.role = (role == null || role.trim().isEmpty()) ? "technician" : role.trim();
         }
         String label() {
             return displayName.isEmpty() ? username : displayName + " (@" + username + ")";
@@ -40,6 +45,14 @@ final class AddressBookClient {
         String planLabel() {
             boolean lifetime = planName.equalsIgnoreCase("De por vida");
             return (lifetime ? "★ Plan " : "Plan ") + planName;
+        }
+        String roleLabel() {
+            switch (role) {
+                case "super_admin": return "Super Admin";
+                case "company_admin": return "Admin Empresa";
+                case "viewer": return "Solo ver";
+                default: return "Técnico";
+            }
         }
     }
 
@@ -56,6 +69,21 @@ final class AddressBookClient {
         }
     }
 
+    static final class ChatMessage {
+        final long id;
+        final String senderName;
+        final String text;
+        final boolean fromTech;
+        final long createdAt;
+        ChatMessage(long id, String senderName, String text, boolean fromTech, long createdAt) {
+            this.id = id;
+            this.senderName = senderName == null ? "" : senderName;
+            this.text = text == null ? "" : text;
+            this.fromTech = fromTech;
+            this.createdAt = createdAt;
+        }
+    }
+
     static final class Device {
         final long id;
         final long folderId;
@@ -68,9 +96,18 @@ final class AddressBookClient {
         boolean isFavorite;
         final String notes;
         final boolean canEdit;
+        final String osName;
+        final int cpuPercent;
+        final int ramPercent;
         Device(long id, long folderId, String folderName, String name, String deviceId,
                String password, boolean hasPassword, boolean online, boolean isFavorite,
                String notes, boolean canEdit) {
+            this(id, folderId, folderName, name, deviceId, password, hasPassword, online,
+                    isFavorite, notes, canEdit, "", -1, -1);
+        }
+        Device(long id, long folderId, String folderName, String name, String deviceId,
+               String password, boolean hasPassword, boolean online, boolean isFavorite,
+               String notes, boolean canEdit, String osName, int cpuPercent, int ramPercent) {
             this.id = id;
             this.folderId = folderId;
             this.folderName = folderName == null ? "" : folderName;
@@ -82,6 +119,9 @@ final class AddressBookClient {
             this.isFavorite = isFavorite;
             this.notes = notes == null ? "" : notes;
             this.canEdit = canEdit;
+            this.osName = osName == null ? "" : osName;
+            this.cpuPercent = cpuPercent;
+            this.ramPercent = ramPercent;
         }
     }
 
@@ -138,6 +178,20 @@ final class AddressBookClient {
     private volatile int port;
     private volatile String token = "";
     private volatile User currentUser;
+    private volatile List<Folder> cachedFolders = new ArrayList<>();
+    private volatile boolean lastLoginRequired2FA = false;
+
+    boolean lastLoginRequired2FA() { return lastLoginRequired2FA; }
+    List<Folder> getCachedFolders() { return cachedFolders; }
+    List<Device> getFavoriteDevices() {
+        List<Device> favs = new ArrayList<>();
+        for (Folder f : cachedFolders) {
+            for (Device d : f.devices) {
+                if (d.isFavorite) favs.add(d);
+            }
+        }
+        return favs;
+    }
 
     AddressBookClient(Context context, String host, int port) {
         this.secrets = new SecretStore(context);
@@ -168,8 +222,9 @@ final class AddressBookClient {
             String username = prefs.getString("user:" + serverScope(), "");
             String display = prefs.getString("display:" + serverScope(), "");
             String plan = prefs.getString("plan:" + serverScope(), "Pro");
+            String role = prefs.getString("role:" + serverScope(), "technician");
             long uid = prefs.getLong("uid:" + serverScope(), 0);
-            this.currentUser = username.isEmpty() ? null : new User(uid, username, display, plan);
+            this.currentUser = username.isEmpty() ? null : new User(uid, username, display, plan, role);
         }
     }
 
@@ -177,11 +232,13 @@ final class AddressBookClient {
         this.token = newToken == null ? "" : newToken;
         this.currentUser = user;
         if (this.token.isEmpty()) {
+            this.cachedFolders = new ArrayList<>();
             secrets.remove(tokenKey());
             prefs.edit()
                     .remove("user:" + serverScope())
                     .remove("display:" + serverScope())
                     .remove("plan:" + serverScope())
+                    .remove("role:" + serverScope())
                     .remove("uid:" + serverScope())
                     .apply();
             return;
@@ -194,6 +251,7 @@ final class AddressBookClient {
                     .putString("user:" + serverScope(), user.username)
                     .putString("display:" + serverScope(), user.displayName)
                     .putString("plan:" + serverScope(), user.planName)
+                    .putString("role:" + serverScope(), user.role)
                     .putLong("uid:" + serverScope(), user.id)
                     .apply();
         }
@@ -201,23 +259,38 @@ final class AddressBookClient {
 
     boolean isLoggedIn() { return token != null && !token.isEmpty(); }
     User getCurrentUser() { return currentUser; }
+    String getHost() { return host; }
 
     void login(String username, String password, Callback<User> cb) {
+        login(username, password, "", cb);
+    }
+
+    void login(String username, String password, String totpCode, Callback<User> cb) {
+        lastLoginRequired2FA = false;
         executor.execute(() -> {
             try {
                 JSONObject body = new JSONObject();
                 body.put("username", username.trim());
                 body.put("password", password);
+                if (totpCode != null && !totpCode.trim().isEmpty()) {
+                    body.put("totp_code", totpCode.trim());
+                }
                 ApiResult res = request("POST", "/api/account/login", body.toString(), false);
                 if (!res.ok) {
+                    if (res.json.optBoolean("requires_2fa", false)
+                            || "2fa_required".equals(res.errorCode)
+                            || "invalid_2fa_code".equals(res.errorCode)) {
+                        lastLoginRequired2FA = true;
+                    }
                     postError(cb, translateError(res.errorCode), false);
                     return;
                 }
                 String tok = res.json.optString("token", "");
                 JSONObject u = res.json.optJSONObject("user");
-                User user = u == null ? new User(0, username.trim(), "", "Pro")
+                User user = u == null ? new User(0, username.trim(), "", "Pro", "technician")
                         : new User(u.optLong("id", 0), u.optString("username", username.trim()),
-                                u.optString("display_name", ""), u.optString("plan_name", "Pro"));
+                                u.optString("display_name", ""), u.optString("plan_name", "Pro"),
+                                u.optString("role", "technician"));
                 if (tok.isEmpty()) {
                     postError(cb, translateError("invalid_credentials"), false);
                     return;
@@ -258,10 +331,12 @@ final class AddressBookClient {
                 JSONObject u = ab.json.optJSONObject("user");
                 if (u != null) {
                     user = new User(u.optLong("id", 0), u.optString("username", ""),
-                            u.optString("display_name", ""), u.optString("plan_name", "Pro"));
+                            u.optString("display_name", ""), u.optString("plan_name", "Pro"),
+                            u.optString("role", "technician"));
                     saveSession(this.token, user);
                 }
                 List<Folder> folders = parseFolders(ab.json.optJSONArray("folders"));
+                cachedFolders = folders;
 
                 List<User> techs = new ArrayList<>();
                 try {
@@ -364,6 +439,54 @@ final class AddressBookClient {
         }
     }
 
+    void fetchChatHistory(String deviceId, Callback<List<ChatMessage>> cb) {
+        final String d9 = deviceId == null ? "" : deviceId.replaceAll("[^0-9]", "");
+        executor.execute(() -> {
+            try {
+                ApiResult res = request("GET", "/api/account/chat/" + d9, null, true);
+                if (!res.ok) {
+                    postError(cb, translateError(res.errorCode), res.status == 401);
+                    return;
+                }
+                List<ChatMessage> list = new ArrayList<>();
+                JSONArray arr = res.json.optJSONArray("messages");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject m = arr.optJSONObject(i);
+                        if (m == null) continue;
+                        list.add(new ChatMessage(
+                                m.optLong("id", 0),
+                                m.optString("sender_name", ""),
+                                m.optString("text", m.optString("message", "")),
+                                "technician".equals(m.optString("sender_role", ""))
+                                        || m.optBoolean("from_tech", false),
+                                m.optLong("created_at", 0)));
+                    }
+                }
+                mainHandler.post(() -> cb.onSuccess(list));
+            } catch (Exception e) {
+                postError(cb, networkErrorMessage(), false);
+            }
+        });
+    }
+
+    void sendChatMessage(String deviceId, String text, Callback<Boolean> cb) {
+        final String d9 = deviceId == null ? "" : deviceId.replaceAll("[^0-9]", "");
+        try {
+            JSONObject body = new JSONObject();
+            body.put("text", text);
+            body.put("message", text);
+            body.put("sender_role", "technician");
+            if (currentUser != null) {
+                body.put("sender_name", currentUser.displayName.isEmpty()
+                        ? currentUser.username : currentUser.displayName);
+            }
+            postJson("/api/account/chat/" + d9 + "/send", body.toString(), cb);
+        } catch (Exception e) {
+            postError(cb, translateError("error"), false);
+        }
+    }
+
     private void postJson(String path, String jsonBody, Callback<Boolean> cb) {
         executor.execute(() -> {
             try {
@@ -412,6 +535,15 @@ final class AddressBookClient {
                     String devId = d.optString("device_id", "");
                     boolean fav = d.optBoolean("is_favorite", false)
                             || prefs.getBoolean("fav:" + devId, false);
+                    JSONObject tel = d.optJSONObject("telemetry");
+                    String osName = tel != null ? tel.optString("os_name", "") : "";
+                    int cpuPct = tel != null ? (int) Math.round(tel.optDouble("cpu_percent", -1)) : -1;
+                    int ramPct = -1;
+                    if (tel != null) {
+                        long rt = tel.optLong("ram_total_mb", 0);
+                        long ru = tel.optLong("ram_used_mb", 0);
+                        if (rt > 0) ramPct = (int) Math.round((ru * 100.0) / rt);
+                    }
                     devices.add(new Device(
                             d.optLong("id", 0),
                             d.optLong("folder_id", fid),
@@ -423,7 +555,10 @@ final class AddressBookClient {
                             d.optBoolean("online", false),
                             fav,
                             d.optString("notes", ""),
-                            canEdit));
+                            canEdit,
+                            osName,
+                            cpuPct,
+                            ramPct));
                 }
             }
             List<Share> shares = new ArrayList<>();
@@ -524,6 +659,9 @@ final class AddressBookClient {
         if (L10n.isEnglish()) {
             switch (code == null ? "" : code) {
                 case "invalid_credentials": return "Invalid username or password.";
+                case "2fa_required": return "Enter the 6-digit code from your Authenticator app (2FA).";
+                case "invalid_2fa_code": return "Invalid or expired 2FA code.";
+                case "plan_expired": return "Your license expired. Contact the administrator.";
                 case "account_disabled": return "This account is disabled.";
                 case "too_many_attempts": return "Too many failed attempts. Please wait a few minutes.";
                 case "unauthorized": return "Your session expired. Please sign in again.";
@@ -539,6 +677,9 @@ final class AddressBookClient {
         }
         switch (code == null ? "" : code) {
             case "invalid_credentials": return "Usuario o contraseña incorrectos.";
+            case "2fa_required": return "Ingresa el código de 6 dígitos de tu app Authenticator (2FA).";
+            case "invalid_2fa_code": return "Código 2FA incorrecto o vencido.";
+            case "plan_expired": return "Tu licencia venció. Contacta al administrador.";
             case "account_disabled": return "Esta cuenta está deshabilitada.";
             case "too_many_attempts": return "Demasiados intentos fallidos. Espera unos minutos.";
             case "unauthorized": return "Tu sesión expiró. Vuelve a iniciar sesión.";

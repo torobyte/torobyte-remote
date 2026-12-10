@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -15,6 +17,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <wtsapi32.h>
 #elif defined(__APPLE__)
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -77,22 +80,31 @@ std::string SanitizeHostArg(const std::string& raw) {
 double SampleCpuPercent() {
 #ifdef _WIN32
   static uint64_t prev_idle = 0, prev_kernel = 0, prev_user = 0;
-  FILETIME idle_ft{}, kernel_ft{}, user_ft{};
-  if (!GetSystemTimes(&idle_ft, &kernel_ft, &user_ft)) return 0.0;
-  auto to_u64 = [](const FILETIME& ft) -> uint64_t {
-    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+  auto read_times = [](uint64_t& idle, uint64_t& kernel, uint64_t& user) -> bool {
+    FILETIME idle_ft{}, kernel_ft{}, user_ft{};
+    if (!GetSystemTimes(&idle_ft, &kernel_ft, &user_ft)) return false;
+    auto to_u64 = [](const FILETIME& ft) -> uint64_t {
+      return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    };
+    idle = to_u64(idle_ft);
+    kernel = to_u64(kernel_ft);
+    user = to_u64(user_ft);
+    return true;
   };
-  const uint64_t idle = to_u64(idle_ft);
-  const uint64_t kernel = to_u64(kernel_ft);
-  const uint64_t user = to_u64(user_ft);
+  if (prev_kernel == 0 && prev_user == 0) {
+    if (!read_times(prev_idle, prev_kernel, prev_user)) return 0.0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+  }
+  uint64_t idle = 0, kernel = 0, user = 0;
+  if (!read_times(idle, kernel, user)) return 0.0;
   double pct = 0.0;
-  if (prev_kernel != 0 || prev_user != 0) {
-    const uint64_t d_idle = idle - prev_idle;
-    const uint64_t d_total = (kernel - prev_kernel) + (user - prev_user);
-    if (d_total > 0 && d_total >= d_idle) {
-      pct = (static_cast<double>(d_total - d_idle) * 100.0) /
-            static_cast<double>(d_total);
-    }
+  const uint64_t d_idle = idle >= prev_idle ? (idle - prev_idle) : 0;
+  const uint64_t d_total =
+      (kernel >= prev_kernel ? (kernel - prev_kernel) : 0) +
+      (user >= prev_user ? (user - prev_user) : 0);
+  if (d_total > 0 && d_total >= d_idle) {
+    pct = (static_cast<double>(d_total - d_idle) * 100.0) /
+          static_cast<double>(d_total);
   }
   prev_idle = idle;
   prev_kernel = kernel;
@@ -100,21 +112,29 @@ double SampleCpuPercent() {
   return std::clamp(pct, 0.0, 100.0);
 #elif defined(__APPLE__)
   static uint64_t prev_total = 0, prev_idle = 0;
-  host_cpu_load_info_data_t cpuinfo{};
-  mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-  if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO,
-                      reinterpret_cast<host_info_t>(&cpuinfo),
-                      &count) != KERN_SUCCESS) {
-    return 0.0;
+  auto read_cpu = [](uint64_t& total, uint64_t& idle) -> bool {
+    host_cpu_load_info_data_t cpuinfo{};
+    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO,
+                        reinterpret_cast<host_info_t>(&cpuinfo),
+                        &count) != KERN_SUCCESS) {
+      return false;
+    }
+    total = static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_USER]) +
+            static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_SYSTEM]) +
+            static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_NICE]) +
+            static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_IDLE]);
+    idle = static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_IDLE]);
+    return true;
+  };
+  if (prev_total == 0) {
+    if (!read_cpu(prev_total, prev_idle)) return 0.0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
   }
-  const uint64_t total =
-      static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_USER]) +
-      static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_SYSTEM]) +
-      static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_NICE]) +
-      static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_IDLE]);
-  const uint64_t idle = static_cast<uint64_t>(cpuinfo.cpu_ticks[CPU_STATE_IDLE]);
+  uint64_t total = 0, idle = 0;
+  if (!read_cpu(total, idle)) return 0.0;
   double pct = 0.0;
-  if (prev_total > 0 && total > prev_total) {
+  if (total > prev_total) {
     const uint64_t dt = total - prev_total;
     const uint64_t di = idle >= prev_idle ? (idle - prev_idle) : 0;
     if (dt >= di) pct = (static_cast<double>(dt - di) * 100.0) / static_cast<double>(dt);
@@ -178,12 +198,59 @@ account::TelemetryPayload CollectSystemTelemetry(
 
 #ifdef _WIN32
   p.os_name = "Windows";
+  {
+    HKEY hkey = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                      "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                      0, KEY_READ | KEY_WOW64_64KEY, &hkey) == ERROR_SUCCESS) {
+      auto read_reg_str = [&](const char* val) -> std::string {
+        char buf[128]{};
+        DWORD sz = sizeof(buf) - 1;
+        DWORD type = 0;
+        if (RegQueryValueExA(hkey, val, nullptr, &type,
+                             reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ)) {
+          return std::string(buf);
+        }
+        return "";
+      };
+      std::string prod = read_reg_str("ProductName");
+      std::string disp = read_reg_str("DisplayVersion");
+      std::string bld = read_reg_str("CurrentBuildNumber");
+      RegCloseKey(hkey);
+      int bld_num = bld.empty() ? 0 : std::atoi(bld.c_str());
+      if (bld_num >= 22000 && prod.find("Windows 10") != std::string::npos &&
+          prod.find("Server") == std::string::npos) {
+        prod.replace(prod.find("Windows 10"), 10, "Windows 11");
+      }
+      if (!prod.empty()) {
+        p.os_version = prod;
+        if (!disp.empty()) p.os_version += " " + disp;
+      } else if (!bld.empty()) {
+        p.os_version = "Build " + bld;
+      }
+    }
+  }
   char hbuf[256]{};
   DWORD hlen = sizeof(hbuf);
   if (GetComputerNameA(hbuf, &hlen) && hlen > 0) p.hostname = hbuf;
-  char ubuf[256]{};
-  DWORD ulen = sizeof(ubuf);
-  if (GetUserNameA(ubuf, &ulen) && ulen > 0) p.logged_user = ubuf;
+  {
+    const DWORD active_sid = WTSGetActiveConsoleSessionId();
+    LPSTR wts_user = nullptr;
+    DWORD wts_bytes = 0;
+    if (active_sid != 0xFFFFFFFF &&
+        WTSQuerySessionInformationA(WTS_CURRENT_SERVER_HANDLE, active_sid,
+                                    WTSUserName, &wts_user, &wts_bytes) &&
+        wts_user && *wts_user) {
+      p.logged_user = wts_user;
+    }
+    if (wts_user) WTSFreeMemory(wts_user);
+    if (p.logged_user.empty()) {
+      char ubuf[256]{};
+      DWORD ulen = sizeof(ubuf);
+      if (GetUserNameA(ubuf, &ulen) && ulen > 0) p.logged_user = ubuf;
+    }
+  }
   p.uptime_seconds = static_cast<int64_t>(GetTickCount64() / 1000ULL);
   MEMORYSTATUSEX mem{};
   mem.dwLength = sizeof(mem);

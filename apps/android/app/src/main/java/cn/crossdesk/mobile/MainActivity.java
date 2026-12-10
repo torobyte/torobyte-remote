@@ -47,6 +47,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private AnnouncementInbox announcementInbox;
     private AnnouncementView announcementView;
     private AddressBookClient addressBookClient;
+    private AddressBookPage activeAddressBookPage;
+    private int activeTab = 0; // 0=Conectar, 1=Dispositivos, 2=Chat, 3=Cuenta
+    private boolean favoritesExpanded = true;
+    private LinearLayout favoritesListBox;
+    private AddressBookClient.Device activeChatDevice;
     private TextView announcementBadge;
     private View announcementRefresh;
     private String announcementServer="";
@@ -190,7 +195,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(android.os.Build.VERSION.SDK_INT>=30&&android.os.Build.VERSION.SDK_INT<35)getWindow().setDecorFitsSystemWindows(!dark);
         signalBadge=null;identitySummary=null;announcementBadge=null;announcementView=null;announcementRefresh=null;
         settingsUpdateDot=null;aboutUpdateDot=null;settingsUpdateButton=null;aboutUpdateRow=null;aboutUpdateLabel=null;
-        previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();recentGrid=null;
+        previewSwitch=null;clearPreviewsButton=null;previewCleanupError=null;previewCards.clear();recentGrid=null;recentCount=null;recentFilterButton=null;favoritesListBox=null;
         canvas=new FrameLayout(this);canvas.setBackgroundColor(dark?Color.BLACK:BACKGROUND);
         safeArea=new FrameLayout(this);canvas.addView(safeArea,new FrameLayout.LayoutParams(-1,-1));
         root=ui.pageColumn(dark?0:nextPage.equals("home")?1200:720);
@@ -288,73 +293,714 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(getRequestedOrientation()!=orientation)setRequestedOrientation(orientation);
     }
     private void home(String message){
-        backAction=null;updateHomeOrientation();installRoot("home",false);
-        LinearLayout toolbar=row();toolbar.setPadding(dp(20),0,dp(20),0);root.addView(toolbar,ui.size(-1,56));
-        signalBadge=text("",12,true);signalBadge.setGravity(Gravity.CENTER);signalBadge.setPadding(dp(11),0,dp(11),0);signalBadge.setSingleLine(true);
-        signalBadge.setOnClickListener(v->{
-            if(!preferences.getBoolean("networkConsent",false))consent(this::renderSignaling);
-            else if(signalState==1)toast(L10n.isEnglish()?"Connected":"Conectado");
-            else {stopSignaling();ensureSignaling();}
-        });renderSignaling();toolbar.addView(signalBadge,ui.size(-2,34));toolbar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        View bookButton=ui.iconButton("book",L10n.isEnglish()?"Devices":"Equipos",this::addressBook);
-        toolbar.addView(bookButton,ui.size(40,40));toolbar.addView(new View(this),ui.size(12,1));
-        toolbar.setClipChildren(false);toolbar.setClipToPadding(false);
-        FrameLayout settingsButton=(FrameLayout)ui.iconButton("settings",L10n.tr("设置"),this::settings);settingsButton.setClipChildren(false);settingsUpdateButton=settingsButton;
-        TextView updateBadge=text("!",10,true);updateBadge.setTextColor(Color.WHITE);updateBadge.setGravity(Gravity.CENTER);updateBadge.setIncludeFontPadding(false);updateBadge.setBackground(ui.background(RED,8));updateBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);settingsUpdateDot=updateBadge;
-        FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(dp(16),dp(16),Gravity.TOP|Gravity.END);updatePosition.topMargin=-dp(3);updatePosition.setMarginEnd(-dp(5));settingsButton.addView(settingsUpdateDot,updatePosition);
-        toolbar.addView(settingsButton,ui.size(40,40));renderAppUpdates();
-        HomeLayout layout=new HomeLayout(ui);root.addView(layout,new LinearLayout.LayoutParams(-1,0,1));LinearLayout content=layout.panels;
-        LinearLayout connection=column();connection.setPadding(dp(18),dp(18),dp(18),dp(18));content.addView(ui.shadowCard(connection,20));
-        connection.addView(text(L10n.tr("远程桌面"),20,true));ui.gap(connection,16);
-        LinearLayout entry=row();connection.addView(entry,ui.size(-1,54));
-        remote=field(L10n.tr("设备 ID、IP 或域名"), InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (activeTab == 1) { devicesTab(); return; }
+        if (activeTab == 2) { chatTab(); return; }
+        if (activeTab == 3) { accountTab(); return; }
+        connectTab(message);
+    }
+
+    private void switchTab(int tab) {
+        activeTab = tab;
+        activeChatDevice = null;
+        if (tab == 0) connectTab("");
+        else if (tab == 1) devicesTab();
+        else if (tab == 2) chatTab();
+        else accountTab();
+    }
+
+    private View buildSettingsButton() {
+        FrameLayout settingsButton = (FrameLayout) ui.iconButton("settings", L10n.tr("设置"), this::settings);
+        settingsButton.setBackgroundColor(Color.TRANSPARENT);
+        settingsButton.setClipChildren(false);
+        settingsUpdateButton = settingsButton;
+        TextView updateBadge = text("!", 10, true);
+        updateBadge.setTextColor(Color.WHITE);
+        updateBadge.setGravity(Gravity.CENTER);
+        updateBadge.setIncludeFontPadding(false);
+        updateBadge.setBackground(ui.background(RED, 8));
+        updateBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        settingsUpdateDot = updateBadge;
+        FrameLayout.LayoutParams updatePosition = new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.TOP | Gravity.END);
+        updatePosition.topMargin = -dp(2);
+        updatePosition.setMarginEnd(-dp(3));
+        settingsButton.addView(settingsUpdateDot, updatePosition);
+        renderAppUpdates();
+        return settingsButton;
+    }
+
+    private void attachBottomNav(int selected) {
+        LinearLayout bar = row();
+        bar.setBackgroundColor(TORO_NAVY);
+        bar.setPadding(dp(4), dp(6), dp(4), dp(6));
+
+        String[] icons = {"swap", "devices", "chat", "apps"};
+        String[] labels = {
+                L10n.isEnglish() ? "Connect" : "Conectar",
+                L10n.isEnglish() ? "Devices" : "Dispositivos",
+                "Chat",
+                L10n.isEnglish() ? "Account" : "Cuenta"
+        };
+        for (int i = 0; i < 4; i++) {
+            final int tabIndex = i;
+            boolean active = (i == selected);
+            LinearLayout item = column();
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+            FrameLayout iconBox = new FrameLayout(this);
+            if (active) {
+                iconBox.setBackground(ui.background(BLUE, 8));
+            }
+            iconBox.addView(ui.icon(icons[i], active ? Color.WHITE : 0xFFA6C0E4),
+                    new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+            item.addView(iconBox, ui.size(34, 28));
+            ui.gap(item, 3);
+
+            TextView lbl = text(labels[i], 11, active);
+            lbl.setTextColor(active ? Color.WHITE : 0xFFA6C0E4);
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
+            item.addView(lbl);
+
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setOnClickListener(v -> {
+                if (activeTab != tabIndex) switchTab(tabIndex);
+            });
+            bar.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        root.addView(bar, ui.size(-1, 64));
+    }
+
+    private void connectTab(String message) {
+        activeTab = 0;
+        backAction = null;
+        updateHomeOrientation();
+        installRoot("home", false);
+        canvas.setBackgroundColor(Color.WHITE);
+
+        // Top Brand Header: Torobyte horizontal logo + connection badge + Settings gear
+        LinearLayout toolbar = row();
+        toolbar.setBackgroundColor(Color.WHITE);
+        toolbar.setPadding(dp(18), dp(6), dp(14), dp(6));
+        toolbar.setClipChildren(false);
+        toolbar.setClipToPadding(false);
+
+        ImageView brandLogo = new ImageView(this);
+        brandLogo.setImageResource(R.drawable.torobyte_logo_light);
+        brandLogo.setScaleType(ImageView.ScaleType.FIT_START);
+        brandLogo.setAdjustViewBounds(true);
+        toolbar.addView(brandLogo, ui.size(164, 38));
+
+        toolbar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+
+        signalBadge = text("", 11, true);
+        signalBadge.setGravity(Gravity.CENTER);
+        signalBadge.setPadding(dp(9), 0, dp(9), 0);
+        signalBadge.setSingleLine(true);
+        signalBadge.setOnClickListener(v -> {
+            if (!preferences.getBoolean("networkConsent", false)) consent(this::renderSignaling);
+            else if (signalState == 1) toast(L10n.isEnglish() ? "Connected" : "Conectado");
+            else { stopSignaling(); ensureSignaling(); }
+        });
+        renderSignaling();
+        toolbar.addView(signalBadge, ui.size(-2, 28));
+        toolbar.addView(new View(this), ui.size(6, 1));
+        toolbar.addView(buildSettingsButton(), ui.size(40, 40));
+        root.addView(toolbar, ui.size(-1, 56));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.WHITE);
+        LinearLayout content = column();
+        content.setPadding(dp(18), dp(6), dp(18), dp(22));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // Subtitle ("Conectarse para proporcionar soporte")
+        TextView heroTitle = text(
+                L10n.isEnglish() ? "Connect to provide support" : "Conectarse para proporcionar soporte",
+                15, false);
+        heroTitle.setTextColor(INK);
+        heroTitle.setGravity(Gravity.CENTER);
+        content.addView(heroTitle, ui.size(-1, -2));
+        ui.gap(content, 16);
+
+        // TeamViewer-style Soft Blue Branded Hero Banner with Torobyte Monitor & Emblem
+        FrameLayout heroCard = new FrameLayout(this);
+        heroCard.setBackground(ui.background(TORO_SOFT_BLUE, 18));
+        LinearLayout heroInner = row();
+        heroInner.setGravity(Gravity.CENTER);
+        FrameLayout monitorFrame = new FrameLayout(this);
+        GradientDrawable monitorBg = ui.background(TORO_NAVY, 20);
+        monitorBg.setStroke(dp(4), BLUE);
+        monitorFrame.setBackground(monitorBg);
+        ImageView heroIcon = new ImageView(this);
+        heroIcon.setImageResource(R.drawable.torobyte_icon_white);
+        heroIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        monitorFrame.addView(heroIcon, new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER));
+        heroInner.addView(monitorFrame, ui.size(164, 108));
+        heroCard.addView(heroInner, new FrameLayout.LayoutParams(-1, -1));
+        content.addView(heroCard, ui.size(-1, 152));
+        ui.gap(content, 18);
+
+        // Outlined Partner ID Input Box with inline connect swap-arrows button
+        LinearLayout idBox = row();
+        GradientDrawable idBoxBg = ui.background(Color.WHITE, 12);
+        idBoxBg.setStroke(dp(1), 0xFFCBD5E1);
+        idBox.setBackground(idBoxBg);
+        idBox.setPadding(dp(14), 0, dp(6), 0);
+
+        remote = new EditText(this);
+        remote.setHint(L10n.isEnglish() ? "Enter partner ID" : "Introducir ID de interlocutor");
+        remote.setContentDescription(remote.getHint());
+        remote.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         remote.setImeOptions(remote.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII);
-        remote.setTextSize(20);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        remote.setOnFocusChangeListener((view,focused)->{GradientDrawable shape=ui.background(BACKGROUND,12);shape.setStroke(dp(focused?2:1),focused?BLUE:LINE);remote.setBackground(shape);});
-        remote.setText(formatId(preferences.getString("lastRemote","")));
-        entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
-        TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
-        Runnable update=()->{connect.setEnabled(!id().isEmpty());connect.setAlpha(id().isEmpty()?.45f:1);};update.run();
-        remote.addTextChangedListener(new TextWatcher(){boolean editing;public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}public void afterTextChanged(Editable value){if(editing)return;String formatted=formatId(value.toString());if(!formatted.equals(value.toString())){editing=true;int cursor=remote.getSelectionStart(),digits=value.subSequence(0,Math.max(0,cursor)).toString().replaceAll("[^0-9]","").length();remote.setText(formatted);remote.setSelection(Math.min(formatted.length(),digits+Math.max(0,digits-1)/3));editing=false;}}});
-        ui.gap(connection,14);ui.divider(connection);ui.gap(connection,12);
-        LinearLayout bookRow=row();bookRow.setPadding(dp(12),dp(10),dp(12),dp(10));bookRow.setBackground(ui.background(BACKGROUND,12));
-        bookRow.addView(ui.icon("book",BLUE),ui.size(22,22));bookRow.addView(new View(this),ui.size(10,1));
-        LinearLayout bookText=column();
-        bookText.addView(text(L10n.isEnglish()?"Devices":"Equipos",15,true));
-        TextView bookSub=text(addressBookClient!=null&&addressBookClient.isLoggedIn()&&addressBookClient.getCurrentUser()!=null
-                ?addressBookClient.getCurrentUser().label()
-                :(L10n.isEnglish()?"Saved companies and devices":"Empresas y equipos guardados"),12,false);
-        bookSub.setTextColor(SECONDARY);bookText.addView(bookSub);
-        bookRow.addView(bookText,new LinearLayout.LayoutParams(0,-2,1));
-        TextView bookChevron=text(" ›",22,false);bookChevron.setTextColor(BLUE);bookRow.addView(bookChevron);
-        bookRow.setClickable(true);bookRow.setFocusable(true);bookRow.setOnClickListener(v->addressBook());
-        connection.addView(bookRow);
-        LinearLayout recent=column();recent.setPadding(dp(16),dp(16),dp(16),dp(16));ui.card(recent,18);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,0,1);p.topMargin=dp(20);content.addView(recent,p);
-        JSONArray records=history.list(serverKey());recentPresence.watch(records,android.os.SystemClock.elapsedRealtime());LinearLayout heading=row();heading.addView(text(L10n.tr("最近连接"),20,true),new LinearLayout.LayoutParams(0,-2,1));
-        if(!serverKey().equals(recentFilterServer)){recentFilter=null;recentFilterServer=serverKey();}
-        if(records.length()>0){
-            recentCount=text("",12,false);recentCount.setTextColor(SECONDARY);heading.addView(recentCount);
-            recentFilterButton=text("",13,true);recentFilterButton.setTextColor(BLUE);
-            recentFilterButton.setSingleLine();recentFilterButton.setEllipsize(TextUtils.TruncateAt.END);
-            recentFilterButton.setMaxWidth(dp(120));recentFilterButton.setPadding(dp(8),0,0,0);
-            recentFilterButton.setGravity(Gravity.CENTER);recentFilterButton.setOnClickListener(v->showRecentFilter());
-            heading.addView(recentFilterButton,ui.size(-2,44));
+        remote.setSingleLine(true);
+        remote.setTextSize(16);
+        remote.setTextColor(INK);
+        remote.setHintTextColor(SECONDARY);
+        remote.setBackgroundColor(Color.TRANSPARENT);
+        remote.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        remote.setText(formatId(preferences.getString("lastRemote", "")));
+        remote.setOnFocusChangeListener((view, focused) -> {
+            GradientDrawable shape = ui.background(Color.WHITE, 12);
+            shape.setStroke(dp(focused ? 2 : 1), focused ? BLUE : 0xFFCBD5E1);
+            idBox.setBackground(shape);
+        });
+        idBox.addView(remote, new LinearLayout.LayoutParams(0, dp(52), 1));
+
+        FrameLayout connectIconBtn = new FrameLayout(this);
+        connectIconBtn.setContentDescription(L10n.tr("连接"));
+        connectIconBtn.addView(ui.icon("swap", BLUE), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        connectIconBtn.setClickable(true);
+        connectIconBtn.setFocusable(true);
+        connectIconBtn.setOnClickListener(v -> promptConnection(id()));
+        idBox.addView(connectIconBtn, ui.size(44, 44));
+        content.addView(idBox, ui.size(-1, 54));
+
+        Runnable updateConnectBtn = () -> {
+            boolean ok = !id().isEmpty();
+            connectIconBtn.setEnabled(ok);
+            connectIconBtn.setAlpha(ok ? 1f : 0.35f);
+        };
+        updateConnectBtn.run();
+        remote.addTextChangedListener(new TextWatcher() {
+            boolean editing;
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { updateConnectBtn.run(); }
+            public void afterTextChanged(Editable value) {
+                if (editing) return;
+                String formatted = formatId(value.toString());
+                if (!formatted.equals(value.toString())) {
+                    editing = true;
+                    int cursor = remote.getSelectionStart();
+                    int digits = value.subSequence(0, Math.max(0, cursor)).toString().replaceAll("[^0-9]", "").length();
+                    remote.setText(formatted);
+                    remote.setSelection(Math.min(formatted.length(), digits + Math.max(0, digits - 1) / 3));
+                    editing = false;
+                }
+            }
+        });
+        ui.gap(content, 18);
+
+        // Card 1: "Favoritos" (mirrors TeamViewer "Tus sesiones")
+        LinearLayout favCard = column();
+        ui.card(favCard, 14);
+        LinearLayout favHeader = row();
+        favHeader.setPadding(dp(16), dp(14), dp(16), dp(14));
+        favHeader.addView(ui.icon("star", TORO_AMBER), ui.size(18, 18));
+        favHeader.addView(new View(this), ui.size(12, 1));
+        TextView favTitle = text(L10n.isEnglish() ? "Favorite devices" : "Tus favoritos", 15, false);
+        favTitle.setTextColor(SECONDARY);
+        favHeader.addView(favTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        View chevron = ui.icon(favoritesExpanded ? "chevron_up" : "chevron_down", SECONDARY);
+        favHeader.addView(chevron, ui.size(18, 18));
+        favHeader.setClickable(true);
+        favHeader.setFocusable(true);
+        favHeader.setOnClickListener(v -> {
+            favoritesExpanded = !favoritesExpanded;
+            connectTab("");
+        });
+        favCard.addView(favHeader);
+
+        favoritesListBox = column();
+        favoritesListBox.setVisibility(favoritesExpanded ? View.VISIBLE : View.GONE);
+        favCard.addView(favoritesListBox);
+        renderHomeFavorites();
+        content.addView(favCard);
+        ui.gap(content, 16);
+
+        // Card 2: "Últimas conexiones" (mirrors TeamViewer bottom card)
+        LinearLayout recentCardBox = column();
+        ui.card(recentCardBox, 14);
+        JSONArray records = history.list(serverKey());
+        recentPresence.watch(records, android.os.SystemClock.elapsedRealtime());
+        if (!serverKey().equals(recentFilterServer)) {
+            recentFilter = null;
+            recentFilterServer = serverKey();
         }
-        recent.addView(heading);
-        if(records.length()==0){
-            LinearLayout empty=column();empty.setGravity(Gravity.CENTER);recent.addView(empty,new LinearLayout.LayoutParams(-1,0,1));empty.addView(ui.icon("history",0xFFB6B6BB),ui.size(34,34));ui.gap(empty,12);
-            TextView emptyTitle=text(L10n.tr("还没有连接记录"),17,true);emptyTitle.setGravity(Gravity.CENTER);empty.addView(emptyTitle);ui.gap(empty,8);TextView hint=text(L10n.tr("成功连接后，这里会显示最近的远程设备。"),13,false);hint.setTextColor(SECONDARY);hint.setGravity(Gravity.CENTER);empty.addView(hint);
-        }else{
-            ui.gap(recent,14);ScrollView scroll=new ScrollView(this);recent.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));recentGrid=column();scroll.addView(recentGrid);
-            recentGrid.addOnLayoutChangeListener((view,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-                int width=right-left;if(width<=0)return;
-                int columns=width<dp(300)?1:Math.max(2,Math.min(4,(width+dp(12))/dp(192)));
-                if(columns!=recentColumns){recentColumns=columns;view.post(()->{if(view==recentGrid)renderRecentConnections();});}
-            });renderRecentConnections();
+        LinearLayout recHeader = row();
+        recHeader.setPadding(dp(16), dp(14), dp(14), dp(14));
+        recHeader.addView(ui.icon("history", SECONDARY), ui.size(18, 18));
+        recHeader.addView(new View(this), ui.size(12, 1));
+        TextView recTitle = text(L10n.isEnglish() ? "Recent connections" : "Últimas conexiones", 15, false);
+        recTitle.setTextColor(SECONDARY);
+        recHeader.addView(recTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        if (records.length() > 0) {
+            recentCount = text("", 11, false);
+            recentCount.setTextColor(SECONDARY);
+            recHeader.addView(recentCount);
+            recentFilterButton = text("", 12, true);
+            recentFilterButton.setTextColor(BLUE);
+            recentFilterButton.setPadding(dp(8), 0, 0, 0);
+            recentFilterButton.setOnClickListener(v -> showRecentFilter());
+            recHeader.addView(recentFilterButton);
         }
-        if(!message.isEmpty())pendingConnectionMessage=message;
+        recentCardBox.addView(recHeader);
+        ui.divider(recentCardBox);
+
+        recentGrid = column();
+        recentCardBox.addView(recentGrid);
+        renderRecentConnections();
+        content.addView(recentCardBox);
+
+        // Background refresh of synced account favorites if logged in
+        if (addressBookClient != null && addressBookClient.isLoggedIn()
+                && addressBookClient.getCachedFolders().isEmpty()) {
+            addressBookClient.fetchAll(new AddressBookClient.Callback<AddressBookClient.Snapshot>() {
+                @Override public void onSuccess(AddressBookClient.Snapshot result) {
+                    if (activeTab == 0 && favoritesListBox != null) renderHomeFavorites();
+                }
+                @Override public void onError(String m, boolean unauth) {}
+            });
+        }
+
+        attachBottomNav(0);
+        if (!message.isEmpty()) pendingConnectionMessage = message;
         showConnectionMessage();
+    }
+
+    private void renderHomeFavorites() {
+        if (favoritesListBox == null) return;
+        favoritesListBox.removeAllViews();
+        ui.divider(favoritesListBox);
+        if (addressBookClient == null || !addressBookClient.isLoggedIn()) {
+            LinearLayout row = row();
+            row.setPadding(dp(16), dp(14), dp(16), dp(14));
+            row.addView(ui.icon("user", BLUE), ui.size(20, 20));
+            row.addView(new View(this), ui.size(12, 1));
+            TextView tv = text(L10n.isEnglish()
+                    ? "Sign in with your technician account to sync favorites"
+                    : "Inicia sesión de técnico para ver tus favoritos", 13, false);
+            tv.setTextColor(BLUE);
+            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> switchTab(1));
+            favoritesListBox.addView(row);
+            return;
+        }
+        List<AddressBookClient.Device> favs = addressBookClient.getFavoriteDevices();
+        if (favs.isEmpty()) {
+            TextView empty = text(L10n.isEnglish()
+                    ? "Mark devices with ★ in Devices to see them here."
+                    : "Marca equipos con ★ en Dispositivos para acceso rápido.", 13, false);
+            empty.setTextColor(SECONDARY);
+            empty.setPadding(dp(16), dp(14), dp(16), dp(14));
+            favoritesListBox.addView(empty);
+            return;
+        }
+        int limit = Math.min(favs.size(), 5);
+        for (int i = 0; i < limit; i++) {
+            AddressBookClient.Device d = favs.get(i);
+            if (i > 0) ui.divider(favoritesListBox);
+            LinearLayout r = row();
+            r.setPadding(dp(16), dp(12), dp(12), dp(12));
+
+            FrameLayout badge = new FrameLayout(this);
+            badge.setBackground(ui.background(d.online ? 0xFFE6F6EC : TORO_SOFT_BLUE, 20));
+            String initials = d.name.length() >= 2 ? d.name.substring(0, 2).toUpperCase() : "TB";
+            TextView initTv = text(initials, 13, true);
+            initTv.setTextColor(d.online ? GREEN : TORO_NAVY);
+            badge.addView(initTv, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            r.addView(badge, ui.size(38, 38));
+            r.addView(new View(this), ui.size(12, 1));
+
+            LinearLayout info = column();
+            TextView n = text(d.name, 15, true);
+            n.setTextColor(INK);
+            n.setSingleLine(true);
+            n.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(n);
+            TextView idTv = text(formatId(d.deviceId) + (d.online ? " · En línea" : " · Desconectado"), 12, false);
+            idTv.setTextColor(d.online ? GREEN : SECONDARY);
+            info.addView(idTv);
+            r.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+
+            FrameLayout go = new FrameLayout(this);
+            go.addView(ui.icon("swap", BLUE), new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+            go.setClickable(true);
+            go.setFocusable(true);
+            go.setOnClickListener(v -> connectFromAddressBook(d.deviceId, d.password));
+            r.addView(go, ui.size(40, 40));
+
+            r.setClickable(true);
+            r.setFocusable(true);
+            r.setOnClickListener(v -> connectFromAddressBook(d.deviceId, d.password));
+            favoritesListBox.addView(r);
+        }
+    }
+
+    private void devicesTab() {
+        activeTab = 1;
+        backAction = () -> switchTab(0);
+        updateHomeOrientation();
+        installRoot("addressbook", false);
+        canvas.setBackgroundColor(Color.WHITE);
+
+        // Header: "Dispositivos" + Search icon + Settings gear (exact match to Screenshot #1)
+        LinearLayout header = row();
+        header.setBackgroundColor(Color.WHITE);
+        header.setPadding(dp(18), dp(8), dp(12), dp(6));
+        header.setClipChildren(false);
+        header.setClipToPadding(false);
+
+        TextView title = text(L10n.isEnglish() ? "Devices" : "Dispositivos", 22, true);
+        title.setTextColor(TORO_NAVY);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+
+        FrameLayout searchBtn = new FrameLayout(this);
+        searchBtn.addView(ui.icon("search", TORO_NAVY), new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        searchBtn.setClickable(true);
+        searchBtn.setFocusable(true);
+        searchBtn.setOnClickListener(v -> {
+            if (activeAddressBookPage != null) activeAddressBookPage.toggleSearch();
+        });
+        header.addView(searchBtn, ui.size(40, 40));
+        header.addView(new View(this), ui.size(4, 1));
+        header.addView(buildSettingsButton(), ui.size(40, 40));
+        root.addView(header, ui.size(-1, 56));
+
+        // Body with Floating "+" Action Button (exact match to Screenshot #1!)
+        FrameLayout bodyFrame = new FrameLayout(this);
+        bodyFrame.setBackgroundColor(Color.WHITE);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = column();
+        scroll.addView(content);
+        bodyFrame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        activeAddressBookPage = new AddressBookPage(this, ui, addressBookClient, new AddressBookPage.Host() {
+            @Override public void onConnectDevice(String deviceId, String savedPassword) {
+                connectFromAddressBook(deviceId, savedPassword);
+            }
+            @Override public void onOpenChat(AddressBookClient.Device device) {
+                activeChatDevice = device;
+                activeTab = 2;
+                chatTab();
+            }
+        });
+        activeAddressBookPage.renderInto(content);
+
+        // Floating "+" card button bottom-right
+        FrameLayout fab = new FrameLayout(this);
+        GradientDrawable fabBg = ui.background(0xFFF0F7FF, 16);
+        fabBg.setStroke(dp(1), 0xFFD0E4F7);
+        fab.setBackground(fabBg);
+        fab.setElevation(dp(6));
+        fab.addView(ui.icon("plus", TORO_NAVY), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        fab.setClickable(true);
+        fab.setFocusable(true);
+        fab.setOnClickListener(v -> {
+            if (activeAddressBookPage != null) activeAddressBookPage.showQuickAddMenu();
+        });
+        FrameLayout.LayoutParams fabParams = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM | Gravity.END);
+        fabParams.bottomMargin = dp(18);
+        fabParams.setMarginEnd(dp(18));
+        bodyFrame.addView(fab, fabParams);
+
+        root.addView(bodyFrame, new LinearLayout.LayoutParams(-1, 0, 1));
+        attachBottomNav(1);
+    }
+
+    private void chatTab() {
+        activeTab = 2;
+        backAction = activeChatDevice != null ? () -> { activeChatDevice = null; chatTab(); } : () -> switchTab(0);
+        updateHomeOrientation();
+        installRoot("chat", false);
+        canvas.setBackgroundColor(Color.WHITE);
+
+        if (activeChatDevice != null) {
+            renderChatConversation(activeChatDevice);
+            return;
+        }
+
+        LinearLayout header = row();
+        header.setBackgroundColor(Color.WHITE);
+        header.setPadding(dp(18), dp(8), dp(12), dp(6));
+        TextView title = text("Chat", 22, true);
+        title.setTextColor(TORO_NAVY);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(buildSettingsButton(), ui.size(40, 40));
+        root.addView(header, ui.size(-1, 56));
+        ui.divider(root);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = column();
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        if (addressBookClient == null || !addressBookClient.isLoggedIn()) {
+            LinearLayout box = column();
+            box.setGravity(Gravity.CENTER);
+            box.setPadding(dp(28), dp(48), dp(28), dp(48));
+            box.addView(ui.icon("chat", BLUE), ui.size(42, 42));
+            ui.gap(box, 12);
+            TextView t = text(L10n.isEnglish() ? "Pre-connection Support Chat" : "Chat previo al soporte remoto", 17, true);
+            t.setTextColor(TORO_NAVY);
+            box.addView(t);
+            ui.gap(box, 6);
+            TextView sub = text(L10n.isEnglish()
+                    ? "Sign in to chat with your saved devices before starting remote control (15-day history)."
+                    : "Inicia sesión para chatear con tus equipos antes de conectarte (historial de 15 días).", 13, false);
+            sub.setTextColor(SECONDARY);
+            sub.setGravity(Gravity.CENTER);
+            box.addView(sub);
+            ui.gap(box, 18);
+            box.addView(ui.primary(L10n.isEnglish() ? "Sign in" : "Iniciar sesión", () -> switchTab(1)), ui.size(200, 46));
+            content.addView(box);
+        } else {
+            List<AddressBookClient.Device> all = new ArrayList<>();
+            for (AddressBookClient.Folder f : addressBookClient.getCachedFolders()) all.addAll(f.devices);
+            if (all.isEmpty()) {
+                TextView loadingTv = text(L10n.isEnglish() ? "Loading devices…" : "Cargando equipos…", 14, false);
+                loadingTv.setTextColor(SECONDARY);
+                loadingTv.setGravity(Gravity.CENTER);
+                loadingTv.setPadding(dp(20), dp(40), dp(20), dp(40));
+                content.addView(loadingTv);
+                addressBookClient.fetchAll(new AddressBookClient.Callback<AddressBookClient.Snapshot>() {
+                    @Override public void onSuccess(AddressBookClient.Snapshot result) {
+                        if (activeTab == 2 && activeChatDevice == null) chatTab();
+                    }
+                    @Override public void onError(String m, boolean unauth) {}
+                });
+            } else {
+                for (AddressBookClient.Device d : all) {
+                    LinearLayout r = row();
+                    r.setPadding(dp(16), dp(13), dp(14), dp(13));
+                    ImageView av = new ImageView(this);
+                    av.setImageResource(R.drawable.torobyte_mascot);
+                    av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    r.addView(av, ui.size(40, 40));
+                    r.addView(new View(this), ui.size(12, 1));
+                    LinearLayout info = column();
+                    TextView name = text(d.name, 15, true);
+                    name.setTextColor(INK);
+                    info.addView(name);
+                    TextView sub = text("ID " + formatId(d.deviceId) + " · " + (d.online ? "En línea" : "Historial 15 días"), 12, false);
+                    sub.setTextColor(d.online ? GREEN : SECONDARY);
+                    info.addView(sub);
+                    r.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+                    r.addView(ui.icon("chat", BLUE), ui.size(20, 20));
+                    r.setClickable(true);
+                    r.setFocusable(true);
+                    r.setOnClickListener(v -> {
+                        activeChatDevice = d;
+                        chatTab();
+                    });
+                    content.addView(r);
+                    ui.divider(content);
+                }
+            }
+        }
+        attachBottomNav(2);
+    }
+
+    private void renderChatConversation(AddressBookClient.Device device) {
+        LinearLayout header = row();
+        header.setBackgroundColor(TORO_NAVY);
+        header.setPadding(dp(10), dp(8), dp(12), dp(8));
+        FrameLayout backBtn = new FrameLayout(this);
+        backBtn.addView(ui.icon("back", Color.WHITE), new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        backBtn.setOnClickListener(v -> { activeChatDevice = null; chatTab(); });
+        header.addView(backBtn, ui.size(38, 38));
+        LinearLayout titleCol = column();
+        TextView name = text(device.name, 15, true);
+        name.setTextColor(Color.WHITE);
+        titleCol.addView(name);
+        TextView sub = text("ID " + formatId(device.deviceId) + " · Historial 15 días", 11, false);
+        sub.setTextColor(0xFFA6C0E4);
+        titleCol.addView(sub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView connBtn = text("Conectar", 12, true);
+        connBtn.setTextColor(Color.WHITE);
+        connBtn.setBackground(ui.background(BLUE, 8));
+        connBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        connBtn.setOnClickListener(v -> connectFromAddressBook(device.deviceId, device.password));
+        header.addView(connBtn);
+        root.addView(header, ui.size(-1, 56));
+
+        ScrollView msgScroll = new ScrollView(this);
+        msgScroll.setBackgroundColor(BACKGROUND);
+        LinearLayout msgList = column();
+        msgList.setPadding(dp(14), dp(14), dp(14), dp(14));
+        msgScroll.addView(msgList);
+        root.addView(msgScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        Runnable loadMessages = () -> addressBookClient.fetchChatHistory(device.deviceId,
+                new AddressBookClient.Callback<List<AddressBookClient.ChatMessage>>() {
+                    @Override public void onSuccess(List<AddressBookClient.ChatMessage> list) {
+                        msgList.removeAllViews();
+                        if (list.isEmpty()) {
+                            TextView empty = text("No hay mensajes recientes con este equipo.", 13, false);
+                            empty.setTextColor(SECONDARY);
+                            empty.setGravity(Gravity.CENTER);
+                            empty.setPadding(dp(12), dp(30), dp(12), dp(30));
+                            msgList.addView(empty);
+                            return;
+                        }
+                        for (AddressBookClient.ChatMessage m : list) {
+                            LinearLayout wrap = column();
+                            wrap.setGravity(m.fromTech ? Gravity.END : Gravity.START);
+                            TextView bubble = text(m.text, 14, false);
+                            bubble.setTextColor(m.fromTech ? Color.WHITE : INK);
+                            bubble.setBackground(ui.background(m.fromTech ? BLUE : Color.WHITE, 14));
+                            bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
+                            wrap.addView(bubble, ui.size(-2, -2));
+                            msgList.addView(wrap);
+                            ui.gap(msgList, 8);
+                        }
+                        msgScroll.post(() -> msgScroll.fullScroll(View.FOCUS_DOWN));
+                    }
+                    @Override public void onError(String m, boolean unauth) {}
+                });
+        loadMessages.run();
+
+        LinearLayout composer = row();
+        composer.setBackgroundColor(Color.WHITE);
+        composer.setPadding(dp(12), dp(8), dp(12), dp(8));
+        EditText input = field("Escribe un mensaje…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        composer.addView(input, new LinearLayout.LayoutParams(0, dp(44), 1));
+        composer.addView(new View(this), ui.size(8, 1));
+        TextView send = ui.primary("Enviar", () -> {
+            String txt = input.getText().toString().trim();
+            if (txt.isEmpty()) return;
+            input.setText("");
+            addressBookClient.sendChatMessage(device.deviceId, txt, new AddressBookClient.Callback<Boolean>() {
+                @Override public void onSuccess(Boolean ok) { loadMessages.run(); }
+                @Override public void onError(String m, boolean unauth) { toast(m); }
+            });
+        });
+        composer.addView(send, ui.size(78, 44));
+        root.addView(composer, ui.size(-1, 60));
+    }
+
+    private void accountTab() {
+        activeTab = 3;
+        backAction = () -> switchTab(0);
+        updateHomeOrientation();
+        installRoot("account", false);
+        canvas.setBackgroundColor(BACKGROUND);
+
+        LinearLayout header = row();
+        header.setBackgroundColor(Color.WHITE);
+        header.setPadding(dp(18), dp(8), dp(12), dp(6));
+        TextView title = text(L10n.isEnglish() ? "Torobyte Account" : "Mi Cuenta", 22, true);
+        title.setTextColor(TORO_NAVY);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(buildSettingsButton(), ui.size(40, 40));
+        root.addView(header, ui.size(-1, 56));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = column();
+        content.setPadding(dp(16), dp(16), dp(16), dp(24));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // Branded Torobyte Profile Card
+        LinearLayout profileCard = column();
+        profileCard.setPadding(dp(18), dp(18), dp(18), dp(18));
+        GradientDrawable grad = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{TORO_NAVY, BLUE});
+        grad.setCornerRadius(dp(16));
+        profileCard.setBackground(grad);
+
+        LinearLayout profRow = row();
+        ImageView mascot = new ImageView(this);
+        mascot.setImageResource(R.drawable.torobyte_mascot);
+        mascot.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        profRow.addView(mascot, ui.size(54, 54));
+        profRow.addView(new View(this), ui.size(14, 1));
+
+        LinearLayout pInfo = column();
+        AddressBookClient.User u = addressBookClient != null ? addressBookClient.getCurrentUser() : null;
+        if (u != null && addressBookClient.isLoggedIn()) {
+            TextView name = text(u.displayName.isEmpty() ? u.username : u.displayName, 18, true);
+            name.setTextColor(Color.WHITE);
+            pInfo.addView(name);
+            TextView meta = text("@" + u.username + " · " + u.roleLabel(), 12, false);
+            meta.setTextColor(0xFFD6E9FF);
+            pInfo.addView(meta);
+            ui.gap(pInfo, 6);
+            TextView plan = text(u.planLabel(), 12, true);
+            plan.setTextColor(Color.WHITE);
+            plan.setBackground(ui.background(0x33FFFFFF, 8));
+            plan.setPadding(dp(8), dp(3), dp(8), dp(3));
+            pInfo.addView(plan, ui.size(-2, -2));
+        } else {
+            TextView name = text("Torobyte Remoto", 18, true);
+            name.setTextColor(Color.WHITE);
+            pInfo.addView(name);
+            TextView meta = text("Sesión sin cuenta de técnico", 12, false);
+            meta.setTextColor(0xFFD6E9FF);
+            pInfo.addView(meta);
+        }
+        profRow.addView(pInfo, new LinearLayout.LayoutParams(0, -2, 1));
+        profileCard.addView(profRow);
+        content.addView(profileCard);
+        ui.gap(content, 16);
+
+        LinearLayout actionsCard = column();
+        ui.card(actionsCard, 14);
+        if (u != null && addressBookClient.isLoggedIn()) {
+            String qsUrl = "https://" + addressBookClient.getHost() + "/soporte/" + u.username;
+            link(actionsCard, "Enlace de Soporte Rápido", "Copiar", () -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Soporte Rápido", qsUrl));
+                toast("Enlace copiado: " + qsUrl);
+            });
+            ui.divider(actionsCard);
+            link(actionsCard, "Sincronizar equipos ahora", "", () -> {
+                toast("Sincronizando…");
+                addressBookClient.fetchAll(new AddressBookClient.Callback<AddressBookClient.Snapshot>() {
+                    @Override public void onSuccess(AddressBookClient.Snapshot r) {
+                        toast("Equipos sincronizados (" + r.folders.size() + " empresas)");
+                    }
+                    @Override public void onError(String m, boolean unauth) { toast(m); }
+                });
+            });
+            ui.divider(actionsCard);
+        } else {
+            link(actionsCard, "Iniciar sesión de técnico", "2FA", () -> switchTab(1));
+            ui.divider(actionsCard);
+        }
+        link(actionsCard, "Configuración de la app", "", this::settings);
+        ui.divider(actionsCard);
+        link(actionsCard, "Acerca de Torobyte Remoto", applicationVersion(), this::about);
+        if (u != null && addressBookClient.isLoggedIn()) {
+            ui.divider(actionsCard);
+            TextView logout = ui.action("Cerrar sesión", RED, () -> addressBookClient.logout(() -> {
+                toast("Sesión cerrada");
+                accountTab();
+            }));
+            actionsCard.addView(logout, ui.size(-1, 48));
+        }
+        content.addView(actionsCard);
+
+        attachBottomNav(3);
     }
     private void showConnectionMessage(){
         if(pendingConnectionMessage.isEmpty()||!foreground||isFinishing()||isDestroyed())return;
@@ -363,7 +1009,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         connectionDialog.setOnDismissListener(dialog->connectionDialog=null);
         pendingConnectionMessage="";connectionDialog.show();
     }
-    private String id(){String value=remote.getText().toString().trim();return value.matches("[0-9 ]+")?value.replace(" ",""):value;}
+    private String id(){if(remote==null)return "";String value=remote.getText().toString().trim();return value.matches("[0-9 ]+")?value.replace(" ",""):value;}
     static String formatId(String value) {
         String target = value.replace(" ", "");
         return target.matches("[0-9]{1,9}") ? target.replaceAll("(.{3})(?=.)", "$1 ") : value;
@@ -384,15 +1030,26 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             records = filtered;
         }
-        recentCount.setText(L10n.format("{0} 台设备",records.length()));
-        recentFilterButton.setText(recentGroupLabel(recentFilter)+" ▾");
-        recentFilterButton.setContentDescription(L10n.tr("分组")+" · "+recentGroupLabel(recentFilter));
-        recentGrid.removeAllViews();previewCards.clear();
-        if(records.length()==0){
-            TextView empty=text(L10n.tr("该分组暂无近期连接"),14,false);
-            empty.setGravity(Gravity.CENTER);empty.setTextColor(SECONDARY);recentGrid.addView(empty,ui.size(-1,72));
+        if (recentCount != null) recentCount.setText(records.length() + "");
+        if (recentFilterButton != null) {
+            recentFilterButton.setText(recentGroupLabel(recentFilter) + " ▾");
+            recentFilterButton.setContentDescription(L10n.tr("分组") + " · " + recentGroupLabel(recentFilter));
         }
-        for(int i=0;i<records.length();i+=recentColumns){LinearLayout line=row();line.setGravity(Gravity.TOP);recentGrid.addView(line);for(int j=i;j<i+recentColumns;j++){View card=j<records.length()?recentCard(records.optJSONObject(j)):new View(this);LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-2,1);if(j>i)cell.setMarginStart(dp(12));line.addView(card,cell);}ui.gap(recentGrid,12);}
+        recentGrid.removeAllViews();
+        previewCards.clear();
+        if (records.length() == 0) {
+            TextView empty = text(L10n.isEnglish()
+                    ? "Recent connections will appear here."
+                    : "Aquí aparecerán tus últimas conexiones.", 13, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setTextColor(SECONDARY);
+            recentGrid.addView(empty, ui.size(-1, 64));
+            return;
+        }
+        for (int i = 0; i < records.length(); i++) {
+            if (i > 0) ui.divider(recentGrid);
+            recentGrid.addView(recentCard(records.optJSONObject(i)));
+        }
     }
     private String recentGroupLabel(String filter) {
         if (filter == null) return L10n.tr("全部设备");
@@ -432,39 +1089,64 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }).show();
     }
     private View recentCard(JSONObject item){
-        if(item==null)return new View(this);String id=item.optString("id"),platform=item.optString("platform");
-        LinearLayout card=column();ui.card(card,14);FrameLayout preview=new FrameLayout(this){@Override protected void onMeasure(int w,int h){super.onMeasure(w,MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w)*9/16,MeasureSpec.EXACTLY));}};
-        int color=platform.equals("windows")?0xFF316AB7:platform.equals("macos")?0xFF8057B9:platform.equals("linux")?0xFFAE642B:0xFF677587;preview.setBackgroundColor(color);
-        TextView label=text(platform.equals("windows")?"Windows":platform.equals("macos")?"macOS":platform.equals("linux")?"Linux":L10n.tr("远程电脑"),19,true);label.setGravity(Gravity.CENTER);label.setTextColor(Color.WHITE);preview.addView(label,new FrameLayout.LayoutParams(-1,-1));card.addView(preview,ui.size(-1,80));
-        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setVisibility(View.GONE);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        String server=serverKey();Runnable load=()->{if(!image.isAttachedToWindow())return;Object binding=new Object();image.setTag(binding);image.setImageDrawable(null);image.setVisibility(View.GONE);label.setVisibility(View.VISIBLE);
-            previews.load(server,id,bitmap->{if(image.getTag()!=binding||!image.isAttachedToWindow()){if(bitmap!=null)bitmap.recycle();return;}if(bitmap!=null){image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);label.setVisibility(View.GONE);}});};previewCards.add(load);image.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View view){load.run();}public void onViewDetachedFromWindow(View view){image.setTag(null);}});if(image.isAttachedToWindow())load.run();
-        Runnable actions=()->showRecentActions(server,item);
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        GradientDrawable capsule = ui.background(dark ? INK : BACKGROUND, 9);
-        capsule.setStroke(Math.max(1, dp(0.75f)), dark ? 0xFF434348 : LINE);
-        ImageButton more = new ImageButton(this);
-        more.setImageResource(R.drawable.ic_more_horizontal);
-        more.setScaleType(ImageView.ScaleType.CENTER);
-        more.setBackground(new InsetDrawable(capsule, dp(9), dp(13.5f), dp(9), dp(13.5f)));
-        more.setPadding(0, 0, 0, 0);
-        more.setColorFilter(dark ? Color.WHITE : INK);
-        more.setContentDescription(L10n.tr("更多操作"));
-        more.setOnClickListener(v -> actions.run());
-        preview.addView(more, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END));
-        String title=RecentConnections.displayName(item);
-        LinearLayout caption=column();caption.setPadding(dp(9),dp(9),dp(9),dp(9));TextView name=text(title,12,true);name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);caption.addView(name);ui.gap(caption,4);
-        Set<String> groups=RecentConnections.groups(item);
-        if(!groups.isEmpty()){
-            TextView groupNames=text(TextUtils.join(" · ",groups),10,false);groupNames.setTextColor(SECONDARY);
-            groupNames.setSingleLine();groupNames.setEllipsize(TextUtils.TruncateAt.END);caption.addView(groupNames);
+        if (item == null) return new View(this);
+        String id = item.optString("id");
+        String server = serverKey();
+        String title = RecentConnections.displayName(item);
+        boolean online = recentPresence.isOnline(id, android.os.SystemClock.elapsedRealtime());
+        Runnable actions = () -> showRecentActions(server, item);
+
+        LinearLayout r = row();
+        r.setPadding(dp(14), dp(12), dp(8), dp(12));
+        r.setBackgroundColor(Color.WHITE);
+
+        // Rounded monitor avatar with green online dot (TeamViewer screenshot #2 style)
+        FrameLayout avatar = new FrameLayout(this);
+        avatar.setBackground(ui.background(online ? 0xFFE6F6EC : 0xFFF1F5F9, 20));
+        avatar.addView(ui.icon("display", online ? GREEN : SECONDARY),
+                new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        if (online) {
+            View dot = new View(this);
+            GradientDrawable dg = ui.background(GREEN, 5);
+            dg.setStroke(dp(1.5f), Color.WHITE);
+            dot.setBackground(dg);
+            avatar.addView(dot, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.BOTTOM | Gravity.END));
         }
-        LinearLayout details=row();TextView detail=text(id.contains(":") ? id : "ID "+id,10,false);detail.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));detail.setTextColor(SECONDARY);detail.setSingleLine();detail.setEllipsize(TextUtils.TruncateAt.END);details.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
-        if(item.optBoolean("remember")){View key=ui.icon("key",SECONDARY);key.setContentDescription(L10n.tr("已保存密码"));LinearLayout.LayoutParams keySize=ui.size(10,10);keySize.leftMargin=dp(4);details.addView(key,keySize);}
-        boolean online=recentPresence.isOnline(id,android.os.SystemClock.elapsedRealtime());String availability=id.contains(":")?"IP":online?L10n.tr("在线"):L10n.tr("离线");TextView presence=text(availability,10,true);presence.setSingleLine();presence.setTextColor(online?GREEN:SECONDARY);LinearLayout.LayoutParams presenceSize=ui.size(-2,-2);presenceSize.leftMargin=dp(5);details.addView(presence,presenceSize);caption.addView(details);card.addView(caption);
-        card.setContentDescription(L10n.tr("连接 ")+title+"，ID "+id+(item.optBoolean("remember")?L10n.tr("，已保存密码"):"")+"，"+availability);card.setClickable(true);card.setFocusable(true);card.setOnClickListener(v->promptConnection(id));
-        card.setOnLongClickListener(v->{actions.run();return true;});return card;
+        r.addView(avatar, ui.size(38, 38));
+        r.addView(new View(this), ui.size(12, 1));
+
+        LinearLayout info = column();
+        TextView name = text(title, 15, false);
+        name.setTextColor(INK);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(name);
+        TextView detail = text((id.contains(":") ? id : formatId(id)) + (online ? " · En línea" : ""), 11, false);
+        detail.setTextColor(online ? GREEN : SECONDARY);
+        detail.setSingleLine(true);
+        info.addView(detail);
+        r.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+
+        FrameLayout go = new FrameLayout(this);
+        go.addView(ui.icon("swap", BLUE), new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        go.setClickable(true);
+        go.setFocusable(true);
+        go.setOnClickListener(v -> promptConnection(id));
+        r.addView(go, ui.size(38, 38));
+
+        FrameLayout more = new FrameLayout(this);
+        more.addView(ui.icon("dots", SECONDARY), new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        more.setContentDescription(L10n.tr("更多操作"));
+        more.setClickable(true);
+        more.setFocusable(true);
+        more.setOnClickListener(v -> actions.run());
+        r.addView(more, ui.size(34, 38));
+
+        r.setClickable(true);
+        r.setFocusable(true);
+        r.setOnClickListener(v -> promptConnection(id));
+        r.setOnLongClickListener(v -> { actions.run(); return true; });
+        return r;
     }
     private void showRecentActions(String server, JSONObject item) {
         String id = item.optString("id");
@@ -1040,8 +1722,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return true;
     }
     private void addressBook(){
-        LinearLayout content=formPage("addressbook",L10n.isEnglish()?"Devices":"Equipos",()->home(""));
-        new AddressBookPage(this,ui,addressBookClient,this::connectFromAddressBook).renderInto(content);
+        switchTab(1);
     }
     private void connectFromAddressBook(String deviceId,String savedPassword){
         if(session!=null)return;

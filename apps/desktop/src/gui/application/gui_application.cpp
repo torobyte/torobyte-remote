@@ -4425,8 +4425,15 @@ void GuiApplication::Tick() {
 #endif
   }
   // Periodic lightweight agent telemetry & headless command poll (every 25s)
-  if (ui_ && !managed_host_frontend_) {
-    const std::string my_id9 = StripNineDigits(std::string(client_id_));
+  if (ui_ && (!managed_host_frontend_ || DetachedHostFrontend())) {
+    std::string my_id9 = StripNineDigits(std::string(client_id_));
+    if (my_id9.size() != 9) {
+      std::string active_id = settings_.ActiveIdentity();
+      if (auto at = active_id.find('@'); at != std::string::npos) {
+        active_id = active_id.substr(0, at);
+      }
+      my_id9 = StripNineDigits(active_id);
+    }
     const auto now_t = std::chrono::steady_clock::now();
     if (my_id9.size() == 9 &&
         (ui_->last_telemetry_poll == std::chrono::steady_clock::time_point{} ||

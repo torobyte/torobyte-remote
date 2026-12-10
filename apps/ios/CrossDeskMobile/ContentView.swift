@@ -44,10 +44,6 @@ struct ContentView: View {
                     .transition(.opacity)
             } else {
                 TabView {
-                    TorobyteDevicesView(session: session, account: account)
-                        .tabItem {
-                            Label("Equipos", systemImage: "desktopcomputer")
-                        }
                     NavigationStack {
                         ConnectionHomeView(session: session)
                             .navigationTitle("")
@@ -66,10 +62,23 @@ struct ContentView: View {
                     .toolbarBackground(Color(.systemGroupedBackground), for: .navigationBar)
                     .toolbarBackground(.visible, for: .navigationBar)
                     .tabItem {
-                        Label("Conexión rápida", systemImage: "link")
+                        Label("Conectar", systemImage: "arrow.left.arrow.right")
                     }
+
+                    TorobyteDevicesView(session: session, account: account)
+                        .tabItem {
+                            Label("Dispositivos", systemImage: "desktopcomputer")
+                        }
+
+                    TorobyteAccountTabView(account: account)
+                        .tabItem {
+                            Label("Cuenta", systemImage: "square.grid.2x2")
+                        }
                 }
                 .tint(Color(red: 0.01, green: 0.52, blue: 0.78))
+                .toolbarBackground(Color(red: 0.04, green: 0.12, blue: 0.27), for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
                 .transition(.opacity)
             }
         }

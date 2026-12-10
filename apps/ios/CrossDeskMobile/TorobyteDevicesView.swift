@@ -443,3 +443,76 @@ struct TorobyteDevicesView: View {
         }
     }
 }
+
+struct TorobyteAccountTabView: View {
+    @ObservedObject var account: TorobyteAccountStore
+    @State private var copiedLink = false
+
+    private let brandBlue = Color(red: 0.01, green: 0.52, blue: 0.78)
+    private let brandNavy = Color(red: 0.04, green: 0.12, blue: 0.27)
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        Image("TorobyteIcon")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let u = account.user, account.isLoggedIn {
+                                Text(u.displayName.isEmpty ? u.username : u.displayName)
+                                    .font(.headline)
+                                Text("@\(u.username) · \(u.roleDisplayName)")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                                Text("Plan \(u.planName)")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(brandBlue.opacity(0.15), in: Capsule())
+                                    .foregroundStyle(brandBlue)
+                            } else {
+                                Text("Torobyte Remoto")
+                                    .font(.headline)
+                                    .foregroundStyle(brandNavy)
+                                Text("Inicia sesión en la pestaña Dispositivos")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.secondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                if let u = account.user, account.isLoggedIn {
+                    Section("Soporte Rápido") {
+                        Button {
+                            let url = "https://remoto.torobyte.com/soporte/\(u.username)"
+                            UIPasteboard.general.string = url
+                            copiedLink = true
+                        } label: {
+                            Label(copiedLink ? "Enlace copiado ✓" : "Copiar enlace de Soporte Rápido",
+                                  systemImage: "doc.on.doc")
+                        }
+                        Button {
+                            Task { await account.refreshAddressBook() }
+                        } label: {
+                            Label("Sincronizar equipos ahora", systemImage: "arrow.clockwise")
+                        }
+                    }
+
+                    Section {
+                        Button("Cerrar sesión", role: .destructive) {
+                            account.logout()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Mi Cuenta")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}

@@ -9,8 +9,9 @@ import android.widget.*;
 
 /** Shared visual tokens matching the SwiftUI mobile screens. Values are in dp/sp. */
 final class MobileUi {
-    static final int BACKGROUND=0xFFF2F2F7, INK=0xFF1C1C1E, SECONDARY=0xFF737378,
-            LINE=0xFFE2E2E7, BLUE=0xFF2E7ADB, RED=0xFFFF3B30, GREEN=0xFF248A3D;
+    static final int BACKGROUND=0xFFF4F6FA, INK=0xFF0F1E3C, SECONDARY=0xFF64748B,
+            LINE=0xFFE2E8F0, BLUE=0xFF0284C7, RED=0xFFDC2626, GREEN=0xFF16A34A,
+            TORO_NAVY=0xFF0A1F44, TORO_SOFT_BLUE=0xFFEBF5FF, TORO_AMBER=0xFFE88628;
     // Match the iOS 26 Form sections and segmented Picker dimensions.
     static final int SETTINGS_CARD_RADIUS=26, SEGMENT_HEIGHT=32, SEGMENT_INSET=2;
     final Context context;
@@ -178,6 +179,46 @@ final class MobileUi {
                     hiddenEye.cubicTo(7,20,13,21,18,17);
                     hiddenEye.moveTo(10,10);hiddenEye.cubicTo(8,13,11,16,14,14);
                     c.drawPath(hiddenEye,paint);path(c,3,3,21,21);break;
+                case "swap":
+                    path(c,4,9,19,9);path(c,15,5,19,9,15,13);
+                    path(c,20,15,5,15);path(c,9,11,5,15,9,19);break;
+                case "devices":
+                    c.drawRoundRect(2,4,17,15,2,2,paint);
+                    path(c,9.5f,15,9.5f,19);path(c,6,19,13,19);
+                    c.drawRoundRect(15,10,22,20,1.5f,1.5f,paint);break;
+                case "chat":
+                    c.drawRoundRect(3,4,21,17,4,4,paint);
+                    path(c,7,17,6,21,11,17);
+                    path(c,8,9.5f,16,9.5f);path(c,8,13,13,13);break;
+                case "apps":
+                    c.drawRoundRect(3,3,10,10,2,2,paint);
+                    c.drawRoundRect(14,3,21,10,2,2,paint);
+                    c.drawRoundRect(3,14,10,21,2,2,paint);
+                    c.drawRoundRect(14,14,21,21,2,2,paint);break;
+                case "search":
+                    c.drawCircle(10.5f,10.5f,6.5f,paint);path(c,15.5f,15.5f,20.5f,20.5f);break;
+                case "plus":
+                    path(c,12,5,12,19);path(c,5,12,19,12);break;
+                case "dots":
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawCircle(12,6,1.6f,paint);c.drawCircle(12,12,1.6f,paint);c.drawCircle(12,18,1.6f,paint);break;
+                case "star":
+                case "star_filled":
+                    Path star=new Path();
+                    for(int i=0;i<10;i++){
+                        double a=Math.toRadians(i*36-90);
+                        float r=(i%2==0)?9f:4f;
+                        float sx=12+r*(float)Math.cos(a),sy=12+r*(float)Math.sin(a);
+                        if(i==0)star.moveTo(sx,sy);else star.lineTo(sx,sy);
+                    }
+                    star.close();
+                    if(name.equals("star_filled"))paint.setStyle(Paint.Style.FILL);
+                    c.drawPath(star,paint);break;
+                case "chevron_up":path(c,6,15,12,9,18,15);break;
+                case "chevron_down":path(c,6,9,12,15,18,9);break;
+                case "user":
+                    c.drawCircle(12,8,4,paint);
+                    c.drawArc(4,14,20,25,180,180,false,paint);break;
                 default:c.drawCircle(12,12,9,paint);path(c,12,10,12,17);c.drawPoint(12,6,paint);
             }c.restore();
         }
