@@ -124,6 +124,10 @@ class ConfigCenter {
   int SetCallBgMode(int mode);
   int SetCallBgImagePath(const std::string& path);
   int SetDefaultLocalPrinter(const std::string& printer_name);
+  int SetExitLockPasswordHash(const std::string& hash);
+  std::string GetExitLockPasswordHash() const;
+  bool IsExitLockEnabled() const { return !GetExitLockPasswordHash().empty(); }
+  static std::string HashExitLockPassword(const std::string& password);
   int SetAutoRecordSessions(bool enable);
   int SetAutostartBootstrapApplied(bool applied);
   bool IsFavoriteDeviceId(const std::string& device_id) const;
@@ -280,6 +284,7 @@ class ConfigCenter {
   std::atomic<int> call_bg_mode_{0};
   std::string call_bg_image_path_;
   std::string default_local_printer_;
+  std::string exit_lock_password_hash_;
   std::atomic<bool> auto_record_sessions_{false};
   std::atomic<bool> autostart_bootstrap_applied_{false};
   mutable std::mutex favorites_mutex_;

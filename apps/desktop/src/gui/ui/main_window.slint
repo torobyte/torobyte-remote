@@ -1163,6 +1163,15 @@ export component MainWindow inherits Window {
     in-out property <int> privacy-mode-index: 0;
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: false;
+    in-out property <bool> exit-lock-enabled: false;
+    in-out property <string> exit-lock-draft: "";
+    in-out property <string> exit-lock-status: "";
+    in-out property <bool> exit-lock-prompt-open: false;
+    in-out property <string> exit-lock-prompt-input: "";
+    in-out property <string> exit-lock-prompt-error: "";
+    callback set-exit-lock-password(string);
+    callback disable-exit-lock(string);
+    callback confirm-exit-lock-quit(string);
     in-out property <bool> trusted-devices-only: false;
     in-out property <bool> trusted-devices-open: false;
     in property <[TrustedDeviceEntry]> trusted-devices;
@@ -2897,13 +2906,75 @@ export component MainWindow inherits Window {
                                 }
                                 if root.macos-uninstall-available: SettingsRow {
                                     label: root.is-english ? "Uninstall & reset settings" : "Desinstalar y borrar configuración";
-                                    divider: false; label-reserve: 200px;
+                                    divider: true; label-reserve: 200px;
                                     SettingsButton {
                                         x: parent.width - 174px; y: (parent.height - self.height) / 2;
                                         width: 160px; height: 28px;
                                         primary: false;
                                         text: root.is-english ? "Uninstall..." : "Desinstalar...";
                                         clicked => { root.uninstall-macos-app(); }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 118px;
+                                    background: transparent;
+                                    VerticalLayout {
+                                        padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: root.is-english
+                                                    ? "Exit protection password (auto-restarts if force-closed)"
+                                                    : "Protección contra cierre con clave (reinicio automático si se fuerza el cierre)";
+                                                font-size: 12.5px; font-weight: 600; color: WorkbenchStyle.text;
+                                                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                            }
+                                            Rectangle {
+                                                width: 88px; height: 22px; border-radius: 11px;
+                                                background: root.exit-lock-enabled ? #16a34a22 : #64748b22;
+                                                Text {
+                                                    width: parent.width; height: parent.height;
+                                                    text: root.exit-lock-enabled
+                                                        ? (root.is-english ? "Active" : "Activa")
+                                                        : (root.is-english ? "Inactive" : "Inactiva");
+                                                    font-size: 11px; font-weight: 700;
+                                                    color: root.exit-lock-enabled ? #16a34a : WorkbenchStyle.muted-text;
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px; height: 32px;
+                                            RoundedLineEdit {
+                                                horizontal-stretch: 1; height: 30px;
+                                                input-type: password;
+                                                surrounding-background: WorkbenchStyle.canvas;
+                                                normal-outline-color: UiSurface.edge;
+                                                placeholder-text: root.exit-lock-enabled
+                                                    ? (root.is-english ? "Enter current password to disable..." : "Ingresa la clave actual para desactivar...")
+                                                    : (root.is-english ? "Set exit password (min 4 chars)..." : "Define clave de cierre (mín. 4 caracteres)...");
+                                                text <=> root.exit-lock-draft;
+                                            }
+                                            SettingsButton {
+                                                width: 160px; height: 30px;
+                                                primary: !root.exit-lock-enabled;
+                                                text: root.exit-lock-enabled
+                                                    ? (root.is-english ? "Disable protection" : "Desactivar protección")
+                                                    : (root.is-english ? "Enable protection" : "Activar protección");
+                                                clicked => {
+                                                    if root.exit-lock-enabled {
+                                                        root.disable-exit-lock(root.exit-lock-draft);
+                                                    } else {
+                                                        root.set-exit-lock-password(root.exit-lock-draft);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if root.exit-lock-status != "": Text {
+                                            text: root.exit-lock-status;
+                                            font-size: 11.5px; color: #0284c7; overflow: elide;
+                                        }
                                     }
                                 }
                             }
@@ -5566,6 +5637,63 @@ export component MainWindow inherits Window {
             SettingsButton {
                 x: parent.width - 116px; y: parent.height - 48px; width: 92px; primary: true;
                 text: UiStrings.ok; clicked => { root.autostart-guide-open = false; }
+            }
+        }
+    }
+
+    if root.exit-lock-prompt-open: Rectangle {
+        background: #0b1322aa;
+        z: 95;
+        TouchArea { clicked => { focus-sink.focus(); } }
+        DialogSurface {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width - 32px, 390px);
+            height: root.exit-lock-prompt-error == "" ? 204px : 230px;
+            border-radius: UiRadius.surface; outline-color: UiSurface.edge; background: WorkbenchStyle.canvas;
+            TouchArea { clicked => { focus-sink.focus(); } }
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                Text {
+                    text: root.is-english ? "Exit Password Required" : "Contraseña requerida para salir";
+                    font-size: 16px; font-weight: 700; color: WorkbenchStyle.text;
+                }
+                Text {
+                    text: root.is-english
+                        ? "Enter the administrator exit password to close Torobyte Remote."
+                        : "Ingresa la contraseña de protección para cerrar Torobyte Remoto.";
+                    font-size: 12.5px; color: WorkbenchStyle.muted-text; wrap: word-wrap;
+                }
+                RoundedLineEdit {
+                    height: 34px;
+                    input-type: password;
+                    surrounding-background: WorkbenchStyle.canvas;
+                    normal-outline-color: UiSurface.edge;
+                    placeholder-text: root.is-english ? "Exit password..." : "Contraseña de salida...";
+                    text <=> root.exit-lock-prompt-input;
+                    accepted => { root.confirm-exit-lock-quit(root.exit-lock-prompt-input); }
+                }
+                if root.exit-lock-prompt-error != "": Text {
+                    text: root.exit-lock-prompt-error;
+                    font-size: 12px; font-weight: 600; color: #ef4444;
+                }
+                HorizontalLayout {
+                    spacing: 10px; alignment: end;
+                    SecondaryButton {
+                        width: 100px; height: 32px;
+                        text: root.is-english ? "Cancel" : "Cancelar";
+                        clicked => {
+                            root.exit-lock-prompt-open = false;
+                            root.exit-lock-prompt-input = "";
+                            root.exit-lock-prompt-error = "";
+                        }
+                    }
+                    PrimaryButton {
+                        width: 140px; height: 32px;
+                        text: root.is-english ? "Confirm exit" : "Confirmar salida";
+                        clicked => { root.confirm-exit-lock-quit(root.exit-lock-prompt-input); }
+                    }
+                }
             }
         }
     }

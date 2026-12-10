@@ -1,5 +1,6 @@
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
+#include "app/exit_lock_watchdog.h"
 
 #include <SDL3/SDL.h>
 #include <display_stream_id.h>
@@ -2227,8 +2228,21 @@ void GuiApplication::InitializeSystemTray() {
     ui_->main->set_settings_open(true);
   };
   auto exit_app = [this] {
+    if (config_center_ && config_center_->IsExitLockEnabled()) {
+      ShowMainWindow();
+      if (ui_) {
+        ui_->main->set_exit_lock_prompt_input("");
+        ui_->main->set_exit_lock_prompt_error("");
+        ui_->main->set_exit_lock_prompt_open(true);
+      }
+      return;
+    }
+    exit_lock::MarkAuthorizedExit();
     exit_ = true;
   };
+  if (config_center_ && config_center_->IsExitLockEnabled()) {
+    exit_lock::EnsureWatchdogSpawned();
+  }
 #if TOROBYTE_HOST_ONLY
   constexpr const char* kTrayTooltip = "Torobyte Remote Host";
 #if _WIN32
@@ -2615,6 +2629,51 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (main->get_gallery_mode()) CloseGalleryWindow();
     else MinimizeMainWindowToTray();
     main->hide();
+  });
+  main->set_exit_lock_enabled(config_center_ && config_center_->IsExitLockEnabled());
+  main->on_set_exit_lock_password([this, main](slint::SharedString pw) {
+    const std::string raw(pw);
+    if (raw.size() < 4 || raw.size() > 64) {
+      main->set_exit_lock_status("La clave debe tener entre 4 y 64 caracteres.");
+      return;
+    }
+    if (!config_center_) return;
+    const std::string hash = ConfigCenter::HashExitLockPassword(raw);
+    if (config_center_->SetExitLockPasswordHash(hash) == 0) {
+      main->set_exit_lock_enabled(true);
+      main->set_exit_lock_draft("");
+      main->set_exit_lock_status("Protección activada: se pedirá esta clave al salir y se reiniciará si se fuerza el cierre.");
+      exit_lock::EnsureWatchdogSpawned();
+    } else {
+      main->set_exit_lock_status("No se pudo guardar la clave de protección.");
+    }
+  });
+  main->on_disable_exit_lock([this, main](slint::SharedString pw) {
+    if (!config_center_) return;
+    const std::string candidate = ConfigCenter::HashExitLockPassword(std::string(pw));
+    if (candidate.empty() || candidate != config_center_->GetExitLockPasswordHash()) {
+      main->set_exit_lock_status("Contraseña actual incorrecta.");
+      return;
+    }
+    if (config_center_->SetExitLockPasswordHash("") == 0) {
+      exit_lock::MarkAuthorizedExit();
+      main->set_exit_lock_enabled(false);
+      main->set_exit_lock_draft("");
+      main->set_exit_lock_status("Protección contra cierre desactivada.");
+    }
+  });
+  main->on_confirm_exit_lock_quit([this, main](slint::SharedString pw) {
+    if (!config_center_) return;
+    const std::string candidate = ConfigCenter::HashExitLockPassword(std::string(pw));
+    if (candidate.empty() || candidate != config_center_->GetExitLockPasswordHash()) {
+      main->set_exit_lock_prompt_error("Contraseña incorrecta.");
+      return;
+    }
+    main->set_exit_lock_prompt_open(false);
+    main->set_exit_lock_prompt_input("");
+    main->set_exit_lock_prompt_error("");
+    exit_lock::MarkAuthorizedExit();
+    exit_ = true;
   });
   main->on_copy_local_id([this] {
     if (!SDL_SetClipboardText(client_id_)) {
@@ -4399,7 +4458,10 @@ void GuiApplication::Tick() {
 #if _WIN32
   if (ui_) {
     ui_->session_end.Start();  // Retry a transient native-window creation failure.
-    if (ui_->session_end.Ending()) exit_ = true;
+    if (ui_->session_end.Ending()) {
+      exit_lock::MarkAuthorizedExit();
+      exit_ = true;
+    }
   }
 #endif
   if (exit_) {
@@ -4624,7 +4686,17 @@ void GuiApplication::Tick() {
   while (SDL_PollEvent(&event)) {
 #endif
     if (event.type == SDL_EVENT_QUIT) {
-      exit_ = true;
+      if (config_center_ && config_center_->IsExitLockEnabled()) {
+        ShowMainWindow();
+        if (ui_) {
+          ui_->main->set_exit_lock_prompt_input("");
+          ui_->main->set_exit_lock_prompt_error("");
+          ui_->main->set_exit_lock_prompt_open(true);
+        }
+      } else {
+        exit_lock::MarkAuthorizedExit();
+        exit_ = true;
+      }
 #ifndef __OHOS__
     } else if (event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) {
       HandleMicrophoneDeviceRemoved(event.adevice.which);
@@ -4807,6 +4879,7 @@ void GuiApplication::PollUpdateCheck() {
       startup_confirmed = true;
     }
     if (updater_->Poll()) {
+      exit_lock::MarkAuthorizedExit();
       exit_ = true;
       return;
     }
@@ -8360,35 +8433,17 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
 #if defined(__APPLE__)
   auto* metal = dynamic_cast<MacMetalVideoRenderer*>(view.renderer.get());
   const bool native_tabs = metal && metal->IsAttached();
-  const auto& strings = stream->global<ui::StreamStrings>();
-  const auto open_label = strings.get_open_display_window();
-  const auto open_help = can_open ? strings.get_display_window_quality_hint() : stream->get_display_window_tooltip();
-  if (native_tabs &&
-      (stream->get_native_display_tabs() != native_tabs || view.titlebar_labels != tab_labels ||
-       view.titlebar_full_names != displays ||
-       view.titlebar_open_label != open_label ||
-       view.titlebar_open_help != open_help || view.titlebar_can_open != can_open)) {
-    view.titlebar_labels = tab_labels;
-    view.titlebar_full_names = displays;
-    view.titlebar_selection = selected;
-    view.titlebar_open_label = open_label;
-    view.titlebar_open_help = open_help;
-    view.titlebar_can_open = can_open;
-    metal->SetDisplayTabs(std::vector<std::string>(tab_labels.begin(), tab_labels.end()),
-        std::vector<std::string>(displays.begin(), displays.end()),
-        selected, can_open, std::string(open_label), std::string(open_help),
-        [weak = slint::ComponentWeakHandle(stream)](int index, bool open) {
-          if (auto window = weak.lock()) (*window)->invoke_activate_display_tab(index, open);
-        });
-  } else if (native_tabs && view.titlebar_selection != selected) {
-    view.titlebar_selection = selected;
-    metal->SetSelectedDisplayTab(selected);
+  if (native_tabs && (!view.titlebar_labels.empty() || !stream->get_native_display_tabs())) {
+    // Displays now live inside the unified Torobyte top toolbar; keep the native
+    // macOS titlebar clean without duplicate "Pantalla N" tabs.
+    view.titlebar_labels.clear();
+    view.titlebar_full_names.clear();
+    view.titlebar_selection = 0;
+    metal->SetDisplayTabs({}, {}, 0, false, "", "", nullptr);
   }
-  const auto hover = native_tabs && view.Visible() && !stream->get_fullscreen_transitioning()
-      ? metal->HoveredDisplayTab() : MacMetalVideoRenderer::DisplayTabHover{};
-  stream->set_native_display_hint_x(hover.x);
-  stream->set_native_display_hint_y(hover.y);
-  stream->set_native_display_hint_label(hover.label_index);
+  stream->set_native_display_hint_x(0);
+  stream->set_native_display_hint_y(0);
+  stream->set_native_display_hint_label(-1);
   stream->set_native_display_tabs(native_tabs);
 #endif
   ui::UpdateModelRows(*view.display_model, std::move(displays));

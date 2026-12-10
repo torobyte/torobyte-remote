@@ -30,6 +30,7 @@
 #include "shared_identity.h"
 #endif
 
+#include "app/exit_lock_watchdog.h"
 #include "config_center.h"
 #include "path_manager.h"
 #include "platform/autostart_backend.h"
@@ -390,6 +391,9 @@ int main(int argc, char* argv[]) {
     return crossdesk::RunWindowsPrivacyDisplayGuard(argc, argv);
   }
 #endif
+  if (argc == 3 && std::strcmp(argv[1], "--exit-watchdog") == 0) {
+    return crossdesk::exit_lock::RunWatchdogLoop(std::strtoll(argv[2], nullptr, 10));
+  }
 #ifdef __APPLE__
   if (argc == 2 && std::strcmp(argv[1], "--mac-privacy-display-guard") == 0) {
     crossdesk::PathManager paths("CrossDesk");
