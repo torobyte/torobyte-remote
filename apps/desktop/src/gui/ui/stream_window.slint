@@ -1663,10 +1663,10 @@ export component StreamWindow inherits Window {
                     clicked => { root.close-control-menus(); root.toggle-fullscreen(); }
                 }
 
-                // Live session duration clock pill
+                // Live session duration clock pill (fixed width up to 48:59:59 so menu never shifts)
                 if root.session-duration-text != "": Rectangle {
                     y: (parent.height - self.height) / 2;
-                    width: dur-pill-row.preferred-width + 14px;
+                    width: 100px;
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
@@ -1674,19 +1674,27 @@ export component StreamWindow inherits Window {
                     border-width: 1px;
                     border-color: #22c55e66;
                     dur-pill-row := HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px; spacing: 5px; alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                        padding-left: 8px; padding-right: 8px; spacing: 5px; alignment: center;
                         Rectangle {
-                            width: 7px; height: 7px; y: (parent.height - self.height) / 2;
-                            border-radius: 4px; background: #22c55e;
+                            width: 6px; height: 6px; y: (parent.height - self.height) / 2;
+                            horizontal-stretch: 0;
+                            border-radius: 3px; background: #22c55e;
                         }
                         Text {
+                            width: 11px;
+                            horizontal-stretch: 0;
                             text: FontAwesomeIcons.clock;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: #7dd3fc; vertical-alignment: center;
+                            color: #7dd3fc; vertical-alignment: center; horizontal-alignment: center;
                         }
                         Text {
+                            width: 58px;
+                            horizontal-stretch: 0;
                             text: root.session-duration-text;
-                            color: white; font-size: 11px; font-weight: 700; vertical-alignment: center;
+                            color: white; font-size: 11px; font-weight: 700;
+                            vertical-alignment: center; horizontal-alignment: center;
                         }
                     }
                 }

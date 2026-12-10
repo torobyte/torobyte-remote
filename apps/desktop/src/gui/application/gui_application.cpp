@@ -1427,6 +1427,7 @@ struct GuiApplication::SlintUi {
   std::vector<std::string> call_mic_names;
   std::vector<std::string> call_speaker_names;
   std::vector<std::string> call_cam_names;
+  std::vector<std::string> local_printer_names;
   SupportCallManager settings_cam_preview;
   uint64_t settings_preview_cam_seq = 0;
   std::string settings_preview_last_cam;
@@ -2357,6 +2358,26 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
           UiText(saved_bg.empty() ? std::string()
                                   : std::filesystem::path(saved_bg).filename().string()));
     }
+    if (ui_) {
+      const auto printers = RemotePrintManager::ListLocalPrinters();
+      const std::string saved_printer = config_center_->GetDefaultLocalPrinter();
+      std::vector<slint::SharedString> printer_labels;
+      printer_labels.push_back(UiText(
+          eng ? "System default printer" : "Impresora predeterminada del sistema"));
+      printer_labels.push_back(UiText(
+          eng ? "Open preview / print dialog" : "Abrir vista previa / diálogo"));
+      int printer_idx = (saved_printer == "__preview__") ? 1 : 0;
+      ui_->local_printer_names = printers;
+      for (size_t i = 0; i < printers.size(); ++i) {
+        printer_labels.push_back(UiText(printers[i]));
+        if (!saved_printer.empty() && saved_printer == printers[i]) {
+          printer_idx = static_cast<int>(i) + 2;
+        }
+      }
+      main->set_local_printer_options(
+          std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(printer_labels)));
+      main->set_local_printer_index(printer_idx);
+    }
   }
   main->set_local_remote_printer_installed(RemotePrintManager::IsVirtualPrinterInstalled());
 #ifdef _WIN32
@@ -2687,6 +2708,59 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         cur_cam.empty() ? config_center_->GetCallCameraDevice() : cur_cam,
         "Default camera", "Cámara predeterminada", ui_->call_cam_names, cam_idx));
     main->set_call_cam_index(cam_idx);
+  });
+  main->on_refresh_local_printers([this, main] {
+    if (!ui_ || !config_center_) return;
+    const bool eng = localization_language_index_ == 1;
+    const auto printers = RemotePrintManager::ListLocalPrinters();
+    const std::string saved_printer = config_center_->GetDefaultLocalPrinter();
+    std::vector<slint::SharedString> labels;
+    labels.push_back(UiText(
+        eng ? "System default printer" : "Impresora predeterminada del sistema"));
+    labels.push_back(UiText(
+        eng ? "Open preview / print dialog" : "Abrir vista previa / diálogo"));
+    int printer_idx = (saved_printer == "__preview__") ? 1 : 0;
+    ui_->local_printer_names = printers;
+    for (size_t i = 0; i < printers.size(); ++i) {
+      labels.push_back(UiText(printers[i]));
+      if (!saved_printer.empty() && saved_printer == printers[i]) {
+        printer_idx = static_cast<int>(i) + 2;
+      }
+    }
+    main->set_local_printer_options(
+        std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(labels)));
+    main->set_local_printer_index(printer_idx);
+    main->set_local_remote_printer_installed(RemotePrintManager::IsVirtualPrinterInstalled());
+  });
+  main->on_select_local_printer([this, main](int index) {
+    if (!ui_ || !config_center_) return;
+    std::string chosen;
+    if (index == 1) {
+      chosen = "__preview__";
+    } else if (index >= 2 &&
+               static_cast<size_t>(index - 2) < ui_->local_printer_names.size()) {
+      chosen = ui_->local_printer_names[static_cast<size_t>(index - 2)];
+    }
+    config_center_->SetDefaultLocalPrinter(chosen);
+    main->set_local_printer_index(index >= 0 ? index : 0);
+    // Sync all open remote stream top bars immediately.
+    for (auto& [_, sv] : ui_->streams) {
+      if (!sv.session) continue;
+      int stream_idx = (chosen == "__preview__") ? 1 : 0;
+      {
+        std::lock_guard lock(sv.session->remote_print_mutex_);
+        if (!chosen.empty() && chosen != "__preview__") {
+          for (size_t i = 0; i < sv.session->remote_print_printers_.size(); ++i) {
+            if (sv.session->remote_print_printers_[i] == chosen) {
+              stream_idx = static_cast<int>(i) + 2;
+              break;
+            }
+          }
+        }
+        sv.session->remote_print_target_index_ = stream_idx;
+      }
+      sv.window->set_remote_print_target_index(stream_idx);
+    }
   });
   main->on_toggle_call_preview([this, main] {
     if (!ui_) return;
@@ -3527,18 +3601,22 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   const auto populate_printers = [this, &view]() {
     const bool english = localization_language_index_ == 1;
     const auto printers = RemotePrintManager::ListLocalPrinters();
+    const std::string saved_printer =
+        config_center_ ? config_center_->GetDefaultLocalPrinter() : std::string();
     std::vector<slint::SharedString> labels;
     labels.push_back(UiText(english ? "Default printer" : "Impresora predeterminada"));
     labels.push_back(UiText(english ? "Open preview / print dialog" : "Abrir vista previa / diálogo"));
-    for (const auto& name : printers) labels.push_back(UiText(name));
-    int current_index = 0;
+    int current_index = (saved_printer == "__preview__") ? 1 : 0;
+    for (size_t i = 0; i < printers.size(); ++i) {
+      labels.push_back(UiText(printers[i]));
+      if (!saved_printer.empty() && saved_printer == printers[i]) {
+        current_index = static_cast<int>(i) + 2;
+      }
+    }
     {
       std::lock_guard lock(view.session->remote_print_mutex_);
       view.session->remote_print_printers_ = printers;
-      if (view.session->remote_print_target_index_ >= static_cast<int>(labels.size())) {
-        view.session->remote_print_target_index_ = 0;
-      }
-      current_index = view.session->remote_print_target_index_;
+      view.session->remote_print_target_index_ = current_index;
     }
     view.window->set_remote_print_targets(
         std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(labels)));
@@ -3551,9 +3629,52 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_toggle_remote_print([&view](bool enabled) {
     view.session->remote_print_enabled_.store(enabled);
   });
-  stream->on_select_remote_print_target([&view](int index) {
-    std::lock_guard lock(view.session->remote_print_mutex_);
-    view.session->remote_print_target_index_ = index >= 0 ? index : 0;
+  stream->on_select_remote_print_target([this, &view](int index) {
+    const int safe_idx = index >= 0 ? index : 0;
+    std::string chosen;
+    {
+      std::lock_guard lock(view.session->remote_print_mutex_);
+      view.session->remote_print_target_index_ = safe_idx;
+      if (safe_idx == 1) {
+        chosen = "__preview__";
+      } else if (safe_idx >= 2 &&
+                 static_cast<size_t>(safe_idx - 2) < view.session->remote_print_printers_.size()) {
+        chosen = view.session->remote_print_printers_[static_cast<size_t>(safe_idx - 2)];
+      }
+    }
+    if (config_center_) {
+      config_center_->SetDefaultLocalPrinter(chosen);
+    }
+    // Keep Settings and any other open stream windows in sync with the new default.
+    if (ui_) {
+      int main_idx = (chosen == "__preview__") ? 1 : 0;
+      if (!chosen.empty() && chosen != "__preview__") {
+        for (size_t i = 0; i < ui_->local_printer_names.size(); ++i) {
+          if (ui_->local_printer_names[i] == chosen) {
+            main_idx = static_cast<int>(i) + 2;
+            break;
+          }
+        }
+      }
+      ui_->main->set_local_printer_index(main_idx);
+      for (auto& [_, sv] : ui_->streams) {
+        if (!sv.session || sv.session == view.session) continue;
+        int other_idx = (chosen == "__preview__") ? 1 : 0;
+        {
+          std::lock_guard lock(sv.session->remote_print_mutex_);
+          if (!chosen.empty() && chosen != "__preview__") {
+            for (size_t i = 0; i < sv.session->remote_print_printers_.size(); ++i) {
+              if (sv.session->remote_print_printers_[i] == chosen) {
+                other_idx = static_cast<int>(i) + 2;
+                break;
+              }
+            }
+          }
+          sv.session->remote_print_target_index_ = other_idx;
+        }
+        sv.window->set_remote_print_target_index(other_idx);
+      }
+    }
   });
   stream->on_refresh_remote_printers([this, &view, populate_printers] {
     populate_printers();
@@ -9875,6 +9996,15 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     for (auto& [_, sv] : ui_->streams) {
       if (sv.session) sv.session->support_call_.SetPreferredDevices(mic_dev, spk_dev, cam_dev);
     }
+    const int prn_idx = main->get_local_printer_index();
+    std::string chosen_printer;
+    if (prn_idx == 1) {
+      chosen_printer = "__preview__";
+    } else if (prn_idx >= 2 &&
+               static_cast<size_t>(prn_idx - 2) < ui_->local_printer_names.size()) {
+      chosen_printer = ui_->local_printer_names[static_cast<size_t>(prn_idx - 2)];
+    }
+    config_center_->SetDefaultLocalPrinter(chosen_printer);
   }
   if (ui_) {
     ui_->theme_initialized = false;  // Re-apply theme immediately on next tick.

@@ -331,6 +331,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void attachBottomNav(int selected) {
         LinearLayout bar = row();
         bar.setBackgroundColor(TORO_NAVY);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(6), dp(4), dp(6));
 
         String[] icons = {"swap", "devices", "chat", "apps"};
@@ -345,7 +346,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             boolean active = (i == selected);
             LinearLayout item = column();
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+            item.setPadding(dp(2), dp(2), dp(2), dp(2));
 
             FrameLayout iconBox = new FrameLayout(this);
             if (active) {
@@ -353,21 +354,27 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             iconBox.addView(ui.icon(icons[i], active ? Color.WHITE : 0xFFA6C0E4),
                     new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-            item.addView(iconBox, ui.size(34, 28));
-            ui.gap(item, 3);
+            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(42), dp(28));
+            iconParams.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(iconBox, iconParams);
+            ui.gap(item, 4);
 
             TextView lbl = text(labels[i], 11, active);
             lbl.setTextColor(active ? Color.WHITE : 0xFFA6C0E4);
+            lbl.setGravity(Gravity.CENTER);
             lbl.setSingleLine(true);
             lbl.setEllipsize(TextUtils.TruncateAt.END);
-            item.addView(lbl);
+            LinearLayout.LayoutParams lblParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lblParams.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(lbl, lblParams);
 
             item.setClickable(true);
             item.setFocusable(true);
             item.setOnClickListener(v -> {
                 if (activeTab != tabIndex) switchTab(tabIndex);
             });
-            bar.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
+            bar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
         root.addView(bar, ui.size(-1, 64));
     }

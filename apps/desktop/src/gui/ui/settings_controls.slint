@@ -123,18 +123,38 @@ export component SettingsSelect inherits CompactComboBox {
     height: 28px;
 }
 
-export component SettingsGroup inherits Rectangle {
+export component SettingsGroup inherits VerticalLayout {
     in property <string> title;
+    in property <string> subtitle: "";
     in property <int> rows: 1;
-    height: 24px + root.rows * 36px;
-    Text {
-        x: 2px; y: 0px; width: parent.width - 4px; height: 18px; text: root.title;
-        font-size: 11px; font-weight: 600; color: WorkbenchStyle.muted; vertical-alignment: center;
+    spacing: 6px;
+    padding: 0px;
+    if root.title != "": VerticalLayout {
+        padding-left: 2px;
+        padding-right: 2px;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-size: 12px;
+            font-weight: 700;
+            color: WorkbenchStyle.text;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: 11px;
+            color: WorkbenchStyle.muted-text;
+            wrap: word-wrap;
+        }
     }
     FlatSurface {
-        y: 24px; width: parent.width; height: parent.height - self.y;
-        background: WorkbenchStyle.surface; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
-        VerticalLayout { padding: 0px; spacing: 0px; @children }
+        background: WorkbenchStyle.surface;
+        border-radius: 12px;
+        outline-color: UiSurface.edge;
+        VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+            @children
+        }
     }
 }
 
@@ -142,15 +162,15 @@ export component SettingsRow inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> divider: true;
-    in property <length> label-reserve: 128px;
-    height: 36px;
+    in property <length> label-reserve: 140px;
+    height: 42px;
     Text {
-        x: 12px; width: parent.width - root.label-reserve; height: parent.height;
+        x: 14px; width: parent.width - root.label-reserve - 14px; height: parent.height;
         text: root.label; color: root.enabled ? WorkbenchStyle.text : #64748b;
-        font-size: 12px; overflow: elide; vertical-alignment: center;
+        font-size: 12.5px; overflow: elide; vertical-alignment: center;
     }
     if root.divider: SurfaceSeparator {
-        x: 12px; y: parent.height - 1px; width: parent.width - 24px; height: 1px; outline-color: UiSurface.separator;
+        x: 14px; y: parent.height - 1px; width: parent.width - 28px; height: 1px; outline-color: UiSurface.separator;
     }
     @children
 }
@@ -159,9 +179,9 @@ export component SettingsToggleRow inherits SettingsRow {
     in-out property <bool> checked;
     in property <bool> toggle-on-click: true;
     callback clicked();
-    label-reserve: 64px;
+    label-reserve: 68px;
     ToggleSwitch {
-        x: parent.width - self.width - 12px; y: (parent.height - self.height) / 2;
+        x: parent.width - self.width - 14px; y: (parent.height - self.height) / 2;
         checked <=> root.checked; enabled: root.enabled;
         toggle-on-click: root.toggle-on-click;
         clicked => { root.clicked(); }
@@ -170,7 +190,7 @@ export component SettingsToggleRow inherits SettingsRow {
 
 export component SettingsHintArea inherits TouchArea {
     callback hover-changed(bool, length, length);
-    height: 36px;
+    height: 42px;
     function update-hint() {
         root.hover-changed(self.has-hover, self.absolute-position.x + self.mouse-x,
             self.absolute-position.y + self.mouse-y);
@@ -184,7 +204,7 @@ export component SettingsHintToggleRow inherits SettingsHintArea {
     in property <bool> divider: true;
     in-out property <bool> checked;
     SettingsToggleRow {
-        width: parent.width; label: root.label; divider: root.divider;
+        width: parent.width; height: parent.height; label: root.label; divider: root.divider;
         checked <=> root.checked;
     }
 }

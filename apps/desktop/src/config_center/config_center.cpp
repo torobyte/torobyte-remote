@@ -305,6 +305,7 @@ int ConfigCenter::Load(LoadMode mode) {
     call_speaker_device_ = ini_->GetValue(section_, "call_speaker_device", "");
     call_camera_device_ = ini_->GetValue(section_, "call_camera_device", "");
     call_bg_image_path_ = ini_->GetValue(section_, "call_bg_image_path", "");
+    default_local_printer_ = ini_->GetValue(section_, "default_local_printer", "");
   }
   call_bg_mode_.store(static_cast<int>(
       std::clamp<long>(ini_->GetLongValue(section_, "call_bg_mode", 0), 0, 2)));
@@ -530,6 +531,7 @@ int ConfigCenter::Save() {
     ini_->SetValue(section_, "call_speaker_device", call_speaker_device_.c_str());
     ini_->SetValue(section_, "call_camera_device", call_camera_device_.c_str());
     ini_->SetValue(section_, "call_bg_image_path", call_bg_image_path_.c_str());
+    ini_->SetValue(section_, "default_local_printer", default_local_printer_.c_str());
   }
   ini_->SetLongValue(section_, "call_bg_mode", call_bg_mode_.load());
   ini_->SetBoolValue(section_, "auto_record_sessions", auto_record_sessions_.load());
@@ -1066,6 +1068,18 @@ int ConfigCenter::SetCallBgImagePath(const std::string& path) {
 std::string ConfigCenter::GetCallBgImagePath() const {
   std::lock_guard<std::mutex> lock(media_devices_mutex_);
   return call_bg_image_path_;
+}
+
+int ConfigCenter::SetDefaultLocalPrinter(const std::string& printer_name) {
+  if (StoreValues({{"default_local_printer", printer_name}}) != 0) return -1;
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  default_local_printer_ = printer_name;
+  return 0;
+}
+
+std::string ConfigCenter::GetDefaultLocalPrinter() const {
+  std::lock_guard<std::mutex> lock(media_devices_mutex_);
+  return default_local_printer_;
 }
 
 int ConfigCenter::SetAutoRecordSessions(bool enable) {
