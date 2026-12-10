@@ -422,8 +422,6 @@ final class AddressBookClient {
         });
     }
 
-    String getHost() { return host; }
-
     void fetchScripts(Callback<List<SavedScript>> cb) {
         executor.execute(() -> {
             try {
