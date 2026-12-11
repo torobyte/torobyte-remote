@@ -1213,14 +1213,14 @@ export component AddressBookPanel inherits Rectangle {
                                             tooltip: "Explorador de archivos en segundo plano";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
-                                        if !dev.online && dev.has-mac: AbIconButton {
+                                        if !dev.online: AbIconButton {
                                             icon: FontAwesomeIcons.bolt;
                                             tooltip: "Encender por Wake-on-LAN";
                                             clicked => { root.wol-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
                                             icon: FontAwesomeIcons.video;
-                                            tooltip: "Llamada HD WebRTC";
+                                            tooltip: "Videollamada en chat";
                                             clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
@@ -1388,7 +1388,7 @@ export component AddressBookPanel inherits Rectangle {
                                             tooltip: "Explorador de archivos";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
-                                        if !dev.online && dev.has-mac: AbIconButton {
+                                        if !dev.online: AbIconButton {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.bolt;
@@ -1399,7 +1399,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.video;
-                                            tooltip: "Llamada HD WebRTC";
+                                            tooltip: "Videollamada en chat";
                                             clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
@@ -1768,7 +1768,8 @@ export component AddressBookPanel inherits Rectangle {
                     AbButton { height: 26px; font-size: 11px; text: "Red / IPs"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_net", ""); } }
                     AbButton { height: 26px; font-size: 11px; text: "Procesos"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_processes", ""); } }
                     AbButton { height: 26px; font-size: 11px; text: "Ping 8.8.8.8"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_ping", "8.8.8.8"); } }
-                    AbButton { height: 26px; font-size: 11px; primary: true; text: "⬆ Actualizar"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "remote_update", ""); } }
+                    AbButton { height: 26px; font-size: 11px; primary: true; text: "Mantención completa"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "maint_full", ""); } }
+                    AbButton { height: 26px; font-size: 11px; text: "⬆ Actualizar"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "remote_update", ""); } }
                 }
                 if root.diag-scripts.length > 0: VerticalLayout {
                     spacing: 4px;

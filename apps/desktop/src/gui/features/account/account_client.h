@@ -292,6 +292,8 @@ struct PendingRemoteCommand {
 
 std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
     const std::string& host, int port, const TelemetryPayload& payload);
+std::vector<PendingRemoteCommand> WaitForPendingCommands(
+    const std::string& host, int port, const std::string& device_id, int timeout_sec = 20);
 bool ReportCommandResult(const std::string& host, int port,
                          int64_t command_id, const std::string& device_id,
                          const std::string& status, const std::string& output,

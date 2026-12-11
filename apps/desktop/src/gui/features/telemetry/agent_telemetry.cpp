@@ -1068,6 +1068,30 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "powershell -NoProfile -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
+  } else if (command_type == "maint_full") {
+    const std::string ps_script =
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$before=(Get-PSDrive C).Free;"
+        "Write-Output '=== MANTENCION COMPLETA TOROBYTE (Windows) ===';"
+        "$paths=@($env:TEMP,'C:\\Windows\\Temp','C:\\Windows\\Prefetch');"
+        "foreach($p in $paths){if(Test-Path $p){Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue}};"
+        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue;"
+        "ipconfig /flushdns | Out-Null;"
+        "arp -d * 2>$null | Out-Null;"
+        "$sp=Get-Service -Name Spooler -ErrorAction SilentlyContinue;"
+        "if($sp -and $sp.Status -ne 'Running'){Start-Service Spooler -ErrorAction SilentlyContinue};"
+        "$after=(Get-PSDrive C).Free;"
+        "$freed=[math]::Max(0,[math]::Round(($after-$before)/1MB,1));"
+        "$freeGb=[math]::Round($after/1GB,2);"
+        "$os=Get-CimInstance Win32_OperatingSystem;"
+        "$ramFree=[math]::Round($os.FreePhysicalMemory/1024,0);"
+        "Write-Output ('[OK] Temporales, Prefetch y Papelera limpiados.');"
+        "Write-Output ('[OK] Cache DNS y ARP reiniciados.');"
+        "Write-Output ('[OK] Spooler de impresion: ' + ($sp.Status));"
+        "Write-Output ('[OK] Espacio liberado: ' + $freed + ' MB | Libre en C: ' + $freeGb + ' GB | RAM libre: ' + $ramFree + ' MB');";
+    const std::string enc = EncodePowerShellUtf16LeBase64(ps_script);
+    cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+          enc + " 2>&1";
   } else if (command_type == "powershell" || command_type == "script") {
     const std::string trimmed = TrimStr(command_arg);
     if (trimmed.empty()) {
@@ -1099,7 +1123,23 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ps -Ao pid,pcpu,pmem,comm -r | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
+  } else if (command_type == "maint_full") {
+    const std::string mac_script =
+        "echo '=== MANTENCION COMPLETA TOROBYTE (macOS) ==='\n"
+        "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
+        "find \"$HOME/Library/Caches\" -mindepth 1 -maxdepth 2 -mtime +1 -exec rm -rf {} + 2>/dev/null || true\n"
+        "find \"$HOME/Library/Logs\" -type f -mtime +3 -delete 2>/dev/null || true\n"
+        "dscacheutil -flushcache 2>/dev/null || true\n"
+        "AFTER=$(df -k / | awk 'NR==2{print $4}')\n"
+        "FREED=$(( (AFTER - BEFORE) / 1024 ))\n"
+        "if [ \"$FREED\" -lt 0 ]; then FREED=0; fi\n"
+        "FREE_GB=$(df -h / | awk 'NR==2{print $4}')\n"
+        "echo '[OK] Caches y logs antiguos de usuario limpiados.'\n"
+        "echo '[OK] Cache DNS vaciado.'\n"
+        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB}\"\n";
+    return RunPosixTempScript(mac_script);
   } else if (command_type == "shell" || command_type == "bash" ||
+             command_type == "cmd" || command_type == "terminal" ||
              command_type == "script" || command_type == "powershell") {
     std::string body = TrimStr(command_arg);
     if (body.empty()) {
@@ -1122,7 +1162,23 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
+  } else if (command_type == "maint_full") {
+    const std::string mac_script =
+        "echo '=== MANTENCION COMPLETA TOROBYTE (macOS) ==='\n"
+        "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
+        "find \"$HOME/Library/Caches\" -mindepth 1 -maxdepth 2 -mtime +1 -exec rm -rf {} + 2>/dev/null || true\n"
+        "find \"$HOME/Library/Logs\" -type f -mtime +3 -delete 2>/dev/null || true\n"
+        "dscacheutil -flushcache 2>/dev/null || true\n"
+        "AFTER=$(df -k / | awk 'NR==2{print $4}')\n"
+        "FREED=$(( (AFTER - BEFORE) / 1024 ))\n"
+        "if [ \"$FREED\" -lt 0 ]; then FREED=0; fi\n"
+        "FREE_GB=$(df -h / | awk 'NR==2{print $4}')\n"
+        "echo '[OK] Caches y logs antiguos de usuario limpiados.'\n"
+        "echo '[OK] Cache DNS vaciado.'\n"
+        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB}\"\n";
+    return RunPosixTempScript(mac_script);
   } else if (command_type == "shell" || command_type == "bash" ||
+             command_type == "cmd" || command_type == "terminal" ||
              command_type == "script" || command_type == "powershell") {
     std::string body = TrimStr(command_arg);
     if (body.empty()) {

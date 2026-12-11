@@ -175,9 +175,9 @@ jobs:
               mac.append({
                   "arch": "arm64",
                   "binary_arch": "arm64",
-                  "runner": "macos-15",
+                  "runner": "macos-14",
                   "min_version": "11.0",
-                  "cache_key": "arm-macos15-min11",
+                  "cache_key": "arm-macos14-min11",
                   "package_script": "./apps/desktop/scripts/macos/pkg_arm64.sh",
               })
           if want_mac_x64:

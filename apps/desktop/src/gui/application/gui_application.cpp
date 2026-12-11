@@ -4625,6 +4625,37 @@ void GuiApplication::Tick() {
       }
       my_id9 = StripNineDigits(active_id);
     }
+    // Real-time long-polling worker for instant File Explorer & Shell commands (< 200 ms)
+    static std::atomic<bool> rt_cmd_worker_started{false};
+    if (my_id9.size() == 9 && !rt_cmd_worker_started.exchange(true)) {
+      const auto [host, port] = ActiveAccountServer();
+      auto alive = ui_->account_alive;
+      std::thread([this, alive, host, port, my_id9]() {
+        while (alive->load()) {
+          const auto cmds = account::WaitForPendingCommands(host, port, my_id9, 20);
+          if (!alive->load()) break;
+          if (cmds.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            continue;
+          }
+          for (const auto& cmd : cmds) {
+            if (cmd.command_type == "remote_update") {
+              remote_update_requested_.store(true);
+              account::ReportCommandResult(
+                  host, port, cmd.id, my_id9, "completed",
+                  "Actualización remota solicitada en Torobyte Remoto v" +
+                      std::string(CROSSDESK_VERSION) + ".",
+                  0);
+            } else {
+              const auto res = telemetry::ExecuteHeadlessCommand(
+                  cmd.command_type, cmd.command_arg);
+              account::ReportCommandResult(host, port, cmd.id, my_id9,
+                                           res.status, res.output, res.exit_code);
+            }
+          }
+        }
+      }).detach();
+    }
     const auto now_t = std::chrono::steady_clock::now();
     if (my_id9.size() == 9 &&
         (ui_->last_telemetry_poll == std::chrono::steady_clock::time_point{} ||
@@ -11763,9 +11794,9 @@ void GuiApplication::RenderAddressBook() {
           res_str += "v" + d.app_version;
         }
         if (!res_str.empty()) res_str += " · ";
-        res_str += "CPU " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
-        if (d.ram_total_mb > 0) res_str += " · RAM " + std::to_string(d.ram_percent) + "%";
-        if (d.disk_total_gb > 0.0) res_str += " · Disco " + std::to_string(d.disk_percent) + "%";
+        res_str += "⚙ " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
+        if (d.ram_total_mb > 0) res_str += " · ▦ " + std::to_string(d.ram_percent) + "%";
+        if (d.disk_total_gb > 0.0) res_str += " · ⛁ " + std::to_string(d.disk_percent) + "%";
         dr.resource_summary = UiText(res_str);
       }
       dev_rows.push_back(std::move(dr));

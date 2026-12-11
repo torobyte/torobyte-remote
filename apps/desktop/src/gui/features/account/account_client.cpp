@@ -913,6 +913,32 @@ std::vector<PendingRemoteCommand> SendTelemetryHeartbeat(
   return cmds;
 }
 
+std::vector<PendingRemoteCommand> WaitForPendingCommands(
+    const std::string& host, int port, const std::string& device_id, int timeout_sec) {
+  std::vector<PendingRemoteCommand> out;
+  const std::string dev9 = NormalizeDigits9(device_id);
+  if (dev9.size() != 9) return out;
+  auto cli = MakeClient(host, port);
+  cli.set_connection_timeout(5);
+  cli.set_read_timeout(timeout_sec + 10);
+  cli.set_max_timeout(std::chrono::seconds(timeout_sec + 12));
+  auto res = cli.Get("/api/account/telemetry/wait?device_id=" + dev9 +
+                     "&timeout=" + std::to_string(timeout_sec));
+  if (!res || res->status != 200) return out;
+  auto j = nlohmann::json::parse(res->body, nullptr, false);
+  if (!j.is_object() || !j.contains("commands") || !j["commands"].is_array()) return out;
+  for (const auto& cj : j["commands"]) {
+    if (!cj.is_object()) continue;
+    PendingRemoteCommand c;
+    c.id = cj.value("id", int64_t{0});
+    c.command_type = cj.value("command_type", std::string{});
+    c.command_arg = cj.value("command_arg", std::string{});
+    c.requested_by = cj.value("requested_by", std::string{});
+    if (c.id > 0 && !c.command_type.empty()) out.push_back(std::move(c));
+  }
+  return out;
+}
+
 bool ReportCommandResult(const std::string& host, int port,
                          int64_t command_id, const std::string& device_id,
                          const std::string& status, const std::string& output,
