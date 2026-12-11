@@ -6154,48 +6154,43 @@ std::string FormatShortEpoch(int64_t ts) {
 void GuiRuntime::StartControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                             bool with_video) {
   if (!props) return;
-  const std::string room = MakeCallRoomId(client_id_, props->remote_id_);
-  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
-                               ? config_center_->GetSignalServerHost()
-                               : "remoto.torobyte.com";
+  ApplySavedCallVideoConfig(props->support_call_);
+  props->call_stop_pending_.store(false);
+  const bool started = props->support_call_.Start(true, with_video);
+  const std::string err = props->support_call_.LastError();
   {
     std::lock_guard lock(props->call_ui_mutex_);
-    props->call_room_ = room;
-    props->call_state_ = 0;  // Handled in HD WebRTC room window (zero legacy jitter)
+    props->call_state_ = started ? 2 : 0;
     props->call_incoming_video_ = with_video;
-    props->call_status_text_ = "Llamada HD WebRTC abierta en ventana dedicada.";
+    props->call_status_text_ = started ? "" : (err.empty() ? "No se pudo iniciar la llamada." : err);
   }
+  if (!started) return;
   SendSessionControlJson(props, {
       {"type", "torobyte_call_ctrl"},
       {"action", with_video ? "start_video" : "start_voice"},
-      {"room", room},
       {"cam", with_video},
   });
-  OpenHdWebRtcCallBrowser(host, room, with_video, "Técnico");
 }
 
 void GuiRuntime::AcceptControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
                                              bool with_video) {
   if (!props) return;
-  std::string room;
+  ApplySavedCallVideoConfig(props->support_call_);
+  props->call_stop_pending_.store(false);
+  const bool started = props->support_call_.Start(true, with_video);
+  const std::string err = props->support_call_.LastError();
   {
     std::lock_guard lock(props->call_ui_mutex_);
-    room = props->call_room_;
-    if (room.empty()) room = MakeCallRoomId(client_id_, props->remote_id_);
-    props->call_room_ = room;
-    props->call_state_ = 0;
-    props->call_status_text_ = "Llamada HD WebRTC abierta.";
+    props->call_state_ = started ? 2 : 0;
+    props->call_incoming_video_ = with_video;
+    props->call_status_text_ = started ? "" : (err.empty() ? "No se pudo aceptar la llamada." : err);
   }
-  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
-                               ? config_center_->GetSignalServerHost()
-                               : "remoto.torobyte.com";
+  if (!started) return;
   SendSessionControlJson(props, {
       {"type", "torobyte_call_ctrl"},
       {"action", "accept"},
-      {"room", room},
       {"cam", with_video},
   });
-  OpenHdWebRtcCallBrowser(host, room, with_video, "Técnico");
 }
 
 void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& props,
@@ -6218,49 +6213,41 @@ void GuiRuntime::EndControllerSupportCall(const std::shared_ptr<RemoteSession>& 
 }
 
 void GuiRuntime::StartHostSupportCall(bool with_video) {
-  std::string peer_id;
-  std::string room;
+  ApplySavedCallVideoConfig(host_support_call_);
+  host_call_stop_pending_.store(false);
+  const bool started = host_support_call_.Start(true, with_video);
+  const std::string err = host_support_call_.LastError();
   {
     std::lock_guard lock(host_call_mutex_);
-    peer_id = host_call_peer_id_;
-    room = MakeCallRoomId(client_id_, peer_id);
-    host_call_room_ = room;
-    host_call_state_ = 0;
+    host_call_state_ = started ? 2 : 0;
     host_call_incoming_video_ = with_video;
-    host_call_status_text_ = "Llamada HD WebRTC abierta.";
+    host_call_status_text_ = started ? "" : (err.empty() ? "No se pudo iniciar la llamada." : err);
   }
-  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
-                               ? config_center_->GetSignalServerHost()
-                               : "remoto.torobyte.com";
+  if (!started) return;
   SendHostCallJson({
       {"type", "torobyte_call_ctrl"},
       {"action", with_video ? "start_video" : "start_voice"},
-      {"room", room},
       {"cam", with_video},
   });
-  OpenHdWebRtcCallBrowser(host, room, with_video, "Cliente");
 }
 
 void GuiRuntime::AcceptHostSupportCall(bool with_video) {
-  std::string room;
+  ApplySavedCallVideoConfig(host_support_call_);
+  host_call_stop_pending_.store(false);
+  const bool started = host_support_call_.Start(true, with_video);
+  const std::string err = host_support_call_.LastError();
   {
     std::lock_guard lock(host_call_mutex_);
-    room = host_call_room_;
-    if (room.empty()) room = MakeCallRoomId(client_id_, host_call_peer_id_);
-    host_call_room_ = room;
-    host_call_state_ = 0;
-    host_call_status_text_ = "Llamada HD WebRTC abierta.";
+    host_call_state_ = started ? 2 : 0;
+    host_call_incoming_video_ = with_video;
+    host_call_status_text_ = started ? "" : (err.empty() ? "No se pudo aceptar la llamada." : err);
   }
-  const std::string host = config_center_ && !config_center_->GetSignalServerHost().empty()
-                               ? config_center_->GetSignalServerHost()
-                               : "remoto.torobyte.com";
+  if (!started) return;
   SendHostCallJson({
       {"type", "torobyte_call_ctrl"},
       {"action", "accept"},
-      {"room", room},
       {"cam", with_video},
   });
-  OpenHdWebRtcCallBrowser(host, room, with_video, "Cliente");
 }
 
 void GuiRuntime::EndHostSupportCall(bool notify_peer) {
@@ -11050,29 +11037,36 @@ void GuiApplication::InitAccountSession() {
 
     ab->on_ab_call_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
       if (!ui_) return;
-      const std::string did(dev_id);
+      const std::string peer = StripNineDigits(std::string(dev_id));
       const std::string dname(dev_name);
-      const auto [host, port] = ActiveAccountServer();
-      const std::string room = MakeCallRoomId(client_id_, did);
-      std::string my_name = "Técnico";
-      if (ui_->account_session.has_value()) {
-        const auto& u = ui_->account_session->user;
-        my_name = u.display_name.empty() ? u.username : u.display_name;
+      if (peer.size() != 9) return;
+      // Start audio/video call directly inside the app's chat sidebar (no external browser).
+      if (auto sess = FindRemoteSession(peer)) {
+        if (sess->connection_status_.load() ==
+            MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+          for (auto& [_, sv] : ui_->streams) {
+            if (sv.session == sess) {
+              sv.window->set_chat_sidebar_open(true);
+              sv.window->show();
+              break;
+            }
+          }
+          StartControllerSupportCall(sess, true);
+          return;
+        }
       }
-      OpenHdWebRtcCallBrowser(host, room, true, my_name);
-      // Also notify the remote device via 15-day pre-session chat relay with the direct HD room link!
-      const std::string my_id = StripNineDigits(std::string(client_id_));
-      const std::string clean_host = host.empty() ? "remoto.torobyte.com" : host;
-      const std::string invite_url = "https://" + clean_host + "/call/?room=" +
-                                     UrlEncodeCallParam(room) + "&mode=video&name=" +
-                                     UrlEncodeCallParam(dname);
-      if (my_id.size() == 9) {
-        std::thread([host, port, my_id, did, my_name, invite_url] {
-          account::SendChatRelay(host, port, my_id, did, my_name,
-                                 "📞 Invitación a videollamada HD: " + invite_url);
-        }).detach();
+      ui_->pending_auto_calls[peer] = true;
+      for (const auto& folder : ui_->account_folders) {
+        for (const auto& dev : folder.devices) {
+          if (StripNineDigits(dev.device_id) == peer) {
+            ConnectFromAddressBook(dev.id);
+            ui_->main->set_ab_status_text(UiText("Conectando para videollamada en chat con " + dname + "..."));
+            return;
+          }
+        }
       }
-      ui_->main->set_ab_status_text(UiText("📹 Llamada HD WebRTC iniciada con " + dname));
+      ConnectFromUi(peer);
+      ui_->main->set_ab_status_text(UiText("Conectando para videollamada en chat con " + dname + "..."));
     });
 
     ab->on_ab_confirm_delete([this](slint::SharedString kind, int target_id) {

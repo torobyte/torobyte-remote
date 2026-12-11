@@ -1079,7 +1079,8 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     const std::string enc = EncodePowerShellUtf16LeBase64(trimmed);
     cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
           enc + " 2>&1";
-  } else if (command_type == "shell" || command_type == "bash") {
+  } else if (command_type == "shell" || command_type == "bash" ||
+             command_type == "cmd" || command_type == "terminal") {
     const std::string trimmed = TrimStr(command_arg);
     if (trimmed.empty()) {
       res.status = "failed";

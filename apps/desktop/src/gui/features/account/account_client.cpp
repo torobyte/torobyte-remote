@@ -973,7 +973,7 @@ MutationResponse EnqueueRemoteCommand(const std::string& host, int port,
   cli.set_read_timeout(30);
   cli.set_max_timeout(std::chrono::seconds(45));
   nlohmann::json body = {{"command_type", command_type}, {"command_arg", command_arg}};
-  auto res = cli.Post("/api/account/devices/" + dev9 + "/commands",
+  auto res = cli.Post("/api/account/devices/" + dev9 + "/command",
                       AuthHeaders(token), body.dump(),
                       "application/json; charset=utf-8");
   if (!res || (res->status != 200 && res->status != 201)) {
@@ -1000,7 +1000,7 @@ std::vector<RemoteCommandResultInfo> FetchDeviceCommands(
   if (dev9.size() != 9) return out;
   auto cli = MakeClient(host, port);
   cli.set_read_timeout(30);
-  auto res = cli.Get("/api/account/devices/" + dev9 + "/commands", AuthHeaders(token));
+  auto res = cli.Get("/api/account/devices/" + dev9 + "/diagnostics", AuthHeaders(token));
   if (!res || res->status != 200) return out;
   auto j = nlohmann::json::parse(res->body, nullptr, false);
   if (!j.is_object() || !j.contains("commands") || !j["commands"].is_array()) return out;

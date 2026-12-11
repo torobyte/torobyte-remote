@@ -20,10 +20,119 @@ bool SegmentPersonMaskMac(const uint8_t* rgb24, int width, int height,
 #endif
 namespace {
 
-constexpr int kCallSampleRate = 16000;
-constexpr int kAudioFrameSamples = 320;  // 20 ms at 16 kHz
-constexpr int kCamOutWidth = 192;
-constexpr int kCamOutHeight = 144;
+constexpr int kCallSampleRate = 24000;     // Wideband 24 kHz voice clarity
+constexpr int kAudioFrameSamples = 480;  // 20 ms at 24 kHz -> 246 bytes IMA-ADPCM
+constexpr int kCamOutWidth = 400;        // Sharp 4:3 in-chat HD webcam (4.3x pixels vs 192x144)
+constexpr int kCamOutHeight = 300;
+
+// IMA-ADPCM tables (16-bit wideband voice at 4:1 compression, crystal clear & zero external deps)
+constexpr int kImaIndexTable[16] = {
+    -1, -1, -1, -1, 2, 4, 6, 8,
+    -1, -1, -1, -1, 2, 4, 6, 8};
+constexpr int kImaStepTable[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
+    19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118,
+    130, 143, 157, 173, 190, 209, 230, 253, 279, 307,
+    337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+    876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
+    2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+
+// Lightweight voice DSP: 80 Hz high-pass rumble filter + gentle noise gate + soft limiter.
+void ProcessVoicePcm(int16_t* pcm, size_t count, float& hp_prev_in, float& hp_prev_out, float& gate_gain) {
+  if (!pcm || count == 0) return;
+  double sum_sq = 0.0;
+  for (size_t i = 0; i < count; ++i) {
+    const float x = static_cast<float>(pcm[i]);
+    const float y = 0.979f * (hp_prev_out + x - hp_prev_in);
+    hp_prev_in = x;
+    hp_prev_out = y;
+    sum_sq += static_cast<double>(y) * static_cast<double>(y);
+    pcm[i] = static_cast<int16_t>(std::clamp(y, -32767.0f, 32767.0f));
+  }
+  const float rms = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(count)));
+  // Smooth noise gate below ~-48 dBFS (rms < 130) to eliminate mic hiss without clipping speech.
+  const float target_gate = (rms < 90.0f) ? 0.12f : (rms < 180.0f ? (0.12f + 0.88f * (rms - 90.0f) / 90.0f) : 1.0f);
+  for (size_t i = 0; i < count; ++i) {
+    gate_gain = 0.96f * gate_gain + 0.04f * target_gate;
+    float s = static_cast<float>(pcm[i]) * gate_gain * 1.15f;
+    // Soft-knee limiter above 26000
+    if (s > 26000.0f) s = 26000.0f + (s - 26000.0f) * 0.25f;
+    else if (s < -26000.0f) s = -26000.0f + (s + 26000.0f) * 0.25f;
+    pcm[i] = static_cast<int16_t>(std::clamp(s, -32767.0f, 32767.0f));
+  }
+}
+
+std::vector<uint8_t> EncodeImaAdpcmBlock(const int16_t* pcm, size_t count) {
+  if (!pcm || count == 0) return {};
+  std::vector<uint8_t> out;
+  out.reserve(6 + (count + 1) / 2);
+  // Magic header "AD" + initial 16-bit predictor (LE) + initial step index + reserved
+  int pred = pcm[0];
+  int index = 0;
+  out.push_back(0x41);  // 'A'
+  out.push_back(0x44);  // 'D'
+  out.push_back(static_cast<uint8_t>(pred & 0xFF));
+  out.push_back(static_cast<uint8_t>((pred >> 8) & 0xFF));
+  out.push_back(static_cast<uint8_t>(index));
+  out.push_back(0);
+  uint8_t cur_byte = 0;
+  bool high_nibble = false;
+  for (size_t i = 1; i < count; ++i) {
+    int diff = static_cast<int>(pcm[i]) - pred;
+    int sign = 0;
+    if (diff < 0) { sign = 8; diff = -diff; }
+    int step = kImaStepTable[index];
+    int delta = 0;
+    int vpdiff = step >> 3;
+    if (diff >= step) { delta |= 4; diff -= step; vpdiff += step; }
+    step >>= 1;
+    if (diff >= step) { delta |= 2; diff -= step; vpdiff += step; }
+    step >>= 1;
+    if (diff >= step) { delta |= 1; vpdiff += step; }
+    pred += sign ? -vpdiff : vpdiff;
+    pred = std::clamp(pred, -32768, 32767);
+    int code = delta | sign;
+    index = std::clamp(index + kImaIndexTable[code], 0, 88);
+    if (!high_nibble) {
+      cur_byte = static_cast<uint8_t>(code & 0x0F);
+      high_nibble = true;
+    } else {
+      cur_byte |= static_cast<uint8_t>((code & 0x0F) << 4);
+      out.push_back(cur_byte);
+      high_nibble = false;
+    }
+  }
+  if (high_nibble) out.push_back(cur_byte);
+  return out;
+}
+
+std::vector<int16_t> DecodeImaAdpcmBlock(const std::vector<uint8_t>& block) {
+  std::vector<int16_t> pcm;
+  if (block.size() < 7 || block[0] != 0x41 || block[1] != 0x44) return pcm;
+  int pred = static_cast<int16_t>(static_cast<uint16_t>(block[2]) |
+                                  (static_cast<uint16_t>(block[3]) << 8));
+  int index = std::clamp(static_cast<int>(block[4]), 0, 88);
+  pcm.reserve(1 + (block.size() - 6) * 2);
+  pcm.push_back(static_cast<int16_t>(pred));
+  for (size_t i = 6; i < block.size(); ++i) {
+    for (int nib = 0; nib < 2; ++nib) {
+      int code = (nib == 0) ? (block[i] & 0x0F) : ((block[i] >> 4) & 0x0F);
+      int step = kImaStepTable[index];
+      int vpdiff = step >> 3;
+      if (code & 4) vpdiff += step;
+      if (code & 2) vpdiff += (step >> 1);
+      if (code & 1) vpdiff += (step >> 2);
+      pred += (code & 8) ? -vpdiff : vpdiff;
+      pred = std::clamp(pred, -32768, 32767);
+      index = std::clamp(index + kImaIndexTable[code], 0, 88);
+      pcm.push_back(static_cast<int16_t>(pred));
+    }
+  }
+  return pcm;
+}
 
 // G.711 u-law encode/decode (ITU-T G.711 standard, zero dependencies).
 uint8_t LinearToULaw(int16_t sample) {
@@ -98,7 +207,7 @@ std::vector<uint8_t> CompressRgbFrame(const uint8_t* rgb, int width, int height)
   uint8_t pr = 0, pg = 0, pb = 0;
   size_t run = 0;
   for (size_t i = 0; i < pixels; ++i) {
-    // Quantize slightly to 6-bit (mask 0xFC) to boost run-length & hash hits dramatically.
+    // 6-bit quantization (0xFC) gives crisp webcam detail while keeping packets compact at 400x300.
     const uint8_t r = static_cast<uint8_t>(rgb[i * 3 + 0] & 0xFC);
     const uint8_t g = static_cast<uint8_t>(rgb[i * 3 + 1] & 0xFC);
     const uint8_t b = static_cast<uint8_t>(rgb[i * 3 + 2] & 0xFC);
@@ -579,9 +688,9 @@ bool SupportCallManager::OpenCamera() {
     }
   }
   SDL_CameraSpec desired{};
-  desired.width = 320;
-  desired.height = 240;
-  desired.framerate_numerator = 15;
+  desired.width = 640;
+  desired.height = 480;
+  desired.framerate_numerator = 30;
   desired.framerate_denominator = 1;
   camera_ = SDL_OpenCamera(chosen, &desired);
   if (!camera_) {
@@ -929,8 +1038,9 @@ void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, i
 void SupportCallManager::Poll(const SendPacketFn& send_packet) {
   if (!active_.load()) return;
 
-  // 1. Drain captured microphone audio in 20 ms chunks (320 samples -> 320 bytes u-law).
+  // 1. Drain captured microphone audio in 20 ms wideband 24 kHz chunks (480 samples -> 246 bytes IMA-ADPCM).
   if (capture_stream_) {
+    static thread_local float hp_in = 0.0f, hp_out = 0.0f, gate_gain = 1.0f;
     std::array<int16_t, kAudioFrameSamples> pcm{};
     const int chunk_bytes = kAudioFrameSamples * static_cast<int>(sizeof(int16_t));
     int sent_chunks = 0;
@@ -939,19 +1049,17 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
       if (got < chunk_bytes) break;
       ++sent_chunks;
       if (!mic_enabled_.load()) continue;
-      std::array<uint8_t, kAudioFrameSamples> ulaw{};
-      for (int i = 0; i < kAudioFrameSamples; ++i) {
-        ulaw[static_cast<size_t>(i)] = LinearToULaw(pcm[static_cast<size_t>(i)]);
-      }
+      ProcessVoicePcm(pcm.data(), pcm.size(), hp_in, hp_out, gate_gain);
+      const auto adpcm = EncodeImaAdpcmBlock(pcm.data(), pcm.size());
       nlohmann::json pkt{
           {"type", "torobyte_call_audio"},
-          {"d", Base64Encode(ulaw.data(), ulaw.size())},
+          {"d", Base64Encode(adpcm.data(), adpcm.size())},
       };
       if (send_packet) send_packet(pkt.dump());
     }
   }
 
-  // 2. Capture & send webcam frame at ~10 fps if camera is active.
+  // 2. Capture & send webcam frame at ~16 fps (400x300) if camera is active.
   //    Rate-limit BEFORE color conversion, downscaling, and background blur so the UI thread never stalls.
   if (camera_ && cam_enabled_.load()) {
     Uint64 ts = 0;
@@ -959,7 +1067,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
     if (raw) {
       const auto now = std::chrono::steady_clock::now();
       const bool due = (last_video_send_.time_since_epoch().count() == 0 ||
-                        now - last_video_send_ >= std::chrono::milliseconds(100));
+                        now - last_video_send_ >= std::chrono::milliseconds(62));
       if (!due) {
         SDL_ReleaseCameraFrame(camera_, raw);
       } else {
@@ -999,16 +1107,29 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
   }
 }
 
-void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_ulaw) {
-  if (!active_.load() || !playback_stream_ || b64_ulaw.empty()) return;
-  const auto ulaw = Base64Decode(b64_ulaw);
-  if (ulaw.empty()) return;
-  std::vector<int16_t> pcm(ulaw.size());
-  for (size_t i = 0; i < ulaw.size(); ++i) {
-    pcm[i] = ULawToLinear(ulaw[i]);
+void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_payload) {
+  if (!active_.load() || !playback_stream_ || b64_payload.empty()) return;
+  const auto bytes = Base64Decode(b64_payload);
+  if (bytes.empty()) return;
+  std::vector<int16_t> pcm;
+  if (bytes.size() >= 7 && bytes[0] == 0x41 && bytes[1] == 0x44) {
+    // Wideband 24 kHz 16-bit IMA-ADPCM packet
+    pcm = DecodeImaAdpcmBlock(bytes);
+  } else {
+    // Backward-compatible legacy 16 kHz G.711 u-law -> simple 1.5x upsample to 24 kHz
+    pcm.reserve((bytes.size() * 3) / 2 + 2);
+    for (size_t i = 0; i < bytes.size(); ++i) {
+      const int16_t s0 = ULawToLinear(bytes[i]);
+      pcm.push_back(s0);
+      if ((i & 1) == 0 && i + 1 < bytes.size()) {
+        const int16_t s1 = ULawToLinear(bytes[i + 1]);
+        pcm.push_back(static_cast<int16_t>((static_cast<int>(s0) + static_cast<int>(s1)) / 2));
+      }
+    }
   }
-  // Cap playback buffer to ~200 ms to avoid drift/latency buildup.
-  if (SDL_GetAudioStreamAvailable(playback_stream_) > kCallSampleRate * 2 / 5) {
+  if (pcm.empty()) return;
+  // Smooth jitter buffer: only reset if latency drifts beyond ~400 ms to avoid audible clicks.
+  if (SDL_GetAudioStreamAvailable(playback_stream_) > kCallSampleRate * 2 * 2 / 5) {
     SDL_ClearAudioStream(playback_stream_);
   }
   SDL_PutAudioStreamData(playback_stream_, pcm.data(),
