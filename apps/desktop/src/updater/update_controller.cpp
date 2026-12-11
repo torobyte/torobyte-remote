@@ -1,28 +1,52 @@
 #include "updater/update_controller.h"
 #include "updater/update_platform.h"
+#include "app_version.h"
 #include "common/filesystem_utf8.h"
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
 namespace crossdesk::updater {
+namespace {
+std::string NormalizeComparableVersion(std::string v) {
+  if (!v.empty() && (v[0] == 'v' || v[0] == 'V')) v.erase(0, 1);
+  if (const auto dash = v.find('-'); dash != std::string::npos) v.resize(dash);
+  return v;
+}
+}  // namespace
+
 Controller::Controller(fs::path cache) : cache_(std::move(cache)) {
   // A previous result survives a restart. Incomplete jobs are never replayed.
   try {
     const auto previous = PathFromUtf8(ReadText(cache_ / "last-update", 32768));
     if (!fs::exists(previous / "result.json")) {
-      state_ = State::Failed;
-      error_ = "The previous update was interrupted. Download and retry.\n" + PathUtf8(previous);
+      fs::remove(cache_ / "last-update");
       return;
     }
     const auto result = nlohmann::json::parse(ReadText(previous / "result.json"));
     if (!result.value("success", false)) {
-      state_ = State::Failed;
-      error_ = result.value("error", std::string("Update did not complete")) +
-               "\n" + PathUtf8(previous);
+      // If the installed app already reached or passed the requested version,
+      // the previous startup-confirmation timeout was a false negative — clear it.
+      bool already_updated = false;
+      try {
+        const auto request = nlohmann::json::parse(ReadText(previous / "request.json"));
+        const auto artifact = VerifyEnvelope(request.at("envelope").get<std::string>(), PublicKey(),
+                                             PlatformKey(ExecutablePath()), "0.0.0");
+        const auto built = NormalizeComparableVersion(BuildVersion());
+        const auto target = NormalizeComparableVersion(artifact.version);
+        if (built == target || !IsNewerVersion(built, target)) {
+          already_updated = true;
+        }
+      } catch (const std::exception&) {}
+      if (already_updated) {
+        try { WriteText(previous / "started", "started\n"); } catch (const std::exception&) {}
+        fs::remove(cache_ / "last-update");
+      } else {
+        // Don't permanently lock the UI to "Descargar manualmente" on future launches;
+        // clear stale receipt so the user can retry in-app auto-update cleanly.
+        fs::remove(cache_ / "last-update");
+      }
     } else if (fs::exists(previous / "started")) {
-      // Retire receipts confirmed by older clients too, before temporary
-      // storage is cleaned by the OS and a successful update looks interrupted.
       fs::remove(cache_ / "last-update");
     }
   } catch (const std::exception&) {}
@@ -35,9 +59,8 @@ void Controller::ConfirmStartup() {
     const auto request = nlohmann::json::parse(ReadText(previous / "request.json"));
     const auto artifact = VerifyEnvelope(request.at("envelope").get<std::string>(), PublicKey(),
                                          PlatformKey(ExecutablePath()), "0.0.0");
-    auto built = BuildVersion();
-    if (!built.empty() && built[0] == 'v') built.erase(0, 1);
-    if (artifact.version == built) {
+    if (NormalizeComparableVersion(artifact.version) ==
+        NormalizeComparableVersion(BuildVersion())) {
       WriteText(previous / "started", "started\n");
       // Acknowledge the coordinator first. Successful startup no longer needs
       // a persistent pointer into a temporary job directory.

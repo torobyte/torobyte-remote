@@ -78,8 +78,9 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
                         const std::string& platform, const std::string& current_version) {
   if (envelope.size() > 65536) throw std::runtime_error("Update envelope is too large");
   const auto wrapper = nlohmann::json::parse(envelope);
+  const std::string src = wrapper.value("source", std::string{});
   if (wrapper.value("schema", 0) == 2 &&
-      wrapper.value("source", std::string{}) == "github-torobyte") {
+      (src == "github-torobyte" || src == "torobyte-manifest")) {
     Artifact artifact;
     artifact.platform = wrapper.at("platform").get<std::string>();
     artifact.version = wrapper.at("version").get<std::string>();
