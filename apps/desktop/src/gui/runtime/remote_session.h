@@ -271,9 +271,9 @@ struct RemoteSession {
   std::mutex video_settings_mutex_;
   ConfirmedVideoFrameRate confirmed_frame_rate_;
   // Requested and confirmed settings for this remote session only.
-  VideoSettings video_settings_{2, 60, 1};
+  VideoSettings video_settings_{2, 30, 1};
   bool video_settings_supported_ = false;
-  VideoSettings applied_video_settings_{2, 60, 1, 0, false};
+  VideoSettings applied_video_settings_{2, 30, 1, 0, false};
   bool video_settings_pending_ = false;
   bool video_settings_failed_ = false;
   uint64_t video_settings_request_tick_ = 0;

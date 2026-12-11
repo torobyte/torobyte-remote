@@ -18,6 +18,8 @@ struct PrivacyScreenText {
   bool allow_local_unlock = true;
   bool black_screen = false;
   bool display_off = false;  // Selected when starting privacy; held until recovery.
+  std::string custom_text = "Soporte técnico en curso — Torobyte";
+  std::string custom_image_path;
 };
 
 struct PrivacyCapabilities {

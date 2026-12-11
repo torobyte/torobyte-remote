@@ -171,6 +171,10 @@ class ConfigCenter {
   bool IsEnableDaemon() const;
   bool IsEnablePrivacyScreen() const;
   bool IsPrivacyLocalUnlockAllowed() const;
+  std::string GetPrivacyCustomText() const;
+  int SetPrivacyCustomText(const std::string& text);
+  std::string GetPrivacyCustomImage() const;
+  int SetPrivacyCustomImage(const std::string& image_path);
 #if defined(_WIN32) || defined(__APPLE__)
   int SetPrivacyScreenMode(PrivacyScreenMode mode);
   PrivacyScreenMode GetPrivacyScreenMode() const { return privacy_screen_mode_.load(); }
@@ -252,6 +256,9 @@ class ConfigCenter {
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{false};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
+  mutable std::mutex privacy_custom_mutex_;
+  std::string privacy_custom_text_{"Soporte técnico en curso — Torobyte"};
+  std::string privacy_custom_image_;
 #if defined(_WIN32) || defined(__APPLE__)
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #endif

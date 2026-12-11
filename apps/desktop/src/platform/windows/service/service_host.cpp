@@ -69,6 +69,42 @@ bool HasRecentHostStatus(DWORD pid, DWORD session) {
   }
 }
 
+// Prefer an active logged-in Terminal Server / RDP session when the physical
+// console session has no logged-in user (typical on Windows Server VPS hosts).
+DWORD SelectPreferredInteractiveSession() {
+  const DWORD console_sid = WTSGetActiveConsoleSessionId();
+  auto session_has_user = [](DWORD sid) -> bool {
+    if (sid == 0 || sid == 0xFFFFFFFF) return false;
+    LPWSTR user = nullptr;
+    DWORD bytes = 0;
+    bool has_user = false;
+    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, sid, WTSUserName,
+                                    &user, &bytes)) {
+      has_user = (user != nullptr && user[0] != L'\0');
+      WTSFreeMemory(user);
+    }
+    return has_user;
+  };
+  if (session_has_user(console_sid)) return console_sid;
+
+  PWTS_SESSION_INFOW sessions = nullptr;
+  DWORD count = 0;
+  if (WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) {
+    DWORD active_rdp_sid = 0xFFFFFFFF;
+    for (DWORD i = 0; i < count; ++i) {
+      const DWORD sid = sessions[i].SessionId;
+      if (sid == 0) continue;
+      if (sessions[i].State == WTSActive && session_has_user(sid)) {
+        active_rdp_sid = sid;
+        break;
+      }
+    }
+    WTSFreeMemory(sessions);
+    if (active_rdp_sid != 0xFFFFFFFF) return active_rdp_sid;
+  }
+  return console_sid;
+}
+
 using SendSasFunction = VOID(WINAPI*)(BOOL);
 
 struct SasResult {
@@ -1018,7 +1054,7 @@ int CrossDeskServiceHost::InitializeRuntime() {
   session_state_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   if (!session_state_event_) return static_cast<int>(GetLastError());
   last_sas_tick_ = 0;
-  active_session_id_ = WTSGetActiveConsoleSessionId();
+  active_session_id_ = SelectPreferredInteractiveSession();
   // A service started inside an existing RDP login may not receive its earlier
   // remote-connect notification. Seed currently identifiable RDP sessions.
   PWTS_SESSION_INFOW sessions = nullptr;
@@ -1183,7 +1219,7 @@ void CrossDeskServiceHost::ClientProcessMonitorLoop() {
         }
       }
     }
-    const DWORD console_session = WTSGetActiveConsoleSessionId();
+    const DWORD console_session = SelectPreferredInteractiveSession();
     const auto action =
         UnattendedAction((enabled || SharedHostIdentity::GuiPresent()) &&
                              SharedHostIdentity::Configured(), console_session,
@@ -2234,7 +2270,7 @@ void CrossDeskServiceHost::RecordSessionEvent(DWORD event_type,
     fast_poll_until_ = GetTickCount64() + kInteractiveActivityMs;
     last_session_event_session_id_ = session_id;
     const DWORD previous_session_id = active_session_id_;
-    active_session_id_ = WTSGetActiveConsoleSessionId();
+    active_session_id_ = SelectPreferredInteractiveSession();
     if (active_session_id_ != previous_session_id) {
       ResetSessionHelperReportedStateLocked("session_changed", 0);
       sas_secure_desktop_until_tick_ = 0;
@@ -2287,8 +2323,9 @@ std::string CrossDeskServiceHost::HandleIpcCommand(const std::string& command,
            return ch >= 0x21 && ch <= 0x7E;
          }));
     if (!valid) return BuildErrorJson("invalid_personal_password");
-    // Require Administrator or active console session caller.
-    bool authorized = (client_session_id == WTSGetActiveConsoleSessionId());
+    // Require Administrator or active interactive session caller.
+    bool authorized = (client_session_id == SelectPreferredInteractiveSession() ||
+                       client_session_id == WTSGetActiveConsoleSessionId());
     if (!authorized && client_pipe != INVALID_HANDLE_VALUE &&
         ImpersonateNamedPipeClient(client_pipe)) {
       SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;

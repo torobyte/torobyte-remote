@@ -1172,6 +1172,11 @@ export component MainWindow inherits Window {
     in property <[string]> privacy-mode-options;
     in property <[bool]> privacy-modes-enabled;
     in-out property <int> privacy-mode-index: 0;
+    in-out property <string> privacy-custom-text: "Soporte técnico en curso — Torobyte";
+    in property <string> privacy-custom-image-name: "";
+    callback save-privacy-custom-text(string);
+    callback pick-privacy-custom-image;
+    callback clear-privacy-custom-image;
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: false;
     in-out property <bool> exit-lock-enabled: false;
@@ -2875,6 +2880,50 @@ export component MainWindow inherits Window {
                                         model: root.privacy-mode-options;
                                         enabled-options: root.privacy-modes-enabled;
                                         current-index <=> root.privacy-mode-index;
+                                    }
+                                }
+                                SettingsRow {
+                                    label: "Texto en pantalla de privacidad"; divider: true; label-reserve: 240px;
+                                    HorizontalLayout {
+                                        x: parent.width - 330px; y: (parent.height - 28px) / 2; width: 316px; height: 28px; spacing: 6px;
+                                        Rectangle {
+                                            horizontal-stretch: 1; height: 28px; border-radius: 6px;
+                                            background: UiSurface.dark-mode ? #0f172a : #f8fafc;
+                                            border-width: 1px; border-color: UiSurface.dark-mode ? #334155 : #cbd5e1;
+                                            TextInput {
+                                                x: 8px; y: 0px; width: parent.width - 16px; height: parent.height;
+                                                vertical-alignment: center; font-size: 11.5px;
+                                                color: UiSurface.dark-mode ? #f1f5f9 : #0f172a;
+                                                text <=> root.privacy-custom-text;
+                                                accepted => { root.save-privacy-custom-text(root.privacy-custom-text); }
+                                            }
+                                        }
+                                        SettingsButton {
+                                            width: 72px; height: 28px;
+                                            text: "Guardar";
+                                            clicked => { root.save-privacy-custom-text(root.privacy-custom-text); }
+                                        }
+                                    }
+                                }
+                                SettingsRow {
+                                    label: "Imagen de fondo (privacidad)"; divider: true; label-reserve: 220px;
+                                    HorizontalLayout {
+                                        x: parent.width - 330px; y: (parent.height - 28px) / 2; width: 316px; height: 28px; spacing: 6px;
+                                        Text {
+                                            horizontal-stretch: 1; vertical-alignment: center;
+                                            text: root.privacy-custom-image-name != "" ? root.privacy-custom-image-name : "Sin imagen (usa logo Torobyte)";
+                                            font-size: 11px; color: UiSurface.dark-mode ? #94a3b8 : #64748b; overflow: elide;
+                                        }
+                                        SettingsButton {
+                                            width: 96px; height: 28px;
+                                            text: "Elegir imagen";
+                                            clicked => { root.pick-privacy-custom-image(); }
+                                        }
+                                        if root.privacy-custom-image-name != "": SettingsButton {
+                                            width: 58px; height: 28px;
+                                            text: "Quitar";
+                                            clicked => { root.clear-privacy-custom-image(); }
+                                        }
                                     }
                                 }
                                 SettingsToggleRow {

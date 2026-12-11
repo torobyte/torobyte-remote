@@ -94,9 +94,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     if (FAILED(DwmIsCompositionEnabled(&composed)) || !composed) {
       return {false, false, "Desktop composition is unavailable"};
     }
-    if (GetSystemMetrics(SM_REMOTESESSION)) {
-      return {false, false, "Privacy screen requires a local console session"};
-    }
     if (!IsWindowsPrivacyDesktopAvailable()) {
       return {false, false,
               "Privacy screen requires the unlocked Default desktop"};

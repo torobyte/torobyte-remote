@@ -332,6 +332,12 @@ int ConfigCenter::Load(LoadMode mode) {
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
       ini_->GetBoolValue(section_, "enable_privacy_screen", false));
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    privacy_custom_text_ = ini_->GetValue(
+        section_, "privacy_custom_text", "Soporte técnico en curso — Torobyte");
+    privacy_custom_image_ = ini_->GetValue(section_, "privacy_custom_image", "");
+  }
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
 #ifdef __APPLE__
@@ -981,6 +987,64 @@ int ConfigCenter::SetPrivacyScreenMode(PrivacyScreenMode mode) {
   return 0;
 }
 #endif
+
+static void MirrorPrivacyCoverConfigFile(const std::string& text,
+                                         const std::string& image_path) {
+#ifdef _WIN32
+  try {
+    std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(dir / "privacy_cover.txt", std::ios::binary | std::ios::trunc);
+    if (out) {
+      std::string clean_text = text;
+      std::replace(clean_text.begin(), clean_text.end(), '\r', ' ');
+      std::replace(clean_text.begin(), clean_text.end(), '\n', ' ');
+      std::string clean_img = image_path;
+      std::replace(clean_img.begin(), clean_img.end(), '\r', ' ');
+      std::replace(clean_img.begin(), clean_img.end(), '\n', ' ');
+      out << clean_text << "\n" << clean_img << "\n";
+    }
+  } catch (...) {}
+#else
+  (void)text;
+  (void)image_path;
+#endif
+}
+
+std::string ConfigCenter::GetPrivacyCustomText() const {
+  std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+  return privacy_custom_text_;
+}
+
+int ConfigCenter::SetPrivacyCustomText(const std::string& text) {
+  if (StoreValues({{"privacy_custom_text", text}}) != 0) return -1;
+  std::string img;
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    privacy_custom_text_ = text;
+    img = privacy_custom_image_;
+  }
+  MirrorPrivacyCoverConfigFile(text, img);
+  return 0;
+}
+
+std::string ConfigCenter::GetPrivacyCustomImage() const {
+  std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+  return privacy_custom_image_;
+}
+
+int ConfigCenter::SetPrivacyCustomImage(const std::string& image_path) {
+  if (StoreValues({{"privacy_custom_image", image_path}}) != 0) return -1;
+  std::string txt;
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    privacy_custom_image_ = image_path;
+    txt = privacy_custom_text_;
+  }
+  MirrorPrivacyCoverConfigFile(txt, image_path);
+  return 0;
+}
 
 int ConfigCenter::SetTrustedDevicesOnly(bool enabled) {
   if (StoreValues({{"trusted_devices_only", enabled ? "true" : "false"}}) != 0) return -1;

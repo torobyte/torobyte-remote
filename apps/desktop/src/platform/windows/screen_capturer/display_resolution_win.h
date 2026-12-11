@@ -68,6 +68,34 @@ WindowsResolutionModes(const wchar_t *device, const DEVMODEW &current,
     if (result.size() == kMaxDisplayResolutionModes)
       break;
   }
+  // On headless/VPS virtual display adapters (Hyper-V, KVM/QEMU, RDP, Basic Display),
+  // EnumDisplaySettingsW may only report the single active mode even though the driver
+  // accepts additional standard modes via CDS_TEST. Probe common desktop resolutions.
+  if (result.size() <= 1) {
+    static constexpr std::pair<int, int> kVpsFallbackModes[] = {
+        {2560, 1440}, {1920, 1200}, {1920, 1080}, {1680, 1050}, {1600, 900},
+        {1440, 900},  {1366, 768},  {1280, 1024}, {1280, 800},  {1280, 720},
+        {1024, 768}};
+    for (const auto& [w, h] : kVpsFallbackModes) {
+      if (modes.count({w, h})) continue;
+      DEVMODEW probe = current;
+      probe.dmPelsWidth = static_cast<DWORD>(w);
+      probe.dmPelsHeight = static_cast<DWORD>(h);
+      probe.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
+                       (current.dmFields & (DM_POSITION | DM_DISPLAYORIENTATION |
+                                            DM_DISPLAYFIXEDOUTPUT));
+      if (api.change(device, &probe, nullptr, CDS_TEST, nullptr) ==
+          DISP_CHANGE_SUCCESSFUL) {
+        modes[{w, h}] = probe;
+      }
+    }
+    result.clear();
+    for (auto it = modes.rbegin(); it != modes.rend(); ++it) {
+      result.push_back(it->second);
+      if (result.size() == kMaxDisplayResolutionModes)
+        break;
+    }
+  }
   return result;
 }
 
@@ -110,12 +138,27 @@ inline bool WindowsResolutionDeviceKey(const std::wstring &device,
                                        std::string &key) {
   DISPLAY_DEVICEW target{};
   target.cb = sizeof(target);
-  if (!EnumDisplayDevicesW(device.c_str(), 0, &target,
-                           EDD_GET_DEVICE_INTERFACE_NAME) ||
-      !target.DeviceID[0])
-    return false;
-  key = WideToUtf8(device) + "|" + WideToUtf8(target.DeviceID);
-  return true;
+  if (EnumDisplayDevicesW(device.c_str(), 0, &target,
+                          EDD_GET_DEVICE_INTERFACE_NAME) &&
+      target.DeviceID[0]) {
+    key = WideToUtf8(device) + "|" + WideToUtf8(target.DeviceID);
+    return true;
+  }
+  // Virtual / VPS / RDP display adapters often do not expose a PnP monitor
+  // interface name; fall back to the adapter device identity so resolution
+  // switching still works on Windows Server VPS hosts.
+  target = {};
+  target.cb = sizeof(target);
+  if (EnumDisplayDevicesW(device.c_str(), 0, &target, 0) &&
+      target.DeviceID[0]) {
+    key = WideToUtf8(device) + "|" + WideToUtf8(target.DeviceID);
+    return true;
+  }
+  if (!device.empty()) {
+    key = WideToUtf8(device) + "|virtual";
+    return true;
+  }
+  return false;
 }
 
 inline bool ResolveWindowsResolutionDisplay(const DisplayInfo &display,

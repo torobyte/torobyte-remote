@@ -101,7 +101,7 @@ void GuiRuntime::InitializeLan() {
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
     params.video_content_type = MiniRtcVideoContentType::ScreenContent;
     params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
-    params.video_frame_rate = 60;
+    params.video_frame_rate = 30;
     params.video_degradation_preference =
         MiniRtcVideoDegradationPreference::MaintainResolution;
     params.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;

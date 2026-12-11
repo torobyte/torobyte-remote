@@ -143,6 +143,7 @@ component AbIconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> btn-size: 26px;
     in property <length> icon-size: 11px;
+    in property <brush> icon-color: AbTheme.text-strong;
     callback clicked;
 
     width: root.btn-size;
@@ -175,7 +176,7 @@ component AbIconButton inherits Rectangle {
                 ? white
                 : root.danger
                     ? (itouch.has-hover || itouch.pressed ? white : AbTheme.err-text)
-                    : AbTheme.text-strong;
+                    : root.icon-color;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -782,22 +783,32 @@ export component AddressBookPanel inherits Rectangle {
                                     padding-left: 10px + min(folder.depth, 4) * 14px;
                                     padding-right: 8px;
                                     spacing: 6px;
-                                    VerticalLayout {
+                                    HorizontalLayout {
                                         horizontal-stretch: 1;
-                                        alignment: center;
-                                        spacing: 1px;
+                                        spacing: 6px;
                                         Text {
-                                            text: (folder.depth > 0 ? "↳ " : "") + folder.name;
-                                            font-size: 12px;
-                                            font-weight: root.selected-folder-id == folder.id ? 700 : 500;
-                                            color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
-                                            overflow: elide;
+                                            text: FontAwesomeIcons.folder;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                            color: folder.depth > 0 ? #38bdf8 : #f59e0b;
+                                            vertical-alignment: center;
                                         }
-                                        if folder.shared-count > 0: Text {
-                                            text: "Compartida (" + folder.shared-count + ")";
-                                            font-size: 10px;
-                                            color: #0284c7;
-                                            overflow: elide;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text {
+                                                text: folder.name;
+                                                font-size: 12px;
+                                                font-weight: root.selected-folder-id == folder.id ? 700 : 500;
+                                                color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
+                                                overflow: elide;
+                                            }
+                                            if folder.shared-count > 0: Text {
+                                                text: "Compartida (" + folder.shared-count + ")";
+                                                font-size: 10px;
+                                                color: #0284c7;
+                                                overflow: elide;
+                                            }
                                         }
                                     }
                                     Text {
@@ -838,22 +849,32 @@ export component AddressBookPanel inherits Rectangle {
                                     padding-left: 10px + min(folder.depth, 4) * 14px;
                                     padding-right: 8px;
                                     spacing: 6px;
-                                    VerticalLayout {
+                                    HorizontalLayout {
                                         horizontal-stretch: 1;
-                                        alignment: center;
-                                        spacing: 1px;
+                                        spacing: 6px;
                                         Text {
-                                            text: (folder.depth > 0 ? "↳ " : "") + folder.name;
-                                            font-size: 12px;
-                                            font-weight: root.selected-folder-id == folder.id ? 700 : 500;
-                                            color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
-                                            overflow: elide;
+                                            text: FontAwesomeIcons.folder;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                            color: #38bdf8;
+                                            vertical-alignment: center;
                                         }
-                                        Text {
-                                            text: folder.owner-label + (folder.permission == "edit" ? " · Editar" : " · Ver");
-                                            font-size: 10px;
-                                            color: AbTheme.text-muted;
-                                            overflow: elide;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text {
+                                                text: folder.name;
+                                                font-size: 12px;
+                                                font-weight: root.selected-folder-id == folder.id ? 700 : 500;
+                                                color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: folder.owner-label + (folder.permission == "edit" ? " · Editar" : " · Ver");
+                                                font-size: 10px;
+                                                color: AbTheme.text-muted;
+                                                overflow: elide;
+                                            }
                                         }
                                     }
                                     Text {
@@ -1191,8 +1212,8 @@ export component AddressBookPanel inherits Rectangle {
                                                 spacing: 3px;
                                                 Text {
                                                     text: FontAwesomeIcons.microchip;
-                                                    font-family: "Font Awesome 6 Free Solid";
-                                                    font-size: 10px; color: #0284c7;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #0ea5e9;
                                                     vertical-alignment: center;
                                                 }
                                                 Text {
@@ -1205,8 +1226,8 @@ export component AddressBookPanel inherits Rectangle {
                                                 spacing: 3px;
                                                 Text {
                                                     text: FontAwesomeIcons.memory;
-                                                    font-family: "Font Awesome 6 Free Solid";
-                                                    font-size: 10px; color: #0284c7;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #8b5cf6;
                                                     vertical-alignment: center;
                                                 }
                                                 Text {
@@ -1219,8 +1240,8 @@ export component AddressBookPanel inherits Rectangle {
                                                 spacing: 3px;
                                                 Text {
                                                     text: FontAwesomeIcons.hard-drive;
-                                                    font-family: "Font Awesome 6 Free Solid";
-                                                    font-size: 10px; color: #0284c7;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #f59e0b;
                                                     vertical-alignment: center;
                                                 }
                                                 Text {
@@ -1269,31 +1290,37 @@ export component AddressBookPanel inherits Rectangle {
                                         }
                                         AbIconButton {
                                             icon: FontAwesomeIcons.code;
+                                            icon-color: #0ea5e9;
                                             tooltip: "Diagnóstico, consola y scripts";
                                             clicked => { root.open-diag-device(dev.device-id, dev.name); }
                                         }
                                         if dev.online: AbIconButton {
                                             icon: FontAwesomeIcons.folder-open;
+                                            icon-color: #f59e0b;
                                             tooltip: "Explorador de archivos en segundo plano";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
                                         if !dev.online: AbIconButton {
                                             icon: FontAwesomeIcons.bolt;
+                                            icon-color: #10b981;
                                             tooltip: "Encender por Wake-on-LAN";
                                             clicked => { root.wol-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
                                             icon: FontAwesomeIcons.video;
+                                            icon-color: #8b5cf6;
                                             tooltip: "Videollamada en chat";
                                             clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
                                         AbIconButton {
                                             icon: FontAwesomeIcons.comment;
+                                            icon-color: #3b82f6;
                                             tooltip: "Chat";
                                             clicked => { root.chat-device(dev.device-id, dev.name); }
                                         }
                                         if dev.can-edit: AbIconButton {
                                             icon: FontAwesomeIcons.pen;
+                                            icon-color: #64748b;
                                             tooltip: "Editar";
                                             enabled: !root.busy;
                                             clicked => { root.open-edit-device(dev.id); }
@@ -1417,11 +1444,56 @@ export component AddressBookPanel inherits Rectangle {
                                                 vertical-alignment: center;
                                             }
                                         }
-                                        if dev.resource-summary != "": Text {
-                                            text: dev.resource-summary;
-                                            font-size: 10px; font-weight: 600;
-                                            color: #0284c7;
-                                            overflow: elide;
+                                        if dev.has-telemetry: HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            if dev.os-label != "": Text {
+                                                text: dev.os-label;
+                                                font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                                vertical-alignment: center;
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 3px;
+                                                Text {
+                                                    text: FontAwesomeIcons.microchip;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #0ea5e9;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    text: dev.cpu-pct + "%";
+                                                    font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            if dev.ram-pct >= 0: HorizontalLayout {
+                                                spacing: 3px;
+                                                Text {
+                                                    text: FontAwesomeIcons.memory;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #8b5cf6;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    text: dev.ram-pct + "%";
+                                                    font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            if dev.disk-pct >= 0: HorizontalLayout {
+                                                spacing: 3px;
+                                                Text {
+                                                    text: FontAwesomeIcons.hard-drive;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900;
+                                                    font-size: 10px; color: #f59e0b;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    text: dev.disk-pct + "%";
+                                                    font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1430,7 +1502,7 @@ export component AddressBookPanel inherits Rectangle {
                                         height: 28px;
                                         spacing: 3px;
                                         alignment: end;
-                                        AbIconButton {
+                                        if !dev.is-self: AbIconButton {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             primary: true;
@@ -1442,6 +1514,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.code;
+                                            icon-color: #0ea5e9;
                                             tooltip: "Diagnóstico, consola y scripts";
                                             clicked => { root.open-diag-device(dev.device-id, dev.name); }
                                         }
@@ -1449,6 +1522,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.folder-open;
+                                            icon-color: #f59e0b;
                                             tooltip: "Explorador de archivos";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
@@ -1456,6 +1530,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.bolt;
+                                            icon-color: #10b981;
                                             tooltip: "Encender Wake-on-LAN";
                                             clicked => { root.wol-device(dev.device-id, dev.name); }
                                         }
@@ -1463,6 +1538,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.video;
+                                            icon-color: #8b5cf6;
                                             tooltip: "Videollamada en chat";
                                             clicked => { root.call-device(dev.device-id, dev.name); }
                                         }
@@ -1470,6 +1546,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.comment;
+                                            icon-color: #3b82f6;
                                             tooltip: "Chat";
                                             clicked => { root.chat-device(dev.device-id, dev.name); }
                                         }
@@ -1477,6 +1554,7 @@ export component AddressBookPanel inherits Rectangle {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.pen;
+                                            icon-color: #64748b;
                                             tooltip: "Editar";
                                             enabled: !root.busy;
                                             clicked => { root.open-edit-device(dev.id); }
@@ -1814,7 +1892,7 @@ export component AddressBookPanel inherits Rectangle {
 
                 // Branded Navy Header
                 Rectangle {
-                    height: 54px;
+                    height: 56px;
                     background: @linear-gradient(90deg, #0b2452 0%, #0f3a82 55%, #0284c7 100%);
                     HorizontalLayout {
                         padding-left: 16px; padding-right: 12px; spacing: 10px;
@@ -1829,9 +1907,22 @@ export component AddressBookPanel inherits Rectangle {
                                 font-size: 10.5px; color: #cbd5e1; overflow: elide;
                             }
                         }
-                        AbButton {
-                            height: 28px; font-size: 11px; text: "✕";
-                            clicked => { root.diag-modal-open = false; }
+                        Rectangle {
+                            width: 30px; height: 30px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 8px;
+                            background: diag-close-ta.has-hover ? #ffffff33 : #ffffff1a;
+                            border-width: 1px; border-color: #ffffff33;
+                            Text {
+                                text: FontAwesomeIcons.xmark;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: white;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            diag-close-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.diag-modal-open = false; }
+                            }
                         }
                     }
                 }
@@ -1839,32 +1930,32 @@ export component AddressBookPanel inherits Rectangle {
                 // Body
                 VerticalLayout {
                     vertical-stretch: 1;
-                    padding: 12px;
-                    spacing: 10px;
+                    padding: 14px;
+                    spacing: 11px;
 
                     // 5 Executive KPI Cards
                     HorizontalLayout {
                         spacing: 8px;
-                        height: 76px;
+                        height: 82px;
 
                         // CPU Card
                         Rectangle {
                             horizontal-stretch: 1; border-radius: 10px;
                             background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 9px; spacing: 5px;
+                                padding: 10px; spacing: 6px;
                                 HorizontalLayout {
-                                    spacing: 5px;
-                                    Text { text: FontAwesomeIcons.microchip; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #0284c7; vertical-alignment: center; }
+                                    spacing: 6px;
+                                    Text { text: FontAwesomeIcons.microchip; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px; color: #0ea5e9; vertical-alignment: center; }
                                     Text { text: "CPU"; font-size: 10.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
                                 }
-                                Text { text: root.diag-cpu-pct + "%"; font-size: 16px; font-weight: 800; color: AbTheme.text-primary; }
+                                Text { text: root.diag-cpu-pct + "%"; font-size: 17px; font-weight: 800; color: AbTheme.text-primary; }
                                 Rectangle {
                                     height: 6px; border-radius: 3px; background: AbTheme.border-subtle;
                                     Rectangle {
                                         x: 0; y: 0; height: parent.height; border-radius: 3px;
                                         width: parent.width * max(0.0, min(1.0, root.diag-cpu-pct / 100.0));
-                                        background: root.diag-cpu-pct >= 85 ? #dc2626 : #0284c7;
+                                        background: root.diag-cpu-pct >= 85 ? #dc2626 : #0ea5e9;
                                     }
                                 }
                             }
@@ -1872,22 +1963,22 @@ export component AddressBookPanel inherits Rectangle {
 
                         // RAM Card
                         Rectangle {
-                            horizontal-stretch: 1; border-radius: 10px;
+                            horizontal-stretch: 1.1; border-radius: 10px;
                             background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 9px; spacing: 5px;
+                                padding: 10px; spacing: 6px;
                                 HorizontalLayout {
-                                    spacing: 5px;
-                                    Text { text: FontAwesomeIcons.memory; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #0284c7; vertical-alignment: center; }
+                                    spacing: 6px;
+                                    Text { text: FontAwesomeIcons.memory; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px; color: #8b5cf6; vertical-alignment: center; }
                                     Text { text: "RAM"; font-size: 10.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
                                 }
-                                Text { text: root.diag-ram-detail; font-size: 12px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
+                                Text { text: root.diag-ram-detail; font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
                                 Rectangle {
                                     height: 6px; border-radius: 3px; background: AbTheme.border-subtle;
                                     Rectangle {
                                         x: 0; y: 0; height: parent.height; border-radius: 3px;
                                         width: parent.width * max(0.0, min(1.0, root.diag-ram-pct / 100.0));
-                                        background: root.diag-ram-pct >= 85 ? #d97706 : #0284c7;
+                                        background: root.diag-ram-pct >= 85 ? #d97706 : #8b5cf6;
                                     }
                                 }
                             }
@@ -1895,22 +1986,22 @@ export component AddressBookPanel inherits Rectangle {
 
                         // Disk Card
                         Rectangle {
-                            horizontal-stretch: 1; border-radius: 10px;
+                            horizontal-stretch: 1.1; border-radius: 10px;
                             background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 9px; spacing: 5px;
+                                padding: 10px; spacing: 6px;
                                 HorizontalLayout {
-                                    spacing: 5px;
-                                    Text { text: FontAwesomeIcons.hard-drive; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #0284c7; vertical-alignment: center; }
+                                    spacing: 6px;
+                                    Text { text: FontAwesomeIcons.hard-drive; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px; color: #f59e0b; vertical-alignment: center; }
                                     Text { text: "Disco"; font-size: 10.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
                                 }
-                                Text { text: root.diag-disk-detail; font-size: 12px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
+                                Text { text: root.diag-disk-detail; font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
                                 Rectangle {
                                     height: 6px; border-radius: 3px; background: AbTheme.border-subtle;
                                     Rectangle {
                                         x: 0; y: 0; height: parent.height; border-radius: 3px;
                                         width: parent.width * max(0.0, min(1.0, root.diag-disk-pct / 100.0));
-                                        background: root.diag-disk-pct >= 90 ? #dc2626 : #0284c7;
+                                        background: root.diag-disk-pct >= 90 ? #dc2626 : #f59e0b;
                                     }
                                 }
                             }
@@ -1918,13 +2009,17 @@ export component AddressBookPanel inherits Rectangle {
 
                         // System / Agent Card
                         Rectangle {
-                            horizontal-stretch: 1.25; border-radius: 10px;
+                            horizontal-stretch: 1.15; border-radius: 10px;
                             background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 9px; spacing: 3px;
-                                Text { text: "Sistema / Agente"; font-size: 10px; font-weight: 700; color: AbTheme.text-muted; }
-                                Text { text: root.diag-os-name; font-size: 11.5px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
-                                Text { text: root.diag-app-version != "" ? "App " + root.diag-app-version : "Telemetría activa"; font-size: 10px; color: AbTheme.text-muted; overflow: elide; }
+                                padding: 10px; spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: FontAwesomeIcons.display; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #0284c7; vertical-alignment: center; }
+                                    Text { text: "Sistema / Agente"; font-size: 10px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                }
+                                Text { text: root.diag-os-name; font-size: 12px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
+                                Text { text: root.diag-app-version != "" ? "App v" + root.diag-app-version : "Telemetría activa"; font-size: 10px; color: AbTheme.text-muted; overflow: elide; }
                             }
                         }
 
@@ -1933,41 +2028,53 @@ export component AddressBookPanel inherits Rectangle {
                             horizontal-stretch: 1.25; border-radius: 10px;
                             background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 9px; spacing: 3px;
-                                Text { text: "Usuario / Host"; font-size: 10px; font-weight: 700; color: AbTheme.text-muted; }
-                                Text { text: root.diag-hostname; font-size: 11.5px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
+                                padding: 10px; spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: FontAwesomeIcons.user; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #10b981; vertical-alignment: center; }
+                                    Text { text: "Usuario / Host"; font-size: 10px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                }
+                                Text { text: root.diag-hostname; font-size: 12px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
                                 Text { text: root.diag-user-ip; font-size: 10px; color: AbTheme.text-muted; overflow: elide; }
                             }
                         }
                     }
 
-                    // Action Button Strip
+                    // Action Button Strip (clean uniform heights, zero broken unicode icons)
                     HorizontalLayout {
                         spacing: 6px;
-                        AbButton { height: 28px; font-size: 11px; text: "⬆ Actualizar agente"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "remote_update", ""); } }
-                        AbButton { height: 28px; font-size: 11px; text: "Info sistema"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_sysinfo", ""); } }
-                        AbButton { height: 28px; font-size: 11px; text: "Red / IPs"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_net", ""); } }
-                        AbButton { height: 28px; font-size: 11px; primary: true; text: "🔧 Mantención completa (1 clic)"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "maint_full", ""); } }
-                        AbButton { height: 28px; font-size: 11px; text: "Top procesos"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_processes", ""); } }
-                        AbButton { height: 28px; font-size: 11px; text: "Ping 8.8.8.8"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_ping", "8.8.8.8"); } }
+                        AbButton { height: 30px; font-size: 11px; text: "Actualizar agente"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "remote_update", ""); } }
+                        AbButton { height: 30px; font-size: 11px; text: "Info sistema"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_sysinfo", ""); } }
+                        AbButton { height: 30px; font-size: 11px; text: "Red / IPs"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_net", ""); } }
+                        AbButton { height: 30px; font-size: 11px; primary: true; text: "Mantención completa (1 clic)"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "maint_full", ""); } }
+                        AbButton { height: 30px; font-size: 11px; text: "Top procesos"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_processes", ""); } }
+                        AbButton { height: 30px; font-size: 11px; text: "Ping 8.8.8.8"; enabled: !root.diag-busy; clicked => { root.run-diag-command(root.diag-device-id, "diag_ping", "8.8.8.8"); } }
                     }
 
-                    // Executive Section Header + Tabs
+                    // Executive Section Header + Compact Segmented Tabs
                     HorizontalLayout {
                         spacing: 8px;
-                        Text {
-                            text: "Centro de diagnóstico";
-                            font-size: 13px; font-weight: 800; color: AbTheme.text-primary;
-                            vertical-alignment: center; horizontal-stretch: 1;
+                        HorizontalLayout {
+                            horizontal-stretch: 1; spacing: 7px;
+                            Text {
+                                text: FontAwesomeIcons.wrench;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: #0ea5e9; vertical-alignment: center;
+                            }
+                            Text {
+                                text: "Centro de diagnóstico";
+                                font-size: 13px; font-weight: 800; color: AbTheme.text-primary;
+                                vertical-alignment: center;
+                            }
                         }
                         AbButton {
-                            height: 26px; font-size: 11px;
+                            width: 136px; height: 28px; font-size: 11px;
                             primary: root.diag-active-tab == 0;
                             text: "Scripts en 1 clic";
                             clicked => { root.diag-active-tab = 0; }
                         }
                         AbButton {
-                            height: 26px; font-size: 11px;
+                            width: 136px; height: 28px; font-size: 11px;
                             primary: root.diag-active-tab == 1;
                             text: "Consola remota";
                             clicked => { root.diag-active-tab = 1; root.diag-show-console = true; }
@@ -1982,31 +2089,45 @@ export component AddressBookPanel inherits Rectangle {
                         border-width: 1px;
                         border-color: AbTheme.border;
                         VerticalLayout {
-                            padding: 10px; spacing: 8px;
+                            padding: 12px; spacing: 8px;
                             Text {
-                                text: root.diag-busy ? "⏳ Ejecutando diagnóstico en el equipo remoto…" : "Biblioteca de scripts en 1 clic (ejecución en segundo plano)";
-                                font-size: 11.5px; font-weight: 700; color: root.diag-busy ? #0284c7 : AbTheme.text-strong;
+                                text: root.diag-busy ? "Ejecutando diagnóstico en el equipo remoto…" : "Biblioteca de scripts en 1 clic (ejecución en segundo plano)";
+                                font-size: 11.5px; font-weight: 700; color: root.diag-busy ? #0ea5e9 : AbTheme.text-strong;
                             }
                             ScrollView {
                                 vertical-stretch: 1;
                                 VerticalLayout {
-                                    spacing: 5px; alignment: start;
+                                    spacing: 6px; alignment: start;
                                     if root.diag-scripts.length == 0: Text {
                                         text: "Aún no hay scripts guardados en tu biblioteca. Puedes crearlos desde el Portal Técnico o usar los botones rápidos superiores.";
                                         font-size: 11px; color: AbTheme.text-muted; wrap: word-wrap;
                                     }
                                     for sc in root.diag-scripts: Rectangle {
-                                        height: 36px; border-radius: 8px;
+                                        height: 38px; border-radius: 8px;
                                         background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                         HorizontalLayout {
-                                            padding-left: 10px; padding-right: 8px; spacing: 8px;
+                                            padding-left: 12px; padding-right: 8px; spacing: 10px;
                                             Text {
-                                                text: "▶ " + sc.name + " [" + sc.command-type + "]";
-                                                font-size: 11.5px; font-weight: 600; color: AbTheme.text-primary;
+                                                text: FontAwesomeIcons.play;
+                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                                                color: #0ea5e9; vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: sc.name;
+                                                font-size: 11.5px; font-weight: 700; color: AbTheme.text-primary;
                                                 vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                             }
+                                            Rectangle {
+                                                width: 78px; height: 20px; y: (parent.height - self.height) / 2;
+                                                border-radius: 10px; background: AbTheme.accent-chip;
+                                                Text {
+                                                    text: sc.command-type;
+                                                    font-size: 9.5px; font-weight: 700; color: AbTheme.text-accent;
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                            }
                                             AbButton {
-                                                height: 24px; font-size: 10.5px; primary: true; text: "Ejecutar";
+                                                width: 88px; height: 26px; font-size: 11px; primary: true; text: "Ejecutar";
                                                 enabled: !root.diag-busy;
                                                 clicked => { root.run-diag-command(root.diag-device-id, sc.command-type, sc.command-text); }
                                             }
@@ -2021,7 +2142,7 @@ export component AddressBookPanel inherits Rectangle {
                     if root.diag-active-tab == 1: HorizontalLayout {
                         spacing: 6px;
                         AbButton {
-                            height: 32px; font-size: 11px;
+                            width: 96px; height: 32px; font-size: 11px;
                             text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD/Shell" : "Bash");
                             clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
                         }
@@ -2039,7 +2160,7 @@ export component AddressBookPanel inherits Rectangle {
                             }
                         }
                         AbButton {
-                            height: 32px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
+                            width: 96px; height: 32px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
                             enabled: !root.diag-busy && root.diag-shell-input != "";
                             clicked => {
                                 root.diag-show-console = true;
@@ -2074,17 +2195,22 @@ export component AddressBookPanel inherits Rectangle {
 
                     // Bottom Executive Drawer Toggle Bar
                     Rectangle {
-                        height: 38px; border-radius: 9px;
+                        height: 40px; border-radius: 9px;
                         background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
                         HorizontalLayout {
-                            padding-left: 10px; padding-right: 8px; spacing: 8px;
+                            padding-left: 12px; padding-right: 8px; spacing: 8px;
                             Text {
-                                text: "ℹ  La salida detallada de consola se muestra bajo demanda para mantener una vista ejecutiva y limpia.";
+                                text: FontAwesomeIcons.circle-info;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                color: #0ea5e9; vertical-alignment: center;
+                            }
+                            Text {
+                                text: "La salida detallada de consola se muestra bajo demanda para mantener una vista ejecutiva y limpia.";
                                 font-size: 10.5px; color: AbTheme.text-muted;
                                 vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                             }
                             AbButton {
-                                height: 26px; font-size: 11px;
+                                width: 176px; height: 28px; font-size: 11px;
                                 text: root.diag-show-console ? ">_ Ocultar detalle técnico" : ">_ Ver detalle técnico";
                                 clicked => { root.diag-show-console = !root.diag-show-console; }
                             }

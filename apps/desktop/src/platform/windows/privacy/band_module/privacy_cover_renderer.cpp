@@ -8,9 +8,81 @@
 
 #include <algorithm>
 #include <array>
+#include <fstream>
+#include <string>
 
 namespace crossdesk {
 namespace {
+
+std::wstring Utf8ToWideLocal(const std::string& s) {
+  if (s.empty()) return {};
+  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring out(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
+  return out;
+}
+
+void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image) {
+  out_text = L"Soporte técnico en curso — Torobyte";
+  out_image.clear();
+  std::ifstream in("C:\\ProgramData\\TorobyteRemote\\privacy_cover.txt", std::ios::binary);
+  if (!in) return;
+  std::string line1, line2;
+  if (std::getline(in, line1)) {
+    while (!line1.empty() && (line1.back() == '\r' || line1.back() == '\n')) line1.pop_back();
+    if (!line1.empty()) out_text = Utf8ToWideLocal(line1);
+  }
+  if (std::getline(in, line2)) {
+    while (!line2.empty() && (line2.back() == '\r' || line2.back() == '\n')) line2.pop_back();
+    if (!line2.empty()) out_image = Utf8ToWideLocal(line2);
+  }
+}
+
+void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path) {
+  if (image_path.empty()) return;
+  HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
+  if (!gdiplus) return;
+  struct GdiplusStartupInput {
+    UINT32 GdiplusVersion;
+    void* DebugEventCallback;
+    BOOL SuppressBackgroundThread;
+    BOOL SuppressExternalCodecs;
+  };
+  using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
+  using ShutdownFn = void(__stdcall*)(ULONG_PTR);
+  using CreateFromHdcFn = int(__stdcall*)(HDC, void**);
+  using DeleteGraphicsFn = int(__stdcall*)(void*);
+  using LoadImageFn = int(__stdcall*)(const wchar_t*, void**);
+  using DisposeImageFn = int(__stdcall*)(void*);
+  using DrawImageRectIFn = int(__stdcall*)(void*, void*, int, int, int, int);
+
+  auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
+  auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
+  auto create_gfx = reinterpret_cast<CreateFromHdcFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
+  auto delete_gfx = reinterpret_cast<DeleteGraphicsFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
+  auto load_img = reinterpret_cast<LoadImageFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
+  auto dispose_img = reinterpret_cast<DisposeImageFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
+  auto draw_img = reinterpret_cast<DrawImageRectIFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
+
+  if (startup && shutdown && create_gfx && delete_gfx && load_img && dispose_img && draw_img) {
+    ULONG_PTR token = 0;
+    GdiplusStartupInput input{1, nullptr, FALSE, FALSE};
+    if (startup(&token, &input, nullptr) == 0) {
+      void* img = nullptr;
+      if (load_img(image_path.c_str(), &img) == 0 && img) {
+        void* gfx = nullptr;
+        if (create_gfx(dc, &gfx) == 0 && gfx) {
+          draw_img(gfx, img, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+          delete_gfx(gfx);
+        }
+        dispose_img(img);
+      }
+      shutdown(token);
+    }
+  }
+  FreeLibrary(gdiplus);
+}
 
 constexpr size_t kInstructionLines = 2;
 constexpr size_t kBrandLine = kInstructionLines;
@@ -48,6 +120,11 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   const int height = rect.bottom - rect.top;
   if (width <= 0 || height <= 0) return false;
   if (style == PrivacyCoverStyle::black) return true;
+  std::wstring custom_text_w, custom_image_w;
+  LoadCustomPrivacyCover(custom_text_w, custom_image_w);
+  if (!custom_image_w.empty()) {
+    DrawBackgroundImageDynamic(dc, rect, custom_image_w);
+  }
   const bool allow_local_unlock = style == PrivacyCoverStyle::unlock_hint;
   // Scale with the monitor DPI, shrinking the whole group on small displays.
   // All coordinates remain in the owning window's physical-pixel context.
@@ -71,7 +148,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::array<Line, kInstructionLines + 1> lines{{
       {unlock_hint, 17, FW_NORMAL, RGB(166, 174, 186)},
       {L"+", 16, FW_SEMIBOLD, RGB(229, 233, 240)},
-      {L"Soporte técnico en curso — Torobyte", 28, FW_SEMIBOLD, RGB(255, 255, 255)},
+      {custom_text_w.c_str(), 28, FW_SEMIBOLD, RGB(255, 255, 255)},
   }};
   constexpr UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
   constexpr UINT brand_flags = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;

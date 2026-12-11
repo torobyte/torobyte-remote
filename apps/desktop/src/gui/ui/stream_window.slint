@@ -1510,6 +1510,7 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.user-secret;
+                    selected: root.privacy-active;
                     slashed: root.privacy-off && !root.privacy-unsupported;
                     muted: root.privacy-unsupported || root.view-only;
                     action-enabled: root.privacy-visible && root.privacy-can-toggle;

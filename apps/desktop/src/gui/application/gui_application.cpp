@@ -2446,6 +2446,13 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   const auto selected = std::find(std::begin(modes), std::end(modes), mode);
   main->set_privacy_mode_index(selected == std::end(modes) ? 0 : static_cast<int>(selected - modes));
 #endif
+  main->set_privacy_custom_text(UiText(config_center_->GetPrivacyCustomText()));
+  {
+    const std::string img = config_center_->GetPrivacyCustomImage();
+    main->set_privacy_custom_image_name(
+        img.empty() ? slint::SharedString{}
+                    : UiText(std::filesystem::path(img).filename().string()));
+  }
 #if defined(__OHOS__)
   // The sandbox default is not the system desktop. Show the actual receive
   // location until a public directory has been selected and authorized.
@@ -2904,6 +2911,30 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                                                   : "Formato no compatible (usa PNG o JPG)"));
           }
         });
+  });
+  main->on_save_privacy_custom_text([this, main](slint::SharedString text) {
+    if (!config_center_) return;
+    config_center_->SetPrivacyCustomText(std::string(text));
+    SyncPrivacyScreenSettings();
+  });
+  main->on_pick_privacy_custom_image([this, main] {
+    OpenFileDialog(
+        localization_language_index_ == 1
+            ? "Select privacy screen background image"
+            : "Seleccionar imagen de fondo para pantalla de privacidad",
+        [this, main](std::string path) {
+          if (path.empty() || !config_center_) return;
+          config_center_->SetPrivacyCustomImage(path);
+          main->set_privacy_custom_image_name(
+              UiText(std::filesystem::path(path).filename().string()));
+          SyncPrivacyScreenSettings();
+        });
+  });
+  main->on_clear_privacy_custom_image([this, main] {
+    if (!config_center_) return;
+    config_center_->SetPrivacyCustomImage("");
+    main->set_privacy_custom_image_name("");
+    SyncPrivacyScreenSettings();
   });
   main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
     OpenStandaloneChat(std::string(remote_id), std::string(display_name));

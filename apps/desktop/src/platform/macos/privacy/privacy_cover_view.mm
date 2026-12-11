@@ -107,6 +107,9 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 
 @interface CrossDeskPrivacyCoverView : NSView
 @property(nonatomic, strong) NSImage* logo;
+@property(nonatomic, strong) NSImage* customBackground;
+@property(nonatomic, copy) NSString* customBackgroundPath;
+@property(nonatomic, copy) NSString* customText;
 @property(nonatomic, copy) NSString* unlockHint;
 @property(nonatomic) BOOL allowLocalUnlock;
 @property(nonatomic) BOOL blackScreen;
@@ -121,11 +124,30 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   if (self.blackScreen) return;
   const CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
   if (width <= 0 || height <= 0) return;
+  // Draw custom background image (aspect-fill) if configured.
+  if (self.customBackground && self.customBackground.valid &&
+      self.customBackground.size.width > 0 && self.customBackground.size.height > 0) {
+    const CGFloat iw = self.customBackground.size.width;
+    const CGFloat ih = self.customBackground.size.height;
+    const CGFloat scale_bg = std::max(width / iw, height / ih);
+    const CGFloat dw = iw * scale_bg;
+    const CGFloat dh = ih * scale_bg;
+    NSRect dst = NSMakeRect((width - dw) / 2.0, (height - dh) / 2.0, dw, dh);
+    [self.customBackground drawInRect:dst fromRect:NSZeroRect
+                            operation:NSCompositingOperationSourceOver
+                             fraction:1.0 respectFlipped:YES
+                                hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
+    [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.38] setFill];
+    NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+  }
   // Match the Windows cover's sizes, colors and bottom-left alignment.
   // AppKit coordinates are points; Retina backing scale is applied by AppKit.
   const CGFloat scale = std::min({CGFloat(1), width / 960, height / 280});
   const CGFloat margin = 32 * scale, brand_gap = 12 * scale;
-  NSAttributedString* brand = Text(@"Soporte técnico en curso — Torobyte", 28 * scale,
+  NSString* headline = (self.customText.length > 0)
+                           ? self.customText
+                           : @"Soporte técnico en curso — Torobyte";
+  NSAttributedString* brand = Text(headline, 28 * scale,
                                    NSFontWeightSemibold, NSColor.whiteColor);
   NSAttributedString* subtitle = Text(@"Sesión remota protegida · Pantalla oculta por privacidad",
                                       15 * scale, NSFontWeightRegular,
@@ -156,7 +178,8 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 
 namespace crossdesk {
 bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
-                               bool black_screen) {
+                               bool black_screen, NSString* custom_text,
+                               NSString* custom_image_path) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
   if (!black_screen && !cover.logo) {
     cover.logo = LoadPrivacyLogo();
@@ -165,13 +188,26 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
   cover.unlockHint = hint ?: @"To turn off the privacy screen, press";
   cover.allowLocalUnlock = allow_local_unlock;
   cover.blackScreen = black_screen;
+  cover.customText = custom_text ?: @"";
+  NSString* img_path = custom_image_path ?: @"";
+  if (![img_path isEqualToString:(cover.customBackgroundPath ?: @"")]) {
+    cover.customBackgroundPath = img_path;
+    if (img_path.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:img_path]) {
+      NSImage* img = [[NSImage alloc] initWithContentsOfFile:img_path];
+      cover.customBackground = (img && img.valid) ? img : nil;
+    } else {
+      cover.customBackground = nil;
+    }
+  }
   cover.needsDisplay = YES;
   return true;
 }
 NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,
-                                  bool black_screen) {
+                                  bool black_screen, NSString* custom_text,
+                                  NSString* custom_image_path) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
-  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen)) return nil;
+  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen,
+                                 custom_text, custom_image_path)) return nil;
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

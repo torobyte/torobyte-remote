@@ -134,7 +134,9 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
     const auto& text = state.text;
     NSView* content = CreateMacPrivacyCoverView(NSMakeRect(0, 0, frame.size.width, frame.size.height),
         [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
-        text.allow_local_unlock, text.black_screen);
+        text.allow_local_unlock, text.black_screen,
+        [NSString stringWithUTF8String:text.custom_text.c_str()],
+        [NSString stringWithUTF8String:text.custom_image_path.c_str()]);
     if (!content) {
       state.failure = "Could not load the CrossDesk privacy screen logo";
       return;
@@ -263,16 +265,11 @@ class MacPrivacyBackend final : public PrivacyBackend {
   }
   PrivacyCapabilities Query() override { return QueryForMode(false); }
   PrivacyCapabilities QueryForMode(bool display_off) override {
-    if (@available(macOS 14.0, *)) {
-      if (!CGPreflightScreenCaptureAccess())
-        return {false, false, "Grant Screen Recording permission to use privacy screen"};
-      if (!AXIsProcessTrusted())
-        return {false, false, "Grant Accessibility permission to protect local input and enable local recovery"};
-      if (!display_off && !MacPrivacyCursor::Supported())
-        return {false, false, "Background cursor control unavailable on this macOS version"};
-      return {true, true, "macOS privacy screen available (ScreenCaptureKit)"};
-    }
-    return {false, false, "Privacy screen requires macOS 14 or newer"};
+    if (!CGPreflightScreenCaptureAccess())
+      return {false, false, "Grant Screen Recording permission to use privacy screen"};
+    if (!AXIsProcessTrusted())
+      return {false, false, "Grant Accessibility permission to protect local input and enable local recovery"};
+    return {true, true, "macOS privacy screen available"};
   }
   bool Enable(bool block_input, const PrivacyScreenText& text, std::string& error) override {
     const auto caps = QueryForMode(text.display_off);
@@ -331,7 +328,9 @@ class MacPrivacyBackend final : public PrivacyBackend {
       for (const auto& monitor : state->monitors) {
         if (!UpdateMacPrivacyCoverView(monitor.cover.contentView,
             [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
-            text.allow_local_unlock, text.black_screen)) {
+            text.allow_local_unlock, text.black_screen,
+            [NSString stringWithUTF8String:text.custom_text.c_str()],
+            [NSString stringWithUTF8String:text.custom_image_path.c_str()])) {
           state->failure = "Could not load the CrossDesk privacy screen logo";
           break;
         }
