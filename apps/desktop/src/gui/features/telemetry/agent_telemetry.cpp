@@ -23,6 +23,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <iphlpapi.h>
 #include <wtsapi32.h>
 #elif defined(__APPLE__)
@@ -671,6 +672,103 @@ CommandExecResult HandleFsDownload(const std::string& raw_path) {
   return res;
 }
 
+CommandExecResult HandleFsUploadChunk(const std::string& arg) {
+  CommandExecResult res;
+  auto j = nlohmann::json::parse(arg, nullptr, false);
+  if (!j.is_object()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Bloque JSON inválido.";
+    return res;
+  }
+  const std::string dest_str = TrimStr(j.value("path", std::string{}));
+  const uint64_t offset = j.value("offset", uint64_t{0});
+  const uint64_t total = j.value("total", uint64_t{0});
+  const bool is_final = j.value("final", false);
+  const std::string b64 = j.value("data_b64", std::string{});
+  if (dest_str.empty()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Ruta de destino vacía.";
+    return res;
+  }
+  std::vector<uint8_t> decoded;
+  if (!Base64Decode(b64, &decoded) || decoded.size() > 16 * 1024 * 1024) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Bloque Base64 inválido.";
+    return res;
+  }
+  const fs::path dest = Utf8ToPath(dest_str);
+  const fs::path part = Utf8ToPath(dest_str + ".tbpart");
+  std::error_code ec;
+  if (dest.has_parent_path()) fs::create_directories(dest.parent_path(), ec);
+  std::ios::openmode mode = std::ios::binary | (offset == 0 ? std::ios::trunc : std::ios::app);
+  std::ofstream out(part, mode);
+  if (!out.is_open()) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "No se pudo abrir archivo temporal en destino: " + PathToUtf8(part);
+    return res;
+  }
+  if (!decoded.empty()) {
+    out.write(reinterpret_cast<const char*>(decoded.data()),
+              static_cast<std::streamsize>(decoded.size()));
+  }
+  out.close();
+  if (!out) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "Error de escritura en disco en bloque " + std::to_string(offset);
+    return res;
+  }
+  if (is_final) {
+    fs::remove(dest, ec);
+    ec.clear();
+    fs::rename(part, dest, ec);
+    if (ec) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "No se pudo finalizar archivo destino: " + ec.message();
+      return res;
+    }
+    res.status = "completed";
+    res.exit_code = 0;
+    res.output = "Archivo guardado (" + std::to_string(total > 0 ? total : (offset + decoded.size())) + " bytes).";
+    return res;
+  }
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "ok:" + std::to_string(offset + decoded.size());
+  return res;
+}
+
+CommandExecResult HandleOpenCall(const std::string& url) {
+  CommandExecResult res;
+  const std::string clean = TrimStr(url);
+  if (clean.rfind("https://", 0) != 0 || clean.find("/call/") == std::string::npos ||
+      clean.find('"') != std::string::npos || clean.find('\'') != std::string::npos ||
+      clean.find(';') != std::string::npos || clean.find('&') == 0) {
+    res.status = "failed";
+    res.exit_code = 1;
+    res.output = "URL de llamada inválida.";
+    return res;
+  }
+#ifdef _WIN32
+  ShellExecuteA(nullptr, "open", clean.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif defined(__APPLE__)
+  std::string cmd = "open \"" + clean + "\" >/dev/null 2>&1 &";
+  std::system(cmd.c_str());
+#else
+  std::string cmd = "xdg-open \"" + clean + "\" >/dev/null 2>&1 &";
+  std::system(cmd.c_str());
+#endif
+  res.status = "completed";
+  res.exit_code = 0;
+  res.output = "Llamada HD abierta en el equipo remoto.";
+  return res;
+}
+
 CommandExecResult HandleFsUpload(const std::string& arg) {
   CommandExecResult res;
   const auto nl = arg.find('\n');
@@ -1053,6 +1151,8 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   if (command_type == "fs_list") return HandleFsList(command_arg);
   if (command_type == "fs_download") return HandleFsDownload(command_arg);
   if (command_type == "fs_upload") return HandleFsUpload(command_arg);
+  if (command_type == "fs_upload_chunk") return HandleFsUploadChunk(command_arg);
+  if (command_type == "open_call") return HandleOpenCall(command_arg);
   if (command_type == "fs_mkdir") return HandleFsMkdir(command_arg);
   if (command_type == "fs_rename") return HandleFsRename(command_arg);
   if (command_type == "fs_delete") return HandleFsDelete(command_arg);

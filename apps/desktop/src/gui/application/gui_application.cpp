@@ -10512,6 +10512,12 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
         UiText(localization::Literal("请输入有效的 9 位设备 ID", localization_language_index_)));
     return;
   }
+  const std::string my_local_id = StripNineDigits(std::string(client_id_));
+  if (!my_local_id.empty() && StripNineDigits(remote_id) == my_local_id) {
+    ui_->main->set_connection_input_error(
+        UiText("No puedes conectarte por remoto a tu propio equipo."));
+    return;
+  }
   ui_->main->set_connection_input_error("");
   if (auto existing = FindRemoteSession(remote_id);
       existing && !existing->closing_ && existing->connection_established_) {
@@ -10772,8 +10778,8 @@ void GuiApplication::InitAccountSession() {
           return;
         }
         const int64_t cid = enq.created_id;
-        for (int attempt = 0; attempt < 45; ++attempt) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        for (int attempt = 0; attempt < 90; ++attempt) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(300));
           if (!alive->load()) return;
           auto cmds = account::FetchDeviceCommands(host, port, token, dev_id);
           for (const auto& c : cmds) {
@@ -10803,22 +10809,65 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_device_name(dev_name);
       ui_->main->set_ab_diag_output(UiText("Listo. Selecciona una acción rápida, un script o escribe un comando."));
       ui_->main->set_ab_diag_busy(false);
-      // Populate resource summary from cached telemetry
+      // Populate executive KPI cards from cached telemetry
       std::string metrics;
+      int cpu_pct = 0;
+      int ram_pct = 0;
+      int disk_pct = 0;
+      std::string ram_detail = "—";
+      std::string disk_detail = "—";
+      std::string os_name = "Sin telemetría";
+      std::string app_ver;
+      std::string hostname = dname;
+      std::string user_ip;
       for (const auto& f : ui_->account_folders) {
         for (const auto& d : f.devices) {
           if (d.device_id == did && d.has_telemetry) {
-            metrics = d.os_name;
+            cpu_pct = static_cast<int>(d.cpu_percent + 0.5);
+            ram_pct = d.ram_percent;
+            disk_pct = d.disk_percent;
+            if (d.ram_total_mb > 0) {
+              char buf[64];
+              std::snprintf(buf, sizeof(buf), "%.1f / %.1f GB (%d%%)",
+                            static_cast<double>(d.ram_used_mb) / 1024.0,
+                            static_cast<double>(d.ram_total_mb) / 1024.0,
+                            d.ram_percent);
+              ram_detail = buf;
+            } else {
+              ram_detail = std::to_string(d.ram_percent) + "%";
+            }
+            if (d.disk_total_gb > 0.0) {
+              char buf[64];
+              std::snprintf(buf, sizeof(buf), "%.0f / %.0f GB (%d%%)",
+                            d.disk_used_gb, d.disk_total_gb, d.disk_percent);
+              disk_detail = buf;
+            } else {
+              disk_detail = std::to_string(d.disk_percent) + "%";
+            }
+            os_name = d.os_name.empty() ? "Desconocido" : d.os_name;
+            app_ver = d.app_version;
+            if (!d.hostname.empty()) hostname = d.hostname;
+            if (!d.logged_user.empty()) user_ip = d.logged_user;
+            if (!d.ip_local.empty()) {
+              if (!user_ip.empty()) user_ip += " · ";
+              user_ip += "IP " + d.ip_local;
+            }
+            metrics = os_name;
             if (!d.app_version.empty()) metrics += " · v" + d.app_version;
-            metrics += " · CPU " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
-            if (d.ram_total_mb > 0) metrics += " · RAM " + std::to_string(d.ram_percent) + "%";
-            if (d.disk_total_gb > 0.0) metrics += " · Disco " + std::to_string(d.disk_percent) + "%";
-            if (!d.ip_local.empty()) metrics += " · IP " + d.ip_local;
-            if (!d.mac_address.empty()) metrics += " · MAC " + d.mac_address;
+            metrics += " · CPU " + std::to_string(cpu_pct) + "%";
             break;
           }
         }
       }
+      ui_->main->set_ab_diag_cpu_pct(cpu_pct);
+      ui_->main->set_ab_diag_ram_pct(ram_pct);
+      ui_->main->set_ab_diag_ram_detail(UiText(ram_detail));
+      ui_->main->set_ab_diag_disk_pct(disk_pct);
+      ui_->main->set_ab_diag_disk_detail(UiText(disk_detail));
+      ui_->main->set_ab_diag_os_name(UiText(os_name));
+      ui_->main->set_ab_diag_app_version(UiText(app_ver));
+      ui_->main->set_ab_diag_hostname(UiText(hostname));
+      ui_->main->set_ab_diag_user_ip(UiText(user_ip));
       ui_->main->set_ab_diag_metrics_text(UiText(metrics));
       ui_->main->set_ab_diag_modal_open(true);
       const auto [host, port] = ActiveAccountServer();
@@ -10954,39 +11003,129 @@ void GuiApplication::InitAccountSession() {
                            });
     });
 
-    ab->on_ab_files_upload([this, run_remote_cmd_async, browse_remote_files]() {
-      if (!ui_ || ui_->ab_files_device_id.empty()) return;
-      const char* chosen = tinyfd_openFileDialog("Seleccionar archivo para subir (máx. 12 MB)", "", 0, nullptr, nullptr, 0);
+    ab->on_ab_files_upload([this, browse_remote_files]() {
+      if (!ui_ || !ui_->account_session || ui_->ab_files_device_id.empty()) return;
+      const char* chosen = tinyfd_openFileDialog("Seleccionar archivo para subir (hasta 2 GB)", "", 0, nullptr, nullptr, 0);
       if (!chosen || !*chosen) return;
       const std::filesystem::path src(chosen);
       std::error_code ec;
-      const auto sz = std::filesystem::file_size(src, ec);
-      if (ec || sz > 12 * 1024 * 1024) {
-        ui_->main->set_ab_files_status_text(UiText("El archivo supera el límite de 12 MB."));
+      const uint64_t total_sz = std::filesystem::file_size(src, ec);
+      constexpr uint64_t kMaxUpload = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+      if (ec || total_sz > kMaxUpload) {
+        ui_->main->set_ab_files_status_text(UiText("El archivo supera el límite de 2 GB o no se pudo leer."));
         return;
       }
-      std::ifstream in(src, std::ios::binary);
-      if (!in.is_open()) {
-        ui_->main->set_ab_files_status_text(UiText("No se pudo leer el archivo local."));
-        return;
-      }
-      std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-      if (sz > 0) in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(sz));
-      const std::string b64 = DesktopBase64Encode(bytes.data(), bytes.size());
       const std::string sep = (ui_->ab_files_current_path.find('\\') != std::string::npos) ? "\\" : "/";
       std::string base = ui_->ab_files_current_path;
       while (!base.empty() && (base.back() == '/' || base.back() == '\\')) base.pop_back();
       const std::string fname = src.filename().string();
       const std::string dest = base.empty() ? fname : (base + sep + fname);
+      const std::string dev_id = ui_->ab_files_device_id;
+      const std::string cur_dir = ui_->ab_files_current_path;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      auto alive = ui_->account_alive;
+
       ui_->main->set_ab_files_busy(true);
+      ui_->main->set_ab_files_upload_progress(0.0f);
+      ui_->main->set_ab_files_upload_label(UiText("Preparando envío de " + fname + "…"));
       ui_->main->set_ab_files_status_text(UiText("Subiendo " + fname + "…"));
-      run_remote_cmd_async(ui_->ab_files_device_id, "fs_upload", dest + "\n" + b64,
-                           [this, browse_remote_files](bool ok, const std::string& out) {
-                             if (!ui_) return;
-                             ui_->main->set_ab_files_busy(false);
-                             ui_->main->set_ab_files_status_text(UiText(out));
-                             if (ok) browse_remote_files(ui_->ab_files_current_path);
-                           });
+
+      std::thread([this, alive, host, port, token, dev_id, src, dest, fname, total_sz, cur_dir, browse_remote_files]() {
+        std::ifstream in(src, std::ios::binary);
+        if (!in.is_open()) {
+          slint::invoke_from_event_loop([this, alive]() {
+            if (!alive->load() || !ui_) return;
+            ui_->main->set_ab_files_busy(false);
+            ui_->main->set_ab_files_upload_progress(-1.0f);
+            ui_->main->set_ab_files_status_text(UiText("No se pudo abrir el archivo local."));
+          });
+          return;
+        }
+        constexpr size_t kChunkBytes = 2 * 1024 * 1024;  // 2 MB raw chunks
+        std::vector<uint8_t> buf(kChunkBytes);
+        uint64_t offset = 0;
+        const auto t_start = std::chrono::steady_clock::now();
+        bool all_ok = true;
+        std::string err_msg;
+
+        do {
+          if (!alive->load()) return;
+          const size_t want = static_cast<size_t>(std::min<uint64_t>(kChunkBytes, total_sz - offset));
+          if (want > 0) {
+            in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
+          }
+          const size_t got = want > 0 ? static_cast<size_t>(in.gcount()) : 0;
+          const uint64_t next_off = offset + got;
+          const bool is_final = (next_off >= total_sz);
+          const std::string b64 = DesktopBase64Encode(buf.data(), got);
+          nlohmann::json payload = {
+              {"path", dest},
+              {"offset", offset},
+              {"total", total_sz},
+              {"final", is_final},
+              {"data_b64", b64},
+          };
+          auto enq = account::EnqueueRemoteCommand(host, port, token, dev_id, "fs_upload_chunk", payload.dump());
+          if (!enq.ok || enq.created_id <= 0) {
+            all_ok = false;
+            err_msg = "Error al enviar bloque: " + enq.error.code;
+            break;
+          }
+          bool chunk_done = false;
+          for (int attempt = 0; attempt < 90; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            if (!alive->load()) return;
+            auto cmds = account::FetchDeviceCommands(host, port, token, dev_id);
+            for (const auto& c : cmds) {
+              if (c.id == enq.created_id && (c.status == "completed" || c.status == "failed")) {
+                if (c.status != "completed") {
+                  all_ok = false;
+                  err_msg = c.output.empty() ? "Error al escribir bloque en destino" : c.output;
+                }
+                chunk_done = true;
+                break;
+              }
+            }
+            if (chunk_done) break;
+          }
+          if (!chunk_done) {
+            all_ok = false;
+            err_msg = "Tiempo agotado esperando respuesta del equipo remoto.";
+          }
+          if (!all_ok) break;
+          offset = next_off;
+
+          const float pct = total_sz > 0 ? static_cast<float>(offset) / static_cast<float>(total_sz) : 1.0f;
+          const double sec = std::max(0.2, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count());
+          const double mb_done = static_cast<double>(offset) / (1024.0 * 1024.0);
+          const double mb_tot = static_cast<double>(total_sz) / (1024.0 * 1024.0);
+          const double mbs = mb_done / sec;
+          const int eta = mbs > 0.01 ? static_cast<int>((mb_tot - mb_done) / mbs + 0.5) : 0;
+          char lbl[256];
+          std::snprintf(lbl, sizeof(lbl), "Subiendo %s · %.0f%% (%.1f / %.1f MB · %.1f MB/s · ~%ds)",
+                        fname.c_str(), pct * 100.0f, mb_done, mb_tot, mbs, eta);
+          std::string label_str(lbl);
+          slint::invoke_from_event_loop([this, alive, pct, label_str]() {
+            if (!alive->load() || !ui_) return;
+            ui_->main->set_ab_files_upload_progress(pct);
+            ui_->main->set_ab_files_upload_label(UiText(label_str));
+          });
+        } while (offset < total_sz);
+
+        slint::invoke_from_event_loop([this, alive, all_ok, err_msg, fname, cur_dir, browse_remote_files]() {
+          if (!alive->load() || !ui_) return;
+          ui_->main->set_ab_files_busy(false);
+          ui_->main->set_ab_files_upload_progress(-1.0f);
+          ui_->main->set_ab_files_upload_label("");
+          if (all_ok) {
+            ui_->main->set_ab_files_status_text(UiText("✓ Archivo «" + fname + "» subido correctamente."));
+            browse_remote_files(cur_dir);
+          } else {
+            ui_->main->set_ab_files_status_text(UiText(err_msg));
+          }
+        });
+      }).detach();
     });
 
     ab->on_ab_files_download([this, run_remote_cmd_async](slint::SharedString full_path,
@@ -11565,6 +11704,12 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
         UiText("El ID guardado no es un ID válido de 9 dígitos."));
     return;
   }
+  const std::string my_local_id = StripNineDigits(std::string(client_id_));
+  if (!my_local_id.empty() && StripNineDigits(remote_id) == my_local_id) {
+    ui_->main->set_ab_error_text(
+        UiText("No puedes conectarte por remoto a tu propio equipo."));
+    return;
+  }
   if (auto existing = FindRemoteSession(remote_id);
       existing && !existing->closing_ && existing->connection_established_) {
     ShowStreamWindow(existing);
@@ -11786,18 +11931,21 @@ void GuiApplication::RenderAddressBook() {
       dr.online = d.online;
       dr.can_edit = can_edit;
       dr.has_mac = !d.mac_address.empty();
+      const std::string my_id9_chk = StripNineDigits(std::string(client_id_));
+      dr.is_self = (!my_id9_chk.empty() && StripNineDigits(d.device_id) == my_id9_chk);
+      dr.has_telemetry = d.has_telemetry;
+      dr.cpu_pct = static_cast<int>(d.cpu_percent + 0.5);
+      dr.ram_pct = d.ram_total_mb > 0 ? d.ram_percent : -1;
+      dr.disk_pct = d.disk_total_gb > 0.0 ? d.disk_percent : -1;
       if (d.has_telemetry) {
-        std::string res_str;
-        if (!d.os_name.empty()) res_str += d.os_name;
+        std::string os_ver;
+        if (!d.os_name.empty()) os_ver += d.os_name;
         if (!d.app_version.empty()) {
-          if (!res_str.empty()) res_str += " · ";
-          res_str += "v" + d.app_version;
+          if (!os_ver.empty()) os_ver += " · ";
+          os_ver += "v" + d.app_version;
         }
-        if (!res_str.empty()) res_str += " · ";
-        res_str += "⚙ " + std::to_string(static_cast<int>(d.cpu_percent + 0.5)) + "%";
-        if (d.ram_total_mb > 0) res_str += " · ▦ " + std::to_string(d.ram_percent) + "%";
-        if (d.disk_total_gb > 0.0) res_str += " · ⛁ " + std::to_string(d.disk_percent) + "%";
-        dr.resource_summary = UiText(res_str);
+        dr.os_label = UiText(os_ver);
+        dr.resource_summary = UiText(os_ver);
       }
       dev_rows.push_back(std::move(dr));
     }
