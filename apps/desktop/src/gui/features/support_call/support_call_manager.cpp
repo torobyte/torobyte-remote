@@ -22,8 +22,8 @@ namespace {
 
 constexpr int kCallSampleRate = 24000;     // Wideband 24 kHz voice clarity
 constexpr int kAudioFrameSamples = 480;  // 20 ms at 24 kHz -> 246 bytes IMA-ADPCM
-constexpr int kCamOutWidth = 400;        // Sharp 4:3 in-chat HD webcam (4.3x pixels vs 192x144)
-constexpr int kCamOutHeight = 300;
+constexpr int kCamOutWidth = 240;        // Crisp 4:3 webcam that always stays under 64 KB WebRTC DC limit
+constexpr int kCamOutHeight = 180;
 
 // IMA-ADPCM tables (16-bit wideband voice at 4:1 compression, crystal clear & zero external deps)
 constexpr int kImaIndexTable[16] = {
@@ -207,10 +207,10 @@ std::vector<uint8_t> CompressRgbFrame(const uint8_t* rgb, int width, int height)
   uint8_t pr = 0, pg = 0, pb = 0;
   size_t run = 0;
   for (size_t i = 0; i < pixels; ++i) {
-    // 6-bit quantization (0xFC) gives crisp webcam detail while keeping packets compact at 400x300.
-    const uint8_t r = static_cast<uint8_t>(rgb[i * 3 + 0] & 0xFC);
-    const uint8_t g = static_cast<uint8_t>(rgb[i * 3 + 1] & 0xFC);
-    const uint8_t b = static_cast<uint8_t>(rgb[i * 3 + 2] & 0xFC);
+    // 5-bit quantization (0xF8) keeps webcam frames compact (< 38 KB) so DataChannel never drops them.
+    const uint8_t r = static_cast<uint8_t>(rgb[i * 3 + 0] & 0xF8);
+    const uint8_t g = static_cast<uint8_t>(rgb[i * 3 + 1] & 0xF8);
+    const uint8_t b = static_cast<uint8_t>(rgb[i * 3 + 2] & 0xF8);
     if (r == pr && g == pg && b == pb) {
       ++run;
       if (run == 62 || i + 1 == pixels) {
@@ -1092,11 +1092,31 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
           }
 
           if (send_packet) {
-            const auto compressed = CompressRgbFrame(scaled.data(), kCamOutWidth, kCamOutHeight);
+            int send_w = kCamOutWidth;
+            int send_h = kCamOutHeight;
+            auto compressed = CompressRgbFrame(scaled.data(), send_w, send_h);
+            // Guarantee Base64 JSON packet stays safely under 64 KB WebRTC DataChannel cap.
+            if (compressed.size() > 38000) {
+              const int hw = send_w / 2;
+              const int hh = send_h / 2;
+              std::vector<uint8_t> half(static_cast<size_t>(hw) * static_cast<size_t>(hh) * 3);
+              for (int y = 0; y < hh; ++y) {
+                for (int x = 0; x < hw; ++x) {
+                  const size_t src = (static_cast<size_t>(y * 2) * send_w + (x * 2)) * 3;
+                  const size_t dst = (static_cast<size_t>(y) * hw + x) * 3;
+                  half[dst + 0] = scaled[src + 0];
+                  half[dst + 1] = scaled[src + 1];
+                  half[dst + 2] = scaled[src + 2];
+                }
+              }
+              send_w = hw;
+              send_h = hh;
+              compressed = CompressRgbFrame(half.data(), send_w, send_h);
+            }
             nlohmann::json pkt{
                 {"type", "torobyte_call_video"},
-                {"w", kCamOutWidth},
-                {"h", kCamOutHeight},
+                {"w", send_w},
+                {"h", send_h},
                 {"d", Base64Encode(compressed.data(), compressed.size())},
             };
             send_packet(pkt.dump());

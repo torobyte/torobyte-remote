@@ -1501,6 +1501,14 @@ struct GuiApplication::SlintUi {
   std::atomic<bool> branding_poll_in_flight{false};
   std::chrono::steady_clock::time_point last_telemetry_poll{};
   std::atomic<bool> telemetry_in_flight{false};
+  std::chrono::steady_clock::time_point last_ab_auto_poll{};
+  std::atomic<bool> standalone_call_active{false};
+  std::atomic<uint64_t> standalone_call_gen{0};
+  std::string standalone_call_room;
+  std::string standalone_call_peer_id;
+  std::mutex standalone_call_send_mu;
+  std::deque<std::pair<std::string, nlohmann::json>> standalone_call_send_q;
+  std::atomic<bool> standalone_call_sender_running{false};
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
   std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>> ab_owned_model =
@@ -4813,9 +4821,16 @@ void GuiApplication::Tick() {
       }).detach();
     }
     const auto now_t = std::chrono::steady_clock::now();
+    if (ui_->account_session.has_value() && ui_->main->get_address_book_open() &&
+        !ui_->main->get_ab_busy() &&
+        (ui_->last_ab_auto_poll == std::chrono::steady_clock::time_point{} ||
+         now_t - ui_->last_ab_auto_poll >= std::chrono::seconds(12))) {
+      ui_->last_ab_auto_poll = now_t;
+      RefreshAddressBook();
+    }
     if (my_id9.size() == 9 &&
         (ui_->last_telemetry_poll == std::chrono::steady_clock::time_point{} ||
-         now_t - ui_->last_telemetry_poll >= std::chrono::seconds(25)) &&
+         now_t - ui_->last_telemetry_poll >= std::chrono::seconds(15)) &&
         !ui_->telemetry_in_flight.exchange(true)) {
       ui_->last_telemetry_poll = now_t;
       const auto [host, port] = ActiveAccountServer();
@@ -5876,6 +5891,9 @@ void GuiRuntime::SyncHostInputBlockState() {
 #ifdef _WIN32
     SetWindowsLocalOnlyInputBlock(want_block);
     LOG_INFO("Host remote input block (local user only) -> {}", want_block ? "LOCKED" : "UNLOCKED");
+#elif defined(__APPLE__)
+    SetMacLocalOnlyInputBlock(want_block);
+    LOG_INFO("Host remote input block macOS (local user only) -> {}", want_block ? "LOCKED" : "UNLOCKED");
 #endif
   }
 }
@@ -7196,30 +7214,139 @@ void GuiApplication::SyncMainWindow() {
               return;
             }
           }
-          ui_->pending_auto_calls[peer] = with_video;
+          // Native standalone audio/video call over /api/account/call/room (NO remote desktop, NO browser link!)
+          const std::string my_id = StripNineDigits(std::string(client_id_));
+          if (my_id.size() != 9) return;
+          const std::string room = "tbc_" + my_id + "_" + peer + "_" + std::to_string(std::time(nullptr));
+          ui_->standalone_call_room = room;
+          ui_->standalone_call_peer_id = peer;
+          ui_->standalone_call_active.store(true);
+          const uint64_t gen = ++ui_->standalone_call_gen;
+          ApplySavedCallVideoConfig(host_support_call_);
+          host_support_call_.Start(true, with_video);
           {
             std::lock_guard lock(host_call_mutex_);
+            host_call_state_ = 1;
+            host_call_incoming_video_ = with_video;
+            host_call_peer_id_ = peer;
             host_call_status_text_ =
                 localization_language_index_ == 1
-                    ? (with_video ? "Connecting to start video call..."
-                                  : "Connecting to start voice call...")
-                    : (with_video ? "Conectando para iniciar videollamada..."
-                                  : "Conectando para iniciar llamada de voz...");
+                    ? (with_video ? "Calling (video)..." : "Calling (audio)...")
+                    : (with_video ? "Llamando por video…" : "Llamando por voz…");
           }
-          for (const auto& folder : ui_->account_folders) {
-            for (const auto& dev : folder.devices) {
-              if (StripNineDigits(dev.device_id) == peer) {
-                ConnectFromAddressBook(dev.id);
-                return;
+          const auto [host, port] = ActiveAccountServer();
+          const std::string sender_name =
+              (ui_->account_session && !ui_->account_session->user.display_name.empty())
+                  ? ui_->account_session->user.display_name
+                  : (ui_->account_session ? ui_->account_session->user.username : FormatPeerId(my_id));
+          auto alive = ui_->account_alive;
+          std::thread([host, port, my_id, peer, sender_name, room, with_video] {
+            account::SendChatRelay(host, port, my_id, peer, sender_name,
+                                   "__TB_CALL__:" + room + ":" + (with_video ? "1" : "0"));
+          }).detach();
+          std::thread([this, alive, host, port, room, my_id, gen] {
+            int64_t seq = 0;
+            while (alive->load() && ui_ && ui_->standalone_call_active.load() &&
+                   ui_->standalone_call_gen.load() == gen) {
+              auto evs = account::PollCallRoomEvents(host, port, room, my_id, seq, &seq);
+              for (const auto& ev : evs) {
+                if (ev.from_peer == my_id) continue;
+                if (ev.kind == "accept") {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_state_ = 3;
+                  host_call_status_text_ = "En llamada";
+                } else if (ev.kind == "end") {
+                  ui_->standalone_call_active.store(false);
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_state_ = 0;
+                  host_call_status_text_.clear();
+                  host_call_stop_pending_.store(true);
+                  return;
+                } else if (ev.kind == "audio") {
+                  host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
+                } else if (ev.kind == "video") {
+                  host_support_call_.OnRemoteVideoPacket(
+                      ev.payload.value("w", 0), ev.payload.value("h", 0),
+                      ev.payload.value("d", std::string{}));
+                }
               }
             }
-          }
-          ConnectFromUi(peer);
+          }).detach();
         };
         chat_win->on_start_voice_call([start_chat_call] { start_chat_call(false); });
         chat_win->on_start_video_call([start_chat_call] { start_chat_call(true); });
-        chat_win->on_accept_call([this](bool with_video) { AcceptHostSupportCall(with_video); });
-        chat_win->on_end_call([this] { EndHostSupportCall(true); });
+        chat_win->on_accept_call([this](bool with_video) {
+          if (ui_ && !ui_->standalone_call_room.empty()) {
+            const std::string room = ui_->standalone_call_room;
+            const std::string my_id = StripNineDigits(std::string(client_id_));
+            const auto [host, port] = ActiveAccountServer();
+            ui_->standalone_call_active.store(true);
+            const uint64_t gen = ++ui_->standalone_call_gen;
+            ApplySavedCallVideoConfig(host_support_call_);
+            host_support_call_.Start(true, with_video);
+            {
+              std::lock_guard lock(host_call_mutex_);
+              host_call_state_ = 3;
+              host_call_status_text_ = "En llamada";
+            }
+            auto alive = ui_->account_alive;
+            std::thread([host, port, room, my_id, with_video] {
+              account::PostCallRoomSignal(host, port, room, my_id, "accept", {{"video", with_video}});
+            }).detach();
+            std::thread([this, alive, host, port, room, my_id, gen] {
+              int64_t seq = 0;
+              while (alive->load() && ui_ && ui_->standalone_call_active.load() &&
+                     ui_->standalone_call_gen.load() == gen) {
+                auto evs = account::PollCallRoomEvents(host, port, room, my_id, seq, &seq);
+                for (const auto& ev : evs) {
+                  if (ev.from_peer == my_id) continue;
+                  if (ev.kind == "end") {
+                    ui_->standalone_call_active.store(false);
+                    std::lock_guard lock(host_call_mutex_);
+                    host_call_state_ = 0;
+                    host_call_status_text_.clear();
+                    host_call_stop_pending_.store(true);
+                    return;
+                  } else if (ev.kind == "audio") {
+                    host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
+                  } else if (ev.kind == "video") {
+                    host_support_call_.OnRemoteVideoPacket(
+                        ev.payload.value("w", 0), ev.payload.value("h", 0),
+                        ev.payload.value("d", std::string{}));
+                  }
+                }
+              }
+            }).detach();
+            return;
+          }
+          AcceptHostSupportCall(with_video);
+        });
+        chat_win->on_end_call([this] {
+          if (ui_ && (!ui_->standalone_call_room.empty() || ui_->standalone_call_active.load())) {
+            const std::string room = ui_->standalone_call_room;
+            const std::string my_id = StripNineDigits(std::string(client_id_));
+            const auto [host, port] = ActiveAccountServer();
+            ui_->standalone_call_active.store(false);
+            ++ui_->standalone_call_gen;
+            ui_->standalone_call_room.clear();
+            ui_->standalone_call_peer_id.clear();
+            host_support_call_.Stop();
+            {
+              std::lock_guard lock(host_call_mutex_);
+              host_call_state_ = 0;
+              host_call_incoming_video_ = false;
+              host_call_status_text_.clear();
+              host_call_peer_id_.clear();
+            }
+            if (!room.empty() && my_id.size() == 9) {
+              std::thread([host, port, room, my_id] {
+                account::PostCallRoomSignal(host, port, room, my_id, "end", nlohmann::json::object());
+              }).detach();
+            }
+            return;
+          }
+          EndHostSupportCall(true);
+        });
         chat_win->on_toggle_mic([this] {
           host_support_call_.SetMicEnabled(!host_support_call_.IsMicEnabled());
         });
@@ -7352,6 +7479,42 @@ void GuiApplication::SyncMainWindow() {
       chat_win->set_call_status_text(UiText(host_call_status));
       if (host_support_call_.IsActive()) {
         host_support_call_.Poll([this](const std::string& payload) {
+          if (ui_ && ui_->standalone_call_active.load() && !ui_->standalone_call_room.empty()) {
+            auto parsed = nlohmann::json::parse(payload, nullptr, false);
+            if (!parsed.is_object()) return;
+            const std::string t = parsed.value("type", std::string{});
+            std::string kind = (t == "torobyte_call_video") ? "video"
+                             : (t == "torobyte_call_audio") ? "audio" : "";
+            if (kind.empty()) return;
+            {
+              std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
+              if (ui_->standalone_call_send_q.size() > 16) ui_->standalone_call_send_q.pop_front();
+              ui_->standalone_call_send_q.emplace_back(std::move(kind), std::move(parsed));
+            }
+            if (!ui_->standalone_call_sender_running.exchange(true)) {
+              const auto [host, port] = ActiveAccountServer();
+              const std::string room = ui_->standalone_call_room;
+              const std::string my_id = StripNineDigits(std::string(client_id_));
+              auto alive = ui_->account_alive;
+              std::thread([this, alive, host, port, room, my_id] {
+                while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
+                  std::pair<std::string, nlohmann::json> item;
+                  {
+                    std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
+                    if (ui_->standalone_call_send_q.empty()) {
+                      ui_->standalone_call_sender_running.store(false);
+                      return;
+                    }
+                    item = std::move(ui_->standalone_call_send_q.front());
+                    ui_->standalone_call_send_q.pop_front();
+                  }
+                  account::PostCallRoomSignal(host, port, room, my_id, item.first, item.second);
+                }
+                if (alive->load() && ui_) ui_->standalone_call_sender_running.store(false);
+              }).detach();
+            }
+            return;
+          }
           std::string target;
           {
             std::lock_guard lock(host_call_mutex_);
@@ -11499,26 +11662,65 @@ void GuiApplication::InitAccountSession() {
           return;
         }
       }
-      // NEVER auto-connect remote desktop for a call! Open standalone chat & send call invite.
+      // NEVER auto-connect remote desktop and NEVER open an external browser link!
+      // Open the native standalone Chat Window and start a native call directly inside it.
       OpenStandaloneChat(peer, dname);
-      if (ui_->account_session) {
+      const std::string my_id = StripNineDigits(std::string(client_id_));
+      if (my_id.size() == 9) {
+        const std::string room = "tbc_" + my_id + "_" + peer + "_" + std::to_string(std::time(nullptr));
+        ui_->standalone_call_room = room;
+        ui_->standalone_call_peer_id = peer;
+        ui_->standalone_call_active.store(true);
+        const uint64_t gen = ++ui_->standalone_call_gen;
+        ApplySavedCallVideoConfig(host_support_call_);
+        host_support_call_.Start(true, true);
+        {
+          std::lock_guard lock(host_call_mutex_);
+          host_call_state_ = 1;
+          host_call_incoming_video_ = true;
+          host_call_peer_id_ = peer;
+          host_call_status_text_ = "Llamando por video…";
+        }
         const auto [host, port] = ActiveAccountServer();
-        const std::string token = ui_->account_session->token;
-        const std::string my_id = StripNineDigits(std::string(client_id_));
-        const std::string sender_name = ui_->account_session->user.display_name.empty()
-                                            ? ui_->account_session->user.username
-                                            : ui_->account_session->user.display_name;
-        const std::string room = "tb_" + peer + "_" + std::to_string(std::time(nullptr));
-        const std::string url = "https://" + host + "/call/?room=" + room + "&video=1&peer=" + peer;
-        std::thread([host, port, token, peer, my_id, sender_name, url] {
-          account::EnqueueRemoteCommand(host, port, token, peer, "open_call", url);
-          if (my_id.size() == 9) {
-            account::SendChatRelay(host, port, my_id, peer, sender_name,
-                                   "📹 Videollamada entrante: " + url);
+        const std::string sender_name =
+            (ui_->account_session && !ui_->account_session->user.display_name.empty())
+                ? ui_->account_session->user.display_name
+                : (ui_->account_session ? ui_->account_session->user.username : FormatPeerId(my_id));
+        auto alive = ui_->account_alive;
+        std::thread([host, port, my_id, peer, sender_name, room] {
+          account::SendChatRelay(host, port, my_id, peer, sender_name,
+                                 "__TB_CALL__:" + room + ":1");
+        }).detach();
+        std::thread([this, alive, host, port, room, my_id, gen] {
+          int64_t seq = 0;
+          while (alive->load() && ui_ && ui_->standalone_call_active.load() &&
+                 ui_->standalone_call_gen.load() == gen) {
+            auto evs = account::PollCallRoomEvents(host, port, room, my_id, seq, &seq);
+            for (const auto& ev : evs) {
+              if (ev.from_peer == my_id) continue;
+              if (ev.kind == "accept") {
+                std::lock_guard lock(host_call_mutex_);
+                host_call_state_ = 3;
+                host_call_status_text_ = "En llamada";
+              } else if (ev.kind == "end") {
+                ui_->standalone_call_active.store(false);
+                std::lock_guard lock(host_call_mutex_);
+                host_call_state_ = 0;
+                host_call_status_text_.clear();
+                host_call_stop_pending_.store(true);
+                return;
+              } else if (ev.kind == "audio") {
+                host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
+              } else if (ev.kind == "video") {
+                host_support_call_.OnRemoteVideoPacket(
+                    ev.payload.value("w", 0), ev.payload.value("h", 0),
+                    ev.payload.value("d", std::string{}));
+              }
+            }
           }
         }).detach();
       }
-      ui_->main->set_ab_status_text(UiText("📹 Llamando a " + dname + " (sin tomar control remoto)…"));
+      ui_->main->set_ab_status_text(UiText("Llamando por video a " + dname + " en ventana de chat (sin control remoto)…"));
     });
 
     ab->on_ab_confirm_delete([this](slint::SharedString kind, int target_id) {
@@ -11900,6 +12102,31 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
             const std::string ts = FormatChatEpoch(m.created_at);
             const std::string sender_disp =
                 m.sender_name.empty() ? FormatPeerId(peer) : m.sender_name;
+
+            // Intercept native standalone audio/video call invitations (NO browser link, NO remote desktop!)
+            if (m.text.rfind("__TB_CALL__:", 0) == 0) {
+              const std::string rest = m.text.substr(12);
+              const size_t colon = rest.rfind(':');
+              if (colon != std::string::npos) {
+                const std::string room = rest.substr(0, colon);
+                const bool with_video = (rest.substr(colon + 1) == "1");
+                if (!room.empty()) {
+                  ui_->standalone_call_room = room;
+                  ui_->standalone_call_peer_id = peer;
+                  {
+                    std::lock_guard lock(host_call_mutex_);
+                    host_call_state_ = 2;
+                    host_call_incoming_video_ = with_video;
+                    host_call_peer_id_ = peer;
+                    host_call_status_text_ =
+                        with_video ? ("Videollamada entrante de " + sender_disp)
+                                   : ("Llamada de voz entrante de " + sender_disp);
+                  }
+                  OpenStandaloneChat(peer, sender_disp);
+                }
+              }
+              continue;
+            }
 
             // If an active StreamWindow exists for this peer, deliver there (deduped).
             if (auto props = FindRemoteSession(peer);

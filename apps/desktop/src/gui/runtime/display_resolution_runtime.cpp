@@ -100,7 +100,6 @@ bool GuiRuntime::ApplyHostDisplayResolution(const DisplayResolutionChange &chang
   const auto displays = devices_.display_info_list();
   std::lock_guard lock(native_display_resolution_mutex);
 #ifdef _WIN32
-  if (!IsCurrentSessionUserDesktopActive()) return false;
   return display_resolution_restoration_.Apply(change.display_key,
       [&] { return CaptureWindowsDisplayResolution(displays, change); },
       [&] { return ApplyWindowsDisplayResolution(displays, change); });

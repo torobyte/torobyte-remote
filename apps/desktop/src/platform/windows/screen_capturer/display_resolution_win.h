@@ -145,15 +145,20 @@ inline bool ApplyWindowsResolutionMode(const wchar_t *device,
   minimal.dmBitsPerPel = current.dmBitsPerPel ? current.dmBitsPerPel : 32;
   minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
   if (try_apply(device, minimal, 0) ||
+      try_apply(device, minimal, CDS_RESET) ||
       try_apply(device, minimal, CDS_UPDATEREGISTRY) ||
+      try_apply(device, minimal, CDS_UPDATEREGISTRY | CDS_RESET) ||
       try_apply(nullptr, minimal, 0) ||
-      try_apply(nullptr, minimal, CDS_UPDATEREGISTRY)) {
+      try_apply(nullptr, minimal, CDS_UPDATEREGISTRY | CDS_RESET)) {
     return true;
   }
 
   // 3. Final attempt: width/height only without bpp constraint.
   minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-  if (try_apply(device, minimal, 0) || try_apply(nullptr, minimal, 0)) {
+  if (try_apply(device, minimal, 0) ||
+      try_apply(device, minimal, CDS_UPDATEREGISTRY | CDS_RESET) ||
+      try_apply(nullptr, minimal, 0) ||
+      try_apply(nullptr, minimal, CDS_UPDATEREGISTRY | CDS_RESET)) {
     return true;
   }
 
@@ -215,8 +220,20 @@ inline bool ResolveWindowsResolutionDisplay(const DisplayInfo &display,
         break;
       }
     }
-    if (device.empty())
-      return false;
+    if (device.empty()) {
+      // Fallback to primary attached display on VPS/virtual display hosts where
+      // monitor label formatting may differ from display.name.
+      for (DWORD index = 0; index < 32; ++index) {
+        DISPLAY_DEVICEW adapter{};
+        adapter.cb = sizeof(adapter);
+        if (!EnumDisplayDevicesW(nullptr, index, &adapter, 0)) break;
+        if (adapter.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
+          device = adapter.DeviceName;
+          break;
+        }
+      }
+      if (device.empty()) return false;
+    }
   }
   return WindowsResolutionDeviceKey(device, key);
 }

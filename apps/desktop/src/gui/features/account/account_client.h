@@ -211,6 +211,24 @@ UserPreferences FetchUserPreferences(const std::string& host, int port,
 bool SaveUserPreferences(const std::string& host, int port,
                          const std::string& token,
                          const nlohmann::json& patch);
+
+// Native standalone audio/video call signaling over /api/account/call/room/<room>
+struct CallRoomEvent {
+  int64_t seq = 0;
+  std::string from_peer;
+  std::string kind;
+  nlohmann::json payload;
+};
+bool PostCallRoomSignal(const std::string& host, int port,
+                        const std::string& room_id,
+                        const std::string& peer_id,
+                        const std::string& kind,
+                        const nlohmann::json& payload);
+std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
+                                              const std::string& room_id,
+                                              const std::string& peer_id,
+                                              int64_t since_seq,
+                                              int64_t* out_seq);
 MutationResponse DeleteFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id);
 

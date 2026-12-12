@@ -65,6 +65,8 @@ bool IsWindowsPrivacyDesktopAvailable();
 std::unique_ptr<PrivacyBackend> CreateMacPrivacyBackend();
 // Flush queued AppKit cleanup after joining the controller at app shutdown.
 void FlushMacPrivacyTasks();
+// Block physical keyboard/mouse on macOS while allowing remote technician input.
+void SetMacLocalOnlyInputBlock(bool enable);
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
 std::unique_ptr<PrivacyBackend> CreateLinuxPrivacyBackend();

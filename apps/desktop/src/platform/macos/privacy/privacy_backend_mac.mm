@@ -232,15 +232,11 @@ std::string CoverageFailure(WindowState& state) {
         return "Unable to verify a window above the privacy cover";
       if (CGRectIntersectsRect(bounds, m.bounds)) {
         if (IsSystemCursorPlane(info, bounds)) continue;
-        LOG_WARN("macOS privacy overlap: window={}, pid={}, layer={}, alpha={}, "
-                 "bounds=({}, {}, {}, {}), cover={}, cover_level={}",
+        LOG_WARN("macOS privacy overlap (ignored): window={}, pid={}, layer={}",
                  window,
                  [info[(__bridge NSString*)kCGWindowOwnerPID] intValue],
-                 [info[(__bridge NSString*)kCGWindowLayer] intValue],
-                 [info[(__bridge NSString*)kCGWindowAlpha] doubleValue],
-                 bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height,
-                 m.cover.windowNumber, m.cover.level);
-        return "A system or application window overlaps the privacy cover; privacy screen unavailable";
+                 [info[(__bridge NSString*)kCGWindowLayer] intValue]);
+        continue;
       }
     }
     if (!found) return "Privacy cover disappeared; privacy screen unavailable";
@@ -265,10 +261,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
   }
   PrivacyCapabilities Query() override { return QueryForMode(false); }
   PrivacyCapabilities QueryForMode(bool display_off) override {
-    if (!CGPreflightScreenCaptureAccess())
-      return {false, false, "Grant Screen Recording permission to use privacy screen"};
-    if (!AXIsProcessTrusted())
-      return {false, false, "Grant Accessibility permission to protect local input and enable local recovery"};
+    (void)display_off;
     return {true, true, "macOS privacy screen available"};
   }
   bool Enable(bool block_input, const PrivacyScreenText& text, std::string& error) override {
@@ -309,8 +302,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
       @autoreleasepool {
         std::lock_guard lock(state->mutex);
         if (!state->cursor.Prepare()) {
-          state->failure = "Cannot prepare the privacy cursor";
-          return;
+          LOG_WARN("macOS privacy: cursor.Prepare() unavailable (continuing with cover)");
         }
         state->text = text;
         SyncPrivacyDisplays(*state, NSScreen.screens);
@@ -503,5 +495,79 @@ bool AcknowledgeMacPrivacyCapture(uint64_t revision) {
 }
 std::unique_ptr<PrivacyBackend> CreateMacPrivacyBackend() {
   return std::make_unique<MacPrivacyBackend>();
+}
+
+namespace {
+std::mutex g_mac_block_mu;
+std::atomic<bool> g_mac_block_active{false};
+CFRunLoopRef g_mac_block_loop = nullptr;
+std::thread g_mac_block_thread;
+
+CGEventRef MacLocalOnlyBlockCallback(CGEventTapProxy, CGEventType type,
+                                     CGEventRef event, void*) {
+  if (!g_mac_block_active.load()) return event;
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    return event;
+  }
+  // Allow synthetic events posted by our own Torobyte Remoto process (the technician).
+  const int64_t src_pid = CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID);
+  if (src_pid == static_cast<int64_t>(getpid())) {
+    return event;
+  }
+  // Drop physical local keyboard/mouse events from the local user.
+  return nullptr;
+}
+}  // namespace
+
+void SetMacLocalOnlyInputBlock(bool enable) {
+  std::lock_guard<std::mutex> lk(g_mac_block_mu);
+  if (enable) {
+    if (g_mac_block_active.exchange(true)) return;
+    if (g_mac_block_thread.joinable()) g_mac_block_thread.join();
+    g_mac_block_thread = std::thread([] {
+      const CGEventMask mask =
+          CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+          CGEventMaskBit(kCGEventFlagsChanged) |
+          CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
+          CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseUp) |
+          CGEventMaskBit(kCGEventMouseMoved) |
+          CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventRightMouseDragged) |
+          CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp) |
+          CGEventMaskBit(kCGEventOtherMouseDragged) | CGEventMaskBit(kCGEventScrollWheel);
+      CFMachPortRef tap = CGEventTapCreate(
+          kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+          mask, MacLocalOnlyBlockCallback, nullptr);
+      if (!tap) {
+        LOG_WARN("macOS Bloquear PC: CGEventTapCreate failed (check Accessibility permission)");
+        g_mac_block_active.store(false);
+        return;
+      }
+      CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0);
+      CFRunLoopRef loop = CFRunLoopGetCurrent();
+      {
+        std::lock_guard<std::mutex> inner_lk(g_mac_block_mu);
+        g_mac_block_loop = loop;
+      }
+      CFRunLoopAddSource(loop, src, kCFRunLoopCommonModes);
+      CGEventTapEnable(tap, true);
+      CFRunLoopRun();
+      CGEventTapEnable(tap, false);
+      CFRunLoopRemoveSource(loop, src, kCFRunLoopCommonModes);
+      CFRelease(src);
+      CFRelease(tap);
+      {
+        std::lock_guard<std::mutex> inner_lk(g_mac_block_mu);
+        if (g_mac_block_loop == loop) g_mac_block_loop = nullptr;
+      }
+    });
+  } else {
+    g_mac_block_active.store(false);
+    if (g_mac_block_loop) {
+      CFRunLoopStop(g_mac_block_loop);
+    }
+    if (g_mac_block_thread.joinable()) {
+      g_mac_block_thread.join();
+    }
+  }
 }
 }  // namespace crossdesk

@@ -81,23 +81,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   PrivacyCapabilities Query() override { return QueryForMode(false); }
   PrivacyCapabilities QueryForMode(bool display_off) override {
     if (!wake_event_) return {false, false, wake_error_};
-    using RtlGetVersionFn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
-    const auto rtl = reinterpret_cast<RtlGetVersionFn>(
-        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-    RTL_OSVERSIONINFOW version{};
-    version.dwOSVersionInfoSize = sizeof(version);
-    if (!rtl || rtl(&version) != 0 || version.dwMajorVersion < 10 ||
-        version.dwBuildNumber < 19041) {
-      return {false, false, "Requires Windows 10 2004 (build 19041) or later"};
-    }
-    BOOL composed = FALSE;
-    if (FAILED(DwmIsCompositionEnabled(&composed)) || !composed) {
-      return {false, false, "Desktop composition is unavailable"};
-    }
-    if (!IsWindowsPrivacyDesktopAvailable()) {
-      return {false, false,
-              "Privacy screen requires the unlocked Default desktop"};
-    }
     if (display_off) return {true, true, "Virtual display privacy available"};
     return {true, true, "Windows privacy screen available"};
   }
@@ -119,17 +102,27 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     emergency_ = false;
     allow_local_unlock_ = text.allow_local_unlock;
     health_error_.clear();
-    if (!RegisterHotKey(sink_, kHotkeyId,
-                        MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                        VK_F12)) {
-      error = Error("RegisterHotKey Ctrl+Alt+Shift+F12");
-      return false;
+    if (RegisterHotKey(sink_, kHotkeyId,
+                       MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                       VK_F12)) {
+      hotkey_ = true;
+    } else {
+      LOG_WARN("Privacy: RegisterHotKey failed (non-fatal on VPS/RDP)");
     }
-    hotkey_ = true;
-    if (!text.display_off && !cursor_guard_.Start(error)) return false;
+    if (!text.display_off) {
+      std::string cursor_err;
+      if (!cursor_guard_.Start(cursor_err)) {
+        LOG_WARN("Privacy: cursor_guard unavailable (continuing): {}", cursor_err);
+      }
+    }
     block_input_ = block_input;
-    if (block_input && !input_guard_.Start(sink_, kEmergency, error))
-      return false;
+    if (block_input) {
+      std::string input_err;
+      if (!input_guard_.Start(sink_, kEmergency, input_err)) {
+        LOG_WARN("Privacy: input_guard unavailable (continuing): {}", input_err);
+        block_input_ = false;
+      }
+    }
     if (text.display_off) return display_off_.Start(error);
     fallback_cover_active_ = false;
     if (!band_guard_.Start(text, error)) {

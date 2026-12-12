@@ -460,6 +460,51 @@ bool SaveUserPreferences(const std::string& host, int port,
   return res && res->status >= 200 && res->status < 300;
 }
 
+bool PostCallRoomSignal(const std::string& host, int port,
+                        const std::string& room_id,
+                        const std::string& peer_id,
+                        const std::string& kind,
+                        const nlohmann::json& payload) {
+  auto cli = MakeClient(host, port);
+  cli.set_read_timeout(5, 0);
+  nlohmann::json body = {{"peer_id", peer_id}, {"kind", kind}, {"payload", payload}};
+  auto res = cli.Post("/api/account/call/room/" + room_id + "/signal",
+                      body.dump(), "application/json");
+  return res && res->status >= 200 && res->status < 300;
+}
+
+std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
+                                              const std::string& room_id,
+                                              const std::string& peer_id,
+                                              int64_t since_seq,
+                                              int64_t* out_seq) {
+  std::vector<CallRoomEvent> out;
+  auto cli = MakeClient(host, port);
+  cli.set_read_timeout(12, 0);
+  const std::string path = "/api/account/call/room/" + room_id +
+                           "/events?peer_id=" + peer_id +
+                           "&since=" + std::to_string(since_seq);
+  auto res = cli.Get(path);
+  if (!res || res->status != 200) return out;
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (!parsed.is_object()) return out;
+  if (out_seq && parsed.contains("seq") && parsed["seq"].is_number_integer()) {
+    *out_seq = parsed["seq"].get<int64_t>();
+  }
+  if (parsed.contains("events") && parsed["events"].is_array()) {
+    for (const auto& ej : parsed["events"]) {
+      if (!ej.is_object()) continue;
+      CallRoomEvent ev;
+      ev.seq = ej.value("seq", int64_t{0});
+      ev.from_peer = ej.value("from", "");
+      ev.kind = ej.value("kind", "");
+      if (ej.contains("payload")) ev.payload = ej["payload"];
+      out.push_back(std::move(ev));
+    }
+  }
+  return out;
+}
+
 MutationResponse DeleteFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id) {
   return DoPostMutation(
