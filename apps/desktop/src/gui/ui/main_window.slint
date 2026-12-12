@@ -584,6 +584,10 @@ export component MainWindow inherits Window {
     in-out property <string> ab-delete-kind: "";
     in-out property <int> ab-delete-target-id: 0;
     in-out property <string> ab-delete-target-name: "";
+    in property <bool> ab-show-wol: true;
+    callback ab-toggle-folder-collapse(int);
+    callback ab-set-folder-color(int, string);
+    callback ab-move-device-to-folder(int, int);
 
     callback ab-login-submitted(string, string);
     callback ab-logout-requested();
@@ -1174,9 +1178,12 @@ export component MainWindow inherits Window {
     in-out property <int> privacy-mode-index: 0;
     in-out property <string> privacy-custom-text: "Soporte técnico en curso — Torobyte";
     in property <string> privacy-custom-image-name: "";
+    in-out property <bool> notify-device-status-enabled: false;
+    changed notify-device-status-enabled => { root.set-notify-device-status(root.notify-device-status-enabled); }
     callback save-privacy-custom-text(string);
     callback pick-privacy-custom-image;
     callback clear-privacy-custom-image;
+    callback set-notify-device-status(bool);
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: false;
     in-out property <bool> exit-lock-enabled: false;
@@ -2043,7 +2050,7 @@ export component MainWindow inherits Window {
                 spacing: 8px;
 
                 Rectangle {
-                    width: ab-btn-layout.preferred-width + 24px;
+                    width: ab-btn-layout.preferred-width;
                     height: 34px;
                     border-radius: 17px;
                     background: root.address-book-open
@@ -2054,8 +2061,9 @@ export component MainWindow inherits Window {
                         ? #0284c7
                         : (root.account-logged-in ? UiSurface.success-border : UiSurface.edge);
                     ab-btn-layout := HorizontalLayout {
-                        x: 12px;
-                        spacing: 7px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
                         Rectangle {
                             width: 8px; height: 8px;
                             y: (parent.height - self.height) / 2;
@@ -2074,20 +2082,23 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                         if root.account-logged-in && root.account-plan-label != "": Rectangle {
-                            height: 19px;
+                            height: 20px;
                             y: (parent.height - self.height) / 2;
-                            width: hdr-plan-lbl.preferred-width + 12px;
-                            border-radius: 9px;
+                            width: hdr-plan-row.preferred-width;
+                            border-radius: 10px;
                             background: root.address-book-open ? #ffffff28 : (UiSurface.dark-mode ? #1e3a5f : #e0f2fe);
                             border-width: 1px;
                             border-color: root.address-book-open ? #ffffff55 : #38bdf866;
-                            hdr-plan-lbl := Text {
-                                text: root.account-plan-label;
-                                color: root.address-book-open ? white : (UiSurface.dark-mode ? #7dd3fc : #0369a1);
-                                font-size: 10px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            hdr-plan-row := HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text {
+                                    text: root.account-plan-label;
+                                    color: root.address-book-open ? white : (UiSurface.dark-mode ? #7dd3fc : #0369a1);
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -2187,6 +2198,10 @@ export component MainWindow inherits Window {
             delete-kind <=> root.ab-delete-kind;
             delete-target-id <=> root.ab-delete-target-id;
             delete-target-name <=> root.ab-delete-target-name;
+            show-wol: root.ab-show-wol;
+            toggle-folder-collapse(fid) => { root.ab-toggle-folder-collapse(fid); }
+            set-folder-color(fid, hex) => { root.ab-set-folder-color(fid, hex); }
+            move-device-to-folder(did, fid) => { root.ab-move-device-to-folder(did, fid); }
             login-submitted(u, p) => { root.ab-login-submitted(u, p); }
             logout-requested => { root.ab-logout-requested(); }
             refresh-requested => { root.ab-refresh-requested(); }
@@ -2935,6 +2950,10 @@ export component MainWindow inherits Window {
                                     label: UiStrings.lock-on-disconnect; divider: true;
                                     checked <=> root.lock-on-disconnect-enabled;
                                     enabled: root.lock-on-disconnect-available;
+                                }
+                                SettingsToggleRow {
+                                    label: "Notificar cuando un equipo se conecta o desconecta"; divider: true;
+                                    checked <=> root.notify-device-status-enabled;
                                 }
                                 SettingsToggleRow {
                                     label: TrustStrings.only; divider: true;

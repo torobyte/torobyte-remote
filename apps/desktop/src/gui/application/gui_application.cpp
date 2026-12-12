@@ -1523,6 +1523,9 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<ui::AbRemoteFileRow>>();
   std::string ab_files_device_id;
   std::string ab_files_current_path;
+  std::set<int64_t> ab_collapsed_folders;
+  std::map<std::string, bool> ab_prev_online_map;
+  bool ab_prefs_synced = false;
   std::string ab_files_parent_path;
   std::map<std::string, std::string> ab_files_shortcuts;
   int64_t ab_selected_folder_id = 0;
@@ -2447,6 +2450,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_privacy_mode_index(selected == std::end(modes) ? 0 : static_cast<int>(selected - modes));
 #endif
   main->set_privacy_custom_text(UiText(config_center_->GetPrivacyCustomText()));
+  main->set_notify_device_status_enabled(config_center_->IsNotifyDeviceStatus());
   {
     const std::string img = config_center_->GetPrivacyCustomImage();
     main->set_privacy_custom_image_name(
@@ -2890,6 +2894,40 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
               config_center_->SetCallBgImagePath(path);
               config_center_->SetCallBgMode(2);
             }
+            if (ui_ && ui_->account_session) {
+              const auto [host, port] = ActiveAccountServer();
+              const std::string token = ui_->account_session->token;
+              std::thread([host, port, token, path] {
+                try {
+                  std::ifstream in(std::filesystem::path(path), std::ios::binary);
+                  std::string bytes((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+                  if (!bytes.empty() && bytes.size() <= 3 * 1024 * 1024) {
+                    static constexpr char kB64[] =
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    std::string b64;
+                    b64.reserve(((bytes.size() + 2) / 3) * 4);
+                    size_t i = 0;
+                    while (i < bytes.size()) {
+                      uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+                      bool h2 = i < bytes.size();
+                      if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+                      bool h3 = i < bytes.size();
+                      if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+                      b64.push_back(kB64[(v >> 18) & 63]);
+                      b64.push_back(kB64[(v >> 12) & 63]);
+                      b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+                      b64.push_back(h3 ? kB64[v & 63] : '=');
+                    }
+                    account::SaveUserPreferences(
+                        host, port, token,
+                        {{"call_bg_mode", 2},
+                         {"call_bg_image_name", std::filesystem::path(path).filename().string()},
+                         {"call_bg_image_b64", b64}});
+                  }
+                } catch (...) {}
+              }).detach();
+            }
             main->set_call_bg_mode(2);
             main->set_call_bg_image_name(
                 UiText(std::filesystem::path(path).filename().string()));
@@ -2914,8 +2952,16 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   });
   main->on_save_privacy_custom_text([this, main](slint::SharedString text) {
     if (!config_center_) return;
-    config_center_->SetPrivacyCustomText(std::string(text));
+    const std::string s(text);
+    config_center_->SetPrivacyCustomText(s);
     SyncPrivacyScreenSettings();
+    if (ui_ && ui_->account_session) {
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      std::thread([host, port, token, s] {
+        account::SaveUserPreferences(host, port, token, {{"privacy_custom_text", s}});
+      }).detach();
+    }
   });
   main->on_pick_privacy_custom_image([this, main] {
     OpenFileDialog(
@@ -2925,9 +2971,42 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         [this, main](std::string path) {
           if (path.empty() || !config_center_) return;
           config_center_->SetPrivacyCustomImage(path);
-          main->set_privacy_custom_image_name(
-              UiText(std::filesystem::path(path).filename().string()));
+          const std::string fname = std::filesystem::path(path).filename().string();
+          main->set_privacy_custom_image_name(UiText(fname));
           SyncPrivacyScreenSettings();
+          if (ui_ && ui_->account_session) {
+            const auto [host, port] = ActiveAccountServer();
+            const std::string token = ui_->account_session->token;
+            std::thread([host, port, token, path, fname] {
+              try {
+                std::ifstream in(std::filesystem::path(path), std::ios::binary);
+                std::string bytes((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+                if (!bytes.empty() && bytes.size() <= 3 * 1024 * 1024) {
+                  static constexpr char kB64[] =
+                      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                  std::string b64;
+                  b64.reserve(((bytes.size() + 2) / 3) * 4);
+                  size_t i = 0;
+                  while (i < bytes.size()) {
+                    uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+                    bool h2 = i < bytes.size();
+                    if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+                    bool h3 = i < bytes.size();
+                    if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+                    b64.push_back(kB64[(v >> 18) & 63]);
+                    b64.push_back(kB64[(v >> 12) & 63]);
+                    b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+                    b64.push_back(h3 ? kB64[v & 63] : '=');
+                  }
+                  account::SaveUserPreferences(
+                      host, port, token,
+                      {{"privacy_custom_image_name", fname},
+                       {"privacy_custom_image_b64", b64}});
+                }
+              } catch (...) {}
+            }).detach();
+          }
         });
   });
   main->on_clear_privacy_custom_image([this, main] {
@@ -2935,6 +3014,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     config_center_->SetPrivacyCustomImage("");
     main->set_privacy_custom_image_name("");
     SyncPrivacyScreenSettings();
+    if (ui_ && ui_->account_session) {
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      std::thread([host, port, token] {
+        account::SaveUserPreferences(
+            host, port, token,
+            {{"privacy_custom_image_name", ""}, {"privacy_custom_image_b64", ""}});
+      }).detach();
+    }
+  });
+  main->on_set_notify_device_status([this](bool enabled) {
+    if (config_center_) config_center_->SetNotifyDeviceStatus(enabled);
   });
   main->on_open_peer_chat([this](slint::SharedString remote_id, slint::SharedString display_name) {
     OpenStandaloneChat(std::string(remote_id), std::string(display_name));
@@ -3837,6 +3928,40 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
             if (config_center_) {
               config_center_->SetCallBgImagePath(path);
               config_center_->SetCallBgMode(2);
+            }
+            if (ui_ && ui_->account_session) {
+              const auto [host, port] = ActiveAccountServer();
+              const std::string token = ui_->account_session->token;
+              std::thread([host, port, token, path] {
+                try {
+                  std::ifstream in(std::filesystem::path(path), std::ios::binary);
+                  std::string bytes((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+                  if (!bytes.empty() && bytes.size() <= 3 * 1024 * 1024) {
+                    static constexpr char kB64[] =
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    std::string b64;
+                    b64.reserve(((bytes.size() + 2) / 3) * 4);
+                    size_t i = 0;
+                    while (i < bytes.size()) {
+                      uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+                      bool h2 = i < bytes.size();
+                      if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+                      bool h3 = i < bytes.size();
+                      if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+                      b64.push_back(kB64[(v >> 18) & 63]);
+                      b64.push_back(kB64[(v >> 12) & 63]);
+                      b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+                      b64.push_back(h3 ? kB64[v & 63] : '=');
+                    }
+                    account::SaveUserPreferences(
+                        host, port, token,
+                        {{"call_bg_mode", 2},
+                         {"call_bg_image_name", std::filesystem::path(path).filename().string()},
+                         {"call_bg_image_b64", b64}});
+                  }
+                } catch (...) {}
+              }).detach();
             }
             if (ui_) {
               ui_->main->set_call_bg_mode(2);
@@ -5674,6 +5799,65 @@ void GuiRuntime::SetHostInputBlocked(const std::string& remote_id, bool blocked)
   SyncHostInputBlockState();
 }
 
+#ifdef _WIN32
+namespace {
+std::atomic<bool> g_local_input_hook_active{false};
+std::atomic<DWORD> g_local_input_hook_tid{0};
+std::mutex g_local_input_hook_mu;
+std::thread g_local_input_hook_thread;
+
+LRESULT CALLBACK TorobyteBlockKbProc(int code, WPARAM wParam, LPARAM lParam) {
+  if (code == HC_ACTION && g_local_input_hook_active.load()) {
+    const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+    // Allow synthetic/injected input from the remote technician; block physical user input.
+    if (kb && (kb->flags & LLKHF_INJECTED) == 0) {
+      return 1;
+    }
+  }
+  return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+LRESULT CALLBACK TorobyteBlockMouseProc(int code, WPARAM wParam, LPARAM lParam) {
+  if (code == HC_ACTION && g_local_input_hook_active.load()) {
+    const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+    // Allow synthetic/injected input from the remote technician; block physical user mouse.
+    if (ms && (ms->flags & LLMHF_INJECTED) == 0) {
+      return 1;
+    }
+  }
+  return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+void SetWindowsLocalOnlyInputBlock(bool enable) {
+  std::lock_guard<std::mutex> lk(g_local_input_hook_mu);
+  if (enable) {
+    if (g_local_input_hook_active.exchange(true)) return;
+    if (g_local_input_hook_thread.joinable()) g_local_input_hook_thread.join();
+    g_local_input_hook_thread = std::thread([] {
+      g_local_input_hook_tid.store(GetCurrentThreadId());
+      HHOOK kb = SetWindowsHookExW(WH_KEYBOARD_LL, TorobyteBlockKbProc, nullptr, 0);
+      HHOOK ms = SetWindowsHookExW(WH_MOUSE_LL, TorobyteBlockMouseProc, nullptr, 0);
+      MSG msg{};
+      while (g_local_input_hook_active.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_QUIT) break;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
+      if (kb) UnhookWindowsHookEx(kb);
+      if (ms) UnhookWindowsHookEx(ms);
+      g_local_input_hook_tid.store(0);
+    });
+  } else {
+    g_local_input_hook_active.store(false);
+    const DWORD tid = g_local_input_hook_tid.load();
+    if (tid != 0) PostThreadMessageW(tid, WM_QUIT, 0, 0);
+    if (g_local_input_hook_thread.joinable()) g_local_input_hook_thread.join();
+    BlockInput(FALSE);
+  }
+}
+}  // namespace
+#endif
+
 void GuiRuntime::SyncHostInputBlockState() {
   const auto active = ConnectedControllers();
   std::unordered_set<std::string> active_set(active.begin(), active.end());
@@ -5690,8 +5874,8 @@ void GuiRuntime::SyncHostInputBlockState() {
   const bool prev = host_input_currently_blocked_.exchange(want_block);
   if (prev != want_block) {
 #ifdef _WIN32
-    BlockInput(want_block ? TRUE : FALSE);
-    LOG_INFO("Host remote input block -> {}", want_block ? "LOCKED" : "UNLOCKED");
+    SetWindowsLocalOnlyInputBlock(want_block);
+    LOG_INFO("Host remote input block (local user only) -> {}", want_block ? "LOCKED" : "UNLOCKED");
 #endif
   }
 }
@@ -11236,12 +11420,71 @@ void GuiApplication::InitAccountSession() {
       }).detach();
     });
 
+    ab->on_ab_toggle_folder_collapse([this](int fid) {
+      if (!ui_) return;
+      if (ui_->ab_collapsed_folders.count(fid)) {
+        ui_->ab_collapsed_folders.erase(fid);
+      } else {
+        ui_->ab_collapsed_folders.insert(fid);
+      }
+      RenderAddressBook();
+    });
+
+    ab->on_ab_set_folder_color([this](int fid, slint::SharedString hex) {
+      if (!ui_ || !ui_->account_session) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string color_str(hex);
+      auto alive = ui_->account_alive;
+      std::thread([this, alive, host, port, token, fid, color_str] {
+        auto res = account::UpdateFolder(host, port, token, fid, "", color_str);
+        slint::invoke_from_event_loop([this, alive, res] {
+          if (!alive->load() || !ui_) return;
+          if (res.ok) RefreshAddressBook();
+        });
+      }).detach();
+    });
+
+    ab->on_ab_move_device_to_folder([this](int dev_row_id, int target_folder_id) {
+      if (!ui_ || !ui_->account_session) return;
+      const account::DeviceInfo* found = nullptr;
+      for (const auto& f : ui_->account_folders) {
+        for (const auto& d : f.devices) {
+          if (d.id == dev_row_id) { found = &d; break; }
+        }
+        if (found) break;
+      }
+      if (!found || found->folder_id == target_folder_id) return;
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const std::string name = found->name;
+      const std::string did = found->device_id;
+      const std::string pw = found->password;
+      const std::string notes = found->notes;
+      auto alive = ui_->account_alive;
+      ui_->main->set_ab_busy(true);
+      std::thread([this, alive, host, port, token, dev_row_id, target_folder_id, name, did, pw, notes] {
+        auto res = account::UpdateDevice(host, port, token, dev_row_id, target_folder_id,
+                                         name, did, pw, true, notes);
+        slint::invoke_from_event_loop([this, alive, res, name] {
+          if (!alive->load() || !ui_) return;
+          ui_->main->set_ab_busy(false);
+          if (res.ok) {
+            ui_->main->set_ab_status_text(UiText("✓ Equipo «" + name + "» movido de carpeta."));
+            RefreshAddressBook();
+          } else {
+            ui_->main->set_ab_error_text(UiText(account::TranslateErrorSpanish(res.error)));
+          }
+        });
+      }).detach();
+    });
+
     ab->on_ab_call_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
       if (!ui_) return;
       const std::string peer = StripNineDigits(std::string(dev_id));
       const std::string dname(dev_name);
       if (peer.size() != 9) return;
-      // Start audio/video call directly inside the app's chat sidebar (no external browser).
+      // If a remote session is ALREADY open, use its in-chat call without reconnecting.
       if (auto sess = FindRemoteSession(peer)) {
         if (sess->connection_status_.load() ==
             MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
@@ -11256,18 +11499,26 @@ void GuiApplication::InitAccountSession() {
           return;
         }
       }
-      ui_->pending_auto_calls[peer] = true;
-      for (const auto& folder : ui_->account_folders) {
-        for (const auto& dev : folder.devices) {
-          if (StripNineDigits(dev.device_id) == peer) {
-            ConnectFromAddressBook(dev.id);
-            ui_->main->set_ab_status_text(UiText("Conectando para videollamada en chat con " + dname + "..."));
-            return;
+      // NEVER auto-connect remote desktop for a call! Open standalone chat & send call invite.
+      OpenStandaloneChat(peer, dname);
+      if (ui_->account_session) {
+        const auto [host, port] = ActiveAccountServer();
+        const std::string token = ui_->account_session->token;
+        const std::string my_id = StripNineDigits(std::string(client_id_));
+        const std::string sender_name = ui_->account_session->user.display_name.empty()
+                                            ? ui_->account_session->user.username
+                                            : ui_->account_session->user.display_name;
+        const std::string room = "tb_" + peer + "_" + std::to_string(std::time(nullptr));
+        const std::string url = "https://" + host + "/call/?room=" + room + "&video=1&peer=" + peer;
+        std::thread([host, port, token, peer, my_id, sender_name, url] {
+          account::EnqueueRemoteCommand(host, port, token, peer, "open_call", url);
+          if (my_id.size() == 9) {
+            account::SendChatRelay(host, port, my_id, peer, sender_name,
+                                   "📹 Videollamada entrante: " + url);
           }
-        }
+        }).detach();
       }
-      ConnectFromUi(peer);
-      ui_->main->set_ab_status_text(UiText("Conectando para videollamada en chat con " + dname + "..."));
+      ui_->main->set_ab_status_text(UiText("📹 Llamando a " + dname + " (sin tomar control remoto)…"));
     });
 
     ab->on_ab_confirm_delete([this](slint::SharedString kind, int target_id) {
@@ -11790,6 +12041,19 @@ void GuiApplication::RenderAddressBook() {
   for (const auto& f : ui_->account_folders) {
     if (f.owned) owned_by_id[f.id] = &f;
   }
+  auto parse_folder_color = [](const std::string& hex, int depth) -> slint::Color {
+    if (hex.size() == 7 && hex[0] == '#') {
+      try {
+        uint32_t rgb = static_cast<uint32_t>(std::stoul(hex.substr(1), nullptr, 16));
+        return slint::Color::from_rgb_uint8(
+            static_cast<uint8_t>((rgb >> 16) & 0xFF),
+            static_cast<uint8_t>((rgb >> 8) & 0xFF),
+            static_cast<uint8_t>(rgb & 0xFF));
+      } catch (...) {}
+    }
+    return depth > 0 ? slint::Color::from_rgb_uint8(0x38, 0xbd, 0xf8)
+                     : slint::Color::from_rgb_uint8(0xf5, 0x9e, 0x0b);
+  };
   for (const auto& f : ui_->account_folders) {
     int f_online = 0;
     for (const auto& d : f.devices) {
@@ -11812,13 +12076,17 @@ void GuiApplication::RenderAddressBook() {
       row.device_count = static_cast<int>(f.devices.size());
       row.online_count = f_online;
       row.shared_count = static_cast<int>(f.shares.size());
+      row.has_children = false;
+      row.collapsed = false;
+      row.color_hex = UiText(f.color);
+      row.folder_color = parse_folder_color(f.color, 1);
       shared_rows.push_back(std::move(row));
     }
     if (f.id == ui_->ab_selected_folder_id) {
       selected_folder = &f;
     }
   }
-  // Build recursive subfolder tree for owned folders
+  // Build recursive subfolder tree for owned folders (respecting collapsed state)
   std::set<int64_t> visited_folders;
   std::function<void(int64_t, int)> append_owned_tree = [&](int64_t parent_id, int depth) {
     auto it = owned_children.find(parent_id);
@@ -11827,6 +12095,8 @@ void GuiApplication::RenderAddressBook() {
       if (!visited_folders.insert(f->id).second) continue;
       int f_online = 0;
       for (const auto& d : f->devices) if (d.online) ++f_online;
+      const bool has_kids = owned_children.count(f->id) && !owned_children[f->id].empty();
+      const bool is_collapsed = ui_->ab_collapsed_folders.count(f->id) > 0;
       ui::AddressBookFolder row{};
       row.id = static_cast<int>(f->id);
       row.parent_id = static_cast<int>(f->parent_id);
@@ -11838,14 +12108,20 @@ void GuiApplication::RenderAddressBook() {
       row.device_count = static_cast<int>(f->devices.size());
       row.online_count = f_online;
       row.shared_count = static_cast<int>(f->shares.size());
+      row.has_children = has_kids;
+      row.collapsed = is_collapsed;
+      row.color_hex = UiText(f->color);
+      row.folder_color = parse_folder_color(f->color, depth);
       owned_rows.push_back(std::move(row));
 
       std::string prefix;
-      for (int i = 0; i < depth; ++i) prefix += "↳ ";
+      for (int i = 0; i < depth; ++i) prefix += "  ";
       edit_names.push_back(UiText(prefix + f->name));
       edit_ids.push_back(static_cast<int>(f->id));
 
-      append_owned_tree(f->id, depth + 1);
+      if (!is_collapsed) {
+        append_owned_tree(f->id, depth + 1);
+      }
     }
   };
   append_owned_tree(0, 0);
@@ -11969,6 +12245,12 @@ void GuiApplication::RenderAddressBook() {
       dr.ram_pct = d.ram_total_mb > 0 ? d.ram_percent : -1;
       dr.disk_pct = d.disk_total_gb > 0.0 ? d.disk_percent : -1;
       if (d.has_telemetry) {
+        const std::string os_low = to_lower(d.os_name);
+        if (os_low.find("win") != std::string::npos) dr.os_kind = 1;
+        else if (os_low.find("mac") != std::string::npos || os_low.find("darwin") != std::string::npos) dr.os_kind = 2;
+        else if (os_low.find("linux") != std::string::npos || os_low.find("ubuntu") != std::string::npos) dr.os_kind = 3;
+        else dr.os_kind = 0;
+        dr.app_ver = d.app_version.empty() ? slint::SharedString{} : UiText("v" + d.app_version);
         std::string os_ver;
         if (!d.os_name.empty()) os_ver += d.os_name;
         if (!d.app_version.empty()) {
@@ -12061,6 +12343,91 @@ void GuiApplication::RefreshAddressBook() {
             ui_->account_session->user = ab_res.user;
             account::SaveSession(cache_path_, *ui_->account_session);
             SyncAccountMainBadge();
+          }
+          ui_->main->set_ab_show_wol(ab_res.show_wol);
+          // Notify online/offline transitions if user enabled device status notifications.
+          if (config_center_ && config_center_->IsNotifyDeviceStatus() &&
+              !ui_->ab_prev_online_map.empty()) {
+            for (const auto& f : ab_res.folders) {
+              for (const auto& d : f.devices) {
+                auto prev_it = ui_->ab_prev_online_map.find(d.device_id);
+                if (prev_it != ui_->ab_prev_online_map.end() && prev_it->second != d.online) {
+                  ui_->main->set_ab_status_text(UiText(
+                      d.online ? ("🟢 Equipo conectado: " + d.name)
+                               : ("🔴 Equipo desconectado: " + d.name)));
+                }
+              }
+            }
+          }
+          ui_->ab_prev_online_map.clear();
+          for (const auto& f : ab_res.folders) {
+            for (const auto& d : f.devices) {
+              ui_->ab_prev_online_map[d.device_id] = d.online;
+            }
+          }
+          // Sync cloud preferences (privacy bg + call bg images) once per login session.
+          if (!ui_->ab_prefs_synced && ui_->account_session) {
+            ui_->ab_prefs_synced = true;
+            const auto [phost, pport] = ActiveAccountServer();
+            const std::string ptok = ui_->account_session->token;
+            auto palive = ui_->account_alive;
+            std::thread([this, palive, phost, pport, ptok] {
+              auto prefs = account::FetchUserPreferences(phost, pport, ptok);
+              if (!prefs.ok) return;
+              auto decode_b64_to_file = [&](const std::string& b64, const std::string& fname) -> std::string {
+                if (b64.empty() || fname.empty()) return "";
+                static const int kDec[256] = {
+                    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                    -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+                    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+                    -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1};
+                std::string raw;
+                raw.reserve((b64.size() * 3) / 4);
+                int val = 0, valb = -8;
+                for (unsigned char c : b64) {
+                  if (c >= 128 || kDec[c] == -1) continue;
+                  val = (val << 6) + kDec[c];
+                  valb += 6;
+                  if (valb >= 0) {
+                    raw.push_back(static_cast<char>((val >> valb) & 0xFF));
+                    valb -= 8;
+                  }
+                }
+                if (raw.empty()) return "";
+                try {
+                  std::filesystem::path dir = std::filesystem::path(cache_path_).parent_path() / "cloud_assets";
+                  std::error_code ec;
+                  std::filesystem::create_directories(dir, ec);
+                  std::filesystem::path dst = dir / fname;
+                  std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+                  out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+                  return dst.string();
+                } catch (...) { return ""; }
+              };
+              const std::string priv_path = decode_b64_to_file(
+                  prefs.privacy_custom_image_b64, prefs.privacy_custom_image_name);
+              const std::string call_path = decode_b64_to_file(
+                  prefs.call_bg_image_b64, prefs.call_bg_image_name);
+              slint::invoke_from_event_loop([this, palive, prefs, priv_path, call_path] {
+                if (!palive->load() || !ui_ || !config_center_) return;
+                ui_->main->set_ab_show_wol(prefs.show_wol);
+                if (!prefs.privacy_custom_text.empty()) {
+                  config_center_->SetPrivacyCustomText(prefs.privacy_custom_text);
+                  ui_->main->set_privacy_custom_text(UiText(prefs.privacy_custom_text));
+                }
+                if (!priv_path.empty()) {
+                  config_center_->SetPrivacyCustomImage(priv_path);
+                  ui_->main->set_privacy_custom_image_name(UiText(prefs.privacy_custom_image_name));
+                }
+                if (!call_path.empty()) {
+                  config_center_->SetCallBgImagePath(call_path);
+                  config_center_->SetCallBgMode(prefs.call_bg_mode);
+                  ui_->main->set_call_bg_mode(prefs.call_bg_mode);
+                  ui_->main->set_call_bg_image_name(UiText(prefs.call_bg_image_name));
+                }
+                SyncPrivacyScreenSettings();
+              });
+            }).detach();
           }
           ui_->account_folders = std::move(ab_res.folders);
           if (tech_res.ok) {

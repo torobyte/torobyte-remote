@@ -333,6 +333,8 @@ int ConfigCenter::Load(LoadMode mode) {
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
       ini_->GetBoolValue(section_, "enable_privacy_screen", false));
+  notify_device_status_.store(
+      ini_->GetBoolValue(section_, "notify_device_status", false));
   {
     std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
     privacy_custom_text_ = ini_->GetValue(
@@ -1044,6 +1046,13 @@ int ConfigCenter::SetPrivacyCustomImage(const std::string& image_path) {
     txt = privacy_custom_text_;
   }
   MirrorPrivacyCoverConfigFile(txt, image_path);
+  return 0;
+}
+
+int ConfigCenter::SetNotifyDeviceStatus(bool enabled) {
+  if (StoreValues({{"notify_device_status", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  notify_device_status_.store(enabled);
   return 0;
 }
 

@@ -221,11 +221,33 @@ struct MacTrayImpl {
         ? MacTray::ReopenRequest::Dock : MacTray::ReopenRequest::MainWindow;
   }
 
+  void InstallAppSettingsMenuItem() {
+    NSMenu *main_menu = [NSApp mainMenu];
+    if (!main_menu || [main_menu numberOfItems] == 0) return;
+    NSMenu *app_menu = [[main_menu itemAtIndex:0] submenu];
+    if (!app_menu) return;
+    for (NSMenuItem *item in [app_menu itemArray]) {
+      if (item.tag == 91024) return;
+    }
+    NSString *title = (language_index == 1) ? @"Settings…" : @"Configuración…";
+    NSMenuItem *settings_item =
+        [[NSMenuItem alloc] initWithTitle:title
+                                   action:@selector(openSettings:)
+                            keyEquivalent:@","];
+    [settings_item setKeyEquivalentModifierMask:NSEventModifierFlagCommand];
+    [settings_item setTarget:target];
+    [settings_item setTag:91024];
+    NSInteger insert_idx = [app_menu numberOfItems] > 1 ? 1 : [app_menu numberOfItems];
+    [app_menu insertItem:[NSMenuItem separatorItem] atIndex:insert_idx];
+    [app_menu insertItem:settings_item atIndex:insert_idx + 1];
+  }
+
   MacTray::ReopenRequest TakeReopenRequest() {
     if (!reopen_handler_ready) {
       // AppKit may replace handlers even after its did-finish-launching
       // notification. The first GUI tick runs after finishLaunching returns.
       InstallReopenHandler();
+      InstallAppSettingsMenuItem();
       reopen_handler_ready = true;
     }
     return std::exchange(reopen_request, MacTray::ReopenRequest::None);

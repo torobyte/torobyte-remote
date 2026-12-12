@@ -2,6 +2,7 @@
 #define CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_
 
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,7 @@ struct FolderInfo {
   int64_t id = 0;
   int64_t parent_id = 0;
   std::string name;
+  std::string color;
   bool owned = false;
   std::string permission;  // "owner", "edit", "view"
   std::string owner_username;
@@ -120,7 +122,19 @@ struct AddressBookResponse {
   bool ok = false;
   UserInfo user;
   std::vector<FolderInfo> folders;
+  bool show_wol = true;
   ApiError error;
+};
+
+struct UserPreferences {
+  bool ok = false;
+  bool show_wol = true;
+  std::string privacy_custom_text;
+  std::string privacy_custom_image_name;
+  std::string privacy_custom_image_b64;
+  int call_bg_mode = 0;
+  std::string call_bg_image_name;
+  std::string call_bg_image_b64;
 };
 
 struct TechniciansResponse {
@@ -188,6 +202,15 @@ MutationResponse CreateFolder(const std::string& host, int port,
 MutationResponse RenameFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id,
                               const std::string& name);
+MutationResponse UpdateFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name,
+                              const std::string& color);
+UserPreferences FetchUserPreferences(const std::string& host, int port,
+                                     const std::string& token);
+bool SaveUserPreferences(const std::string& host, int port,
+                         const std::string& token,
+                         const nlohmann::json& patch);
 MutationResponse DeleteFolder(const std::string& host, int port,
                               const std::string& token, int64_t folder_id);
 

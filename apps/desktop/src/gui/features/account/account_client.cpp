@@ -286,6 +286,9 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
   if (parsed.contains("user") && parsed["user"].is_object()) {
     out.user = ParseUser(parsed["user"]);
   }
+  if (parsed.contains("show_wol") && parsed["show_wol"].is_boolean()) {
+    out.show_wol = parsed["show_wol"].get<bool>();
+  }
   if (parsed.contains("folders") && parsed["folders"].is_array()) {
     for (const auto& fj : parsed["folders"]) {
       if (!fj.is_object()) continue;
@@ -293,6 +296,7 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
       f.id = fj.value("id", int64_t{0});
       f.parent_id = fj.value("parent_id", int64_t{0});
       f.name = fj.value("name", "");
+      f.color = fj.value("color", "");
       f.owned = fj.value("owned", false);
       f.permission = fj.value("permission", "view");
       f.owner_username = fj.value("owner_username", "");
@@ -397,6 +401,63 @@ MutationResponse RenameFolder(const std::string& host, int port,
       host, port, token,
       "/api/account/folders/" + std::to_string(folder_id) + "/rename",
       {{"name", name}});
+}
+
+MutationResponse UpdateFolder(const std::string& host, int port,
+                              const std::string& token, int64_t folder_id,
+                              const std::string& name,
+                              const std::string& color) {
+  MutationResponse out;
+  auto cli = MakeClient(host, port);
+  httplib::Headers hdrs = {{"Authorization", "Bearer " + token}};
+  nlohmann::json body = nlohmann::json::object();
+  if (!name.empty()) body["name"] = name;
+  body["color"] = color;
+  auto res = cli.Put("/api/account/folders/" + std::to_string(folder_id), hdrs,
+                     body.dump(), "application/json");
+  if (!res) {
+    out.error = {0, "network_error", "No se pudo conectar con el servidor."};
+    return out;
+  }
+  if (res->status >= 200 && res->status < 300) {
+    out.ok = true;
+    return out;
+  }
+  out.error = {res->status, "update_failed", ""};
+  return out;
+}
+
+UserPreferences FetchUserPreferences(const std::string& host, int port,
+                                     const std::string& token) {
+  UserPreferences out;
+  auto cli = MakeClient(host, port);
+  httplib::Headers hdrs = {{"Authorization", "Bearer " + token}};
+  auto res = cli.Get("/api/account/preferences", hdrs);
+  if (!res || res->status != 200) return out;
+  auto parsed = nlohmann::json::parse(res->body, nullptr, false);
+  if (!parsed.is_object() || !parsed.contains("preferences") ||
+      !parsed["preferences"].is_object())
+    return out;
+  const auto& p = parsed["preferences"];
+  out.ok = true;
+  out.show_wol = p.value("show_wol", true);
+  out.privacy_custom_text = p.value("privacy_custom_text", "");
+  out.privacy_custom_image_name = p.value("privacy_custom_image_name", "");
+  out.privacy_custom_image_b64 = p.value("privacy_custom_image_b64", "");
+  out.call_bg_mode = p.value("call_bg_mode", 0);
+  out.call_bg_image_name = p.value("call_bg_image_name", "");
+  out.call_bg_image_b64 = p.value("call_bg_image_b64", "");
+  return out;
+}
+
+bool SaveUserPreferences(const std::string& host, int port,
+                         const std::string& token,
+                         const nlohmann::json& patch) {
+  auto cli = MakeClient(host, port);
+  httplib::Headers hdrs = {{"Authorization", "Bearer " + token}};
+  auto res = cli.Post("/api/account/preferences", hdrs, patch.dump(),
+                      "application/json");
+  return res && res->status >= 200 && res->status < 300;
 }
 
 MutationResponse DeleteFolder(const std::string& host, int port,

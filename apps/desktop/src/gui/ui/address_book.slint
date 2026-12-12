@@ -41,6 +41,10 @@ export struct AddressBookFolder {
     device-count: int,
     online-count: int,
     shared-count: int,
+    has-children: bool,
+    collapsed: bool,
+    color-hex: string,
+    folder-color: color,
 }
 
 export struct AddressBookDevice {
@@ -59,6 +63,8 @@ export struct AddressBookDevice {
     has-mac: bool,
     has-telemetry: bool,
     os-label: string,
+    os-kind: int, // 1=Windows, 2=macOS, 3=Linux, 0=other
+    app-ver: string,
     cpu-pct: int,
     ram-pct: int,
     disk-pct: int,
@@ -333,6 +339,29 @@ export component AddressBookPanel inherits Rectangle {
     in-out property <string> delete-kind: "";
     in-out property <int> delete-target-id: 0;
     in-out property <string> delete-target-name: "";
+    in property <bool> show-wol: true;
+
+    // Drag-and-drop & right-click context menu state
+    in-out property <int> dragging-device-id: 0;
+    in-out property <string> dragging-device-name: "";
+    in-out property <bool> ctx-folder-open: false;
+    in-out property <int> ctx-folder-id: 0;
+    in-out property <string> ctx-folder-name: "";
+    in-out property <bool> ctx-folder-owned: false;
+    in-out property <length> ctx-x: 0px;
+    in-out property <length> ctx-y: 0px;
+    in-out property <bool> ctx-dev-open: false;
+    in-out property <int> ctx-dev-row-id: 0;
+    in-out property <string> ctx-dev-id: "";
+    in-out property <string> ctx-dev-name: "";
+    in-out property <bool> ctx-dev-online: false;
+    in-out property <bool> ctx-dev-fav: false;
+    in-out property <bool> ctx-dev-can-edit: false;
+    in-out property <bool> ctx-dev-is-self: false;
+
+    callback toggle-folder-collapse(int);
+    callback set-folder-color(int, string);
+    callback move-device-to-folder(int, int);
 
     callback login-submitted(string, string);
     callback logout-requested();
@@ -761,8 +790,26 @@ export component AddressBookPanel inherits Rectangle {
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 2px;
                             alignment: start;
+
+                            if root.dragging-device-id > 0: Rectangle {
+                                height: 28px; border-radius: 6px;
+                                background: #0284c722; border-width: 1px; border-color: #0284c7;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 6px; spacing: 4px;
+                                    Text {
+                                        text: "Suelta/clic en una carpeta: " + root.dragging-device-name;
+                                        font-size: 10px; font-weight: 700; color: #38bdf8;
+                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                    }
+                                    TouchArea {
+                                        width: 18px; mouse-cursor: pointer;
+                                        clicked => { root.dragging-device-id = 0; root.dragging-device-name = ""; }
+                                        Text { text: FontAwesomeIcons.xmark; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #94a3b8; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                }
+                            }
 
                             if root.owned-folders.length == 0: Text {
                                 text: "Sin carpetas todavía. Pulsa «+ Nueva» para crear una empresa.";
@@ -772,40 +819,56 @@ export component AddressBookPanel inherits Rectangle {
                             }
 
                             for folder in root.owned-folders: Rectangle {
-                                height: 40px;
-                                border-radius: 7px;
-                                background: root.selected-folder-id == folder.id
-                                    ? AbTheme.accent-soft : f-touch.has-hover ? AbTheme.accent-chip : transparent;
-                                border-width: root.selected-folder-id == folder.id ? 1px : 0px;
-                                border-color: #3b82f6;
+                                height: folder.shared-count > 0 ? 34px : 28px;
+                                border-radius: 6px;
+                                background: root.dragging-device-id > 0 && f-touch.has-hover
+                                    ? #0284c744
+                                    : root.selected-folder-id == folder.id
+                                        ? AbTheme.accent-soft : f-touch.has-hover ? AbTheme.accent-chip : transparent;
+                                border-width: (root.selected-folder-id == folder.id || (root.dragging-device-id > 0 && f-touch.has-hover)) ? 1px : 0px;
+                                border-color: root.dragging-device-id > 0 && f-touch.has-hover ? #38bdf8 : #3b82f6;
 
                                 HorizontalLayout {
-                                    padding-left: 10px + min(folder.depth, 4) * 14px;
-                                    padding-right: 8px;
-                                    spacing: 6px;
+                                    padding-left: 6px + min(folder.depth, 4) * 14px;
+                                    padding-right: 7px;
+                                    spacing: 4px;
+                                    // Expand / Collapse chevron
+                                    Rectangle {
+                                        width: 14px; height: 22px; y: (parent.height - self.height) / 2;
+                                        if folder.has-children: Text {
+                                            text: folder.collapsed ? FontAwesomeIcons.chevron-right : FontAwesomeIcons.chevron-down;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 8.5px;
+                                            color: AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                        if folder.has-children: TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.toggle-folder-collapse(folder.id); }
+                                        }
+                                    }
                                     HorizontalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
                                         Text {
                                             text: FontAwesomeIcons.folder;
                                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                                            color: folder.depth > 0 ? #38bdf8 : #f59e0b;
+                                            color: folder.folder-color;
                                             vertical-alignment: center;
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             alignment: center;
-                                            spacing: 1px;
+                                            spacing: 0px;
                                             Text {
                                                 text: folder.name;
-                                                font-size: 12px;
+                                                font-size: 11.5px;
                                                 font-weight: root.selected-folder-id == folder.id ? 700 : 500;
                                                 color: root.selected-folder-id == folder.id ? AbTheme.text-accent : AbTheme.text-primary;
                                                 overflow: elide;
                                             }
                                             if folder.shared-count > 0: Text {
                                                 text: "Compartida (" + folder.shared-count + ")";
-                                                font-size: 10px;
+                                                font-size: 9.5px;
                                                 color: #0284c7;
                                                 overflow: elide;
                                             }
@@ -813,55 +876,76 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                     Text {
                                         text: folder.online-count + "/" + folder.device-count;
-                                        font-size: 11px;
+                                        font-size: 10.5px;
                                         font-weight: 600;
                                         color: folder.online-count > 0 ? #15803d : #94a3b8;
                                         vertical-alignment: center;
                                     }
                                 }
                                 f-touch := TouchArea {
+                                    x: 20px; width: parent.width - 20px;
                                     mouse-cursor: pointer;
-                                    clicked => { root.select-folder(folder.id); }
+                                    pointer-event(ev) => {
+                                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                                            root.ctx-dev-open = false;
+                                            root.ctx-folder-id = folder.id;
+                                            root.ctx-folder-name = folder.name;
+                                            root.ctx-folder-owned = true;
+                                            root.ctx-x = min(root.width - 210px, max(12px, self.absolute-position.x - root.absolute-position.x + self.mouse-x));
+                                            root.ctx-y = min(root.height - 230px, max(12px, self.absolute-position.y - root.absolute-position.y + self.mouse-y));
+                                            root.ctx-folder-open = true;
+                                        } else if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left {
+                                            if root.dragging-device-id > 0 {
+                                                root.move-device-to-folder(root.dragging-device-id, folder.id);
+                                                root.dragging-device-id = 0;
+                                                root.dragging-device-name = "";
+                                            } else {
+                                                root.select-folder(folder.id);
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
                             // Shared with me section
                             if root.shared-folders.length > 0: Rectangle {
-                                height: 10px;
+                                height: 8px;
                                 background: transparent;
                             }
                             if root.shared-folders.length > 0: Text {
                                 text: "COMPARTIDAS CONMIGO";
-                                font-size: 10px;
+                                font-size: 9.5px;
                                 font-weight: 700;
                                 letter-spacing: 0.6px;
                                 color: AbTheme.text-muted;
                             }
                             for folder in root.shared-folders: Rectangle {
-                                height: 44px;
-                                border-radius: 7px;
-                                background: root.selected-folder-id == folder.id
-                                    ? AbTheme.accent-soft : sf-touch.has-hover ? AbTheme.accent-chip : transparent;
+                                height: 34px;
+                                border-radius: 6px;
+                                background: root.dragging-device-id > 0 && sf-touch.has-hover
+                                    ? #0284c744
+                                    : root.selected-folder-id == folder.id
+                                        ? AbTheme.accent-soft : sf-touch.has-hover ? AbTheme.accent-chip : transparent;
                                 border-width: root.selected-folder-id == folder.id ? 1px : 0px;
                                 border-color: #3b82f6;
 
                                 HorizontalLayout {
                                     padding-left: 10px + min(folder.depth, 4) * 14px;
-                                    padding-right: 8px;
-                                    spacing: 6px;
+                                    padding-right: 7px;
+                                    spacing: 5px;
                                     HorizontalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
                                         Text {
                                             text: FontAwesomeIcons.folder;
                                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                                            color: #38bdf8;
+                                            color: folder.folder-color;
                                             vertical-alignment: center;
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             alignment: center;
-                                            spacing: 1px;
+                                            spacing: 0px;
                                             Text {
                                                 text: folder.name;
                                                 font-size: 12px;
@@ -1157,7 +1241,27 @@ export component AddressBookPanel inherits Rectangle {
                                 border-color: dev-hover.has-hover ? #0284c7 : AbTheme.border-subtle;
 
                                 dev-hover := TouchArea {
-                                    double-clicked => { root.connect-device(dev.id); }
+                                    double-clicked => { if !dev.is-self { root.connect-device(dev.id); } }
+                                    pointer-event(ev) => {
+                                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                                            root.ctx-folder-open = false;
+                                            root.ctx-dev-row-id = dev.id;
+                                            root.ctx-dev-id = dev.device-id;
+                                            root.ctx-dev-name = dev.name;
+                                            root.ctx-dev-online = dev.online;
+                                            root.ctx-dev-fav = dev.is-favorite;
+                                            root.ctx-dev-can-edit = dev.can-edit;
+                                            root.ctx-dev-is-self = dev.is-self;
+                                            root.ctx-x = min(root.width - 210px, max(12px, self.absolute-position.x - root.absolute-position.x + self.mouse-x));
+                                            root.ctx-y = min(root.height - 290px, max(12px, self.absolute-position.y - root.absolute-position.y + self.mouse-y));
+                                            root.ctx-dev-open = true;
+                                        } else if ev.kind == PointerEventKind.move && self.pressed && dev.can-edit && root.dragging-device-id == 0 {
+                                            if abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px {
+                                                root.dragging-device-id = dev.id;
+                                                root.dragging-device-name = dev.name;
+                                            }
+                                        }
+                                    }
                                 }
 
                                 // ULTRA-COMPACT LIST MODE (38px single row, full name, visible ID, icon-only actions)
@@ -1191,7 +1295,8 @@ export component AddressBookPanel inherits Rectangle {
                                     }
 
                                     VerticalLayout {
-                                        horizontal-stretch: 2;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
                                         alignment: center;
                                         spacing: 1px;
                                         Text {
@@ -1201,12 +1306,31 @@ export component AddressBookPanel inherits Rectangle {
                                             overflow: elide;
                                         }
                                         if dev.has-telemetry: HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: 7px;
                                             alignment: start;
-                                            if dev.os-label != "": Text {
-                                                text: dev.os-label;
-                                                font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                            if dev.os-kind == 1: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_windows.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.os-kind == 2: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_macos.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.os-kind == 3: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_linux.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.app-ver != "" && root.width > 820px: Text {
+                                                text: dev.app-ver;
+                                                font-size: 9.5px; font-weight: 600; color: AbTheme.text-muted;
                                                 vertical-alignment: center;
+                                                overflow: elide;
                                             }
                                             HorizontalLayout {
                                                 spacing: 3px;
@@ -1253,18 +1377,20 @@ export component AddressBookPanel inherits Rectangle {
                                         }
                                     }
 
-                                    Text {
-                                        width: 78px;
+                                    if root.width > 740px: Text {
+                                        width: 74px;
+                                        horizontal-stretch: 0;
                                         text: dev.formatted-id;
-                                        font-size: 11px; font-weight: 600;
+                                        font-size: 10.5px; font-weight: 600;
                                         color: AbTheme.text-body;
                                         vertical-alignment: center;
                                     }
 
-                                    Rectangle {
+                                    if root.width > 940px: Rectangle {
                                         height: 18px;
+                                        horizontal-stretch: 0;
                                         y: (parent.height - self.height) / 2;
-                                        width: min(86px, lftag.preferred-width + 10px);
+                                        width: min(82px, lftag.preferred-width + 10px);
                                         border-radius: 9px;
                                         background: AbTheme.accent-chip;
                                         lftag := Text {
@@ -1279,6 +1405,7 @@ export component AddressBookPanel inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
+                                        horizontal-stretch: 0;
                                         y: (parent.height - 26px) / 2;
                                         height: 26px;
                                         spacing: 3px;
@@ -1300,7 +1427,7 @@ export component AddressBookPanel inherits Rectangle {
                                             tooltip: "Explorador de archivos en segundo plano";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
-                                        if !dev.online: AbIconButton {
+                                        if root.show-wol && !dev.online: AbIconButton {
                                             icon: FontAwesomeIcons.bolt;
                                             icon-color: #10b981;
                                             tooltip: "Encender por Wake-on-LAN";
@@ -1445,11 +1572,29 @@ export component AddressBookPanel inherits Rectangle {
                                             }
                                         }
                                         if dev.has-telemetry: HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: 7px;
                                             alignment: start;
-                                            if dev.os-label != "": Text {
-                                                text: dev.os-label;
-                                                font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
+                                            if dev.os-kind == 1: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_windows.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.os-kind == 2: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_macos.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.os-kind == 3: Image {
+                                                width: 12px; height: 12px;
+                                                y: (parent.height - self.height) / 2;
+                                                source: @image-url("icons/os_linux.svg");
+                                                image-fit: contain;
+                                            }
+                                            if dev.app-ver != "" && root.width > 820px: Text {
+                                                text: dev.app-ver;
+                                                font-size: 9.5px; font-weight: 600; color: AbTheme.text-muted;
                                                 vertical-alignment: center;
                                             }
                                             HorizontalLayout {
@@ -1526,7 +1671,7 @@ export component AddressBookPanel inherits Rectangle {
                                             tooltip: "Explorador de archivos";
                                             clicked => { root.open-files-device(dev.device-id, dev.name); }
                                         }
-                                        if !dev.online: AbIconButton {
+                                        if root.show-wol && !dev.online: AbIconButton {
                                             btn-size: 28px;
                                             icon-size: 12px;
                                             icon: FontAwesomeIcons.bolt;
@@ -2374,6 +2519,172 @@ export component AddressBookPanel inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== RIGHT-CLICK CONTEXT MENU: FOLDER ====================
+    if root.ctx-folder-open: Rectangle {
+        width: parent.width; height: parent.height;
+        background: transparent;
+        z: 75;
+        TouchArea { clicked => { root.ctx-folder-open = false; } }
+        Rectangle {
+            x: root.ctx-x; y: root.ctx-y;
+            width: 204px;
+            height: ctxf-col.preferred-height;
+            border-radius: 9px;
+            background: AbTheme.surface;
+            border-width: 1px;
+            border-color: AbTheme.border-input;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000044;
+            ctxf-col := VerticalLayout {
+                padding: 6px; spacing: 3px;
+                Text {
+                    text: root.ctx-folder-name;
+                    font-size: 10.5px; font-weight: 700; color: AbTheme.text-muted;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 5px; padding-top: 3px; padding-bottom: 4px;
+                    for col in [
+                        { hex: "#f59e0b", c: #f59e0b },
+                        { hex: "#0ea5e9", c: #0ea5e9 },
+                        { hex: "#10b981", c: #10b981 },
+                        { hex: "#8b5cf6", c: #8b5cf6 },
+                        { hex: "#ef4444", c: #ef4444 },
+                        { hex: "#ec4899", c: #ec4899 },
+                        { hex: "#14b8a6", c: #14b8a6 },
+                        { hex: "#64748b", c: #64748b }
+                    ]: Rectangle {
+                        width: 18px; height: 18px; border-radius: 9px; background: col.c;
+                        border-width: 1px; border-color: #ffffff44;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.ctx-folder-open = false;
+                                root.set-folder-color(root.ctx-folder-id, col.hex);
+                            }
+                        }
+                    }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "+ Nueva subcarpeta";
+                    clicked => {
+                        root.ctx-folder-open = false;
+                        root.folder-modal-id = 0;
+                        root.folder-modal-parent-id = root.ctx-folder-id;
+                        root.folder-modal-parent-name = root.ctx-folder-name;
+                        root.folder-modal-name = "";
+                        root.folder-modal-open = true;
+                    }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "Renombrar";
+                    clicked => {
+                        root.ctx-folder-open = false;
+                        root.folder-modal-id = root.ctx-folder-id;
+                        root.folder-modal-parent-id = -1;
+                        root.folder-modal-parent-name = "";
+                        root.folder-modal-name = root.ctx-folder-name;
+                        root.folder-modal-open = true;
+                    }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "Compartir carpeta";
+                    clicked => {
+                        root.ctx-folder-open = false;
+                        root.open-share-folder(root.ctx-folder-id);
+                    }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; danger: true; text: "Eliminar carpeta";
+                    clicked => {
+                        root.ctx-folder-open = false;
+                        root.delete-kind = "folder";
+                        root.delete-target-id = root.ctx-folder-id;
+                        root.delete-target-name = root.ctx-folder-name;
+                        root.delete-modal-open = true;
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== RIGHT-CLICK CONTEXT MENU: DEVICE ====================
+    if root.ctx-dev-open: Rectangle {
+        width: parent.width; height: parent.height;
+        background: transparent;
+        z: 75;
+        TouchArea { clicked => { root.ctx-dev-open = false; } }
+        Rectangle {
+            x: root.ctx-x; y: root.ctx-y;
+            width: 204px;
+            height: ctxd-col.preferred-height;
+            border-radius: 9px;
+            background: AbTheme.surface;
+            border-width: 1px;
+            border-color: AbTheme.border-input;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000044;
+            ctxd-col := VerticalLayout {
+                padding: 6px; spacing: 3px;
+                Text {
+                    text: root.ctx-dev-name;
+                    font-size: 10.5px; font-weight: 700; color: AbTheme.text-muted;
+                    overflow: elide;
+                }
+                if !root.ctx-dev-is-self: AbButton {
+                    height: 26px; font-size: 11px; primary: true; text: "Conectar por remoto";
+                    clicked => { root.ctx-dev-open = false; root.connect-device(root.ctx-dev-row-id); }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "Diagnóstico y scripts";
+                    clicked => { root.ctx-dev-open = false; root.open-diag-device(root.ctx-dev-id, root.ctx-dev-name); }
+                }
+                if root.ctx-dev-online: AbButton {
+                    height: 26px; font-size: 11px; text: "Explorador de archivos";
+                    clicked => { root.ctx-dev-open = false; root.open-files-device(root.ctx-dev-id, root.ctx-dev-name); }
+                }
+                if root.show-wol && !root.ctx-dev-online: AbButton {
+                    height: 26px; font-size: 11px; text: "Encender (Wake-on-LAN)";
+                    clicked => { root.ctx-dev-open = false; root.wol-device(root.ctx-dev-id, root.ctx-dev-name); }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "Videollamada / Audio";
+                    clicked => { root.ctx-dev-open = false; root.call-device(root.ctx-dev-id, root.ctx-dev-name); }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: "Abrir chat";
+                    clicked => { root.ctx-dev-open = false; root.chat-device(root.ctx-dev-id, root.ctx-dev-name); }
+                }
+                AbButton {
+                    height: 26px; font-size: 11px; text: root.ctx-dev-fav ? "Quitar de favoritos" : "Marcar favorito";
+                    clicked => { root.ctx-dev-open = false; root.toggle-favorite(root.ctx-dev-row-id, !root.ctx-dev-fav); }
+                }
+                if root.ctx-dev-can-edit: AbButton {
+                    height: 26px; font-size: 11px; text: "Mover a carpeta…";
+                    clicked => {
+                        root.ctx-dev-open = false;
+                        root.dragging-device-id = root.ctx-dev-row-id;
+                        root.dragging-device-name = root.ctx-dev-name;
+                    }
+                }
+                if root.ctx-dev-can-edit: AbButton {
+                    height: 26px; font-size: 11px; text: "Editar equipo";
+                    clicked => { root.ctx-dev-open = false; root.open-edit-device(root.ctx-dev-row-id); }
+                }
+                if root.ctx-dev-can-edit: AbButton {
+                    height: 26px; font-size: 11px; danger: true; text: "Eliminar equipo";
+                    clicked => {
+                        root.ctx-dev-open = false;
+                        root.delete-kind = "device";
+                        root.delete-target-id = root.ctx-dev-row-id;
+                        root.delete-target-name = root.ctx-dev-name;
+                        root.delete-modal-open = true;
                     }
                 }
             }

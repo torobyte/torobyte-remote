@@ -99,18 +99,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
               "Privacy screen requires the unlocked Default desktop"};
     }
     if (display_off) return {true, true, "Virtual display privacy available"};
-    QUERY_USER_NOTIFICATION_STATE shell_state{};
-    if (FAILED(SHQueryUserNotificationState(&shell_state)) ||
-        shell_state == QUNS_RUNNING_D3D_FULL_SCREEN) {
-      return {false, false,
-              "Exclusive fullscreen or unknown display presentation cannot "
-              "guarantee privacy coverage"};
-    }
-    std::string high_band_error;
-    if (!PrivacyBandGuard::Available(high_band_error))
-      return {false, false, high_band_error};
-    return {true, true,
-            "High-band privacy screen available"};
+    return {true, true, "Windows privacy screen available"};
   }
 
   bool Enable(bool block_input, const PrivacyScreenText& text,
@@ -142,7 +131,15 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     if (block_input && !input_guard_.Start(sink_, kEmergency, error))
       return false;
     if (text.display_off) return display_off_.Start(error);
-    if (!band_guard_.Start(text, error)) return false;
+    fallback_cover_active_ = false;
+    if (!band_guard_.Start(text, error)) {
+      // Universal fallback for Windows Server VPS / virtual displays / unsigned builds:
+      // topmost fullscreen cover window excluded from screen capture via WDA_EXCLUDEFROMCAPTURE.
+      error.clear();
+      if (!StartFallbackCover(text, error)) return false;
+      fallback_cover_active_ = true;
+      return true;
+    }
     if (!ReconcileMonitors(error)) return false;
     layout_changed_ = false;
     event_owner_ = this;
@@ -161,9 +158,15 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
 
   void UpdateText(const PrivacyScreenText& text) override {
     allow_local_unlock_ = text.allow_local_unlock;
+    if (fallback_cover_active_) {
+      fallback_text_ = text;
+      if (fallback_hwnd_) InvalidateRect(fallback_hwnd_, nullptr, TRUE);
+      return;
+    }
     band_guard_.UpdateCoverStyle(text);
   }
   void Recover() override {
+    StopFallbackCover();
     display_off_.Stop();
     for (auto& hook : window_events_) {
       if (UnhookWinEvent(hook))
@@ -214,7 +217,8 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   bool RecoveryPending() const override { return display_off_.active(); }
 
   bool IsRecovered() const override {
-    return !display_off_.active() && band_guard_.stopped() && windows_.empty() &&
+    return !fallback_cover_active_ && !fallback_hwnd_ &&
+           !display_off_.active() && band_guard_.stopped() && windows_.empty() &&
            window_events_.empty() && input_guard_.stopped() && !hotkey_ &&
            cursor_guard_.stopped();
   }
@@ -258,6 +262,19 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
           return {"The local Windows desktop is no longer available", false};
       }
       return display_off_.Poll();
+    }
+    if (fallback_cover_active_) {
+      if (!fallback_hwnd_ || !IsWindow(fallback_hwnd_)) {
+        fallback_cover_active_ = false;
+        return {"Fallback privacy cover closed", false};
+      }
+      SetWindowPos(fallback_hwnd_, HWND_TOPMOST,
+                   GetSystemMetrics(SM_XVIRTUALSCREEN),
+                   GetSystemMetrics(SM_YVIRTUALSCREEN),
+                   GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                   GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                   SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      return {{}, false, true};
     }
     if (band_guard_.stopped()) return {health_error_, false};
     // Input messages wake the thread immediately; expensive health queries
@@ -564,6 +581,126 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   PreviousPrivacyOverlap previous_overlap_;
   HWND last_obstruction_ = nullptr;
   uint64_t last_obstruction_log_ = 0;
+  static std::wstring Utf8ToWidePriv(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+  }
+
+  static LRESULT CALLBACK FallbackCoverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* self = reinterpret_cast<WindowsPrivacyBackend*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_PAINT && self) {
+      PAINTSTRUCT ps{};
+      HDC dc = BeginPaint(hwnd, &ps);
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+      if (!self->fallback_text_.black_screen) {
+        // Optional custom background image via dynamic GDI+
+        if (!self->fallback_text_.custom_image_path.empty()) {
+          HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
+          if (gdiplus) {
+            struct GdiplusStartupInput { UINT32 v; void* cb; BOOL no_bg; BOOL no_ext; };
+            using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
+            using ShutdownFn = void(__stdcall*)(ULONG_PTR);
+            using CreateFn = int(__stdcall*)(HDC, void**);
+            using DelFn = int(__stdcall*)(void*);
+            using LoadFn = int(__stdcall*)(const wchar_t*, void**);
+            using DispFn = int(__stdcall*)(void*);
+            using DrawFn = int(__stdcall*)(void*, void*, int, int, int, int);
+            auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
+            auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
+            auto create_g = reinterpret_cast<CreateFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
+            auto del_g = reinterpret_cast<DelFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
+            auto load_i = reinterpret_cast<LoadFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
+            auto disp_i = reinterpret_cast<DispFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
+            auto draw_i = reinterpret_cast<DrawFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
+            if (startup && shutdown && create_g && del_g && load_i && disp_i && draw_i) {
+              ULONG_PTR tok = 0;
+              GdiplusStartupInput in{1, nullptr, FALSE, FALSE};
+              if (startup(&tok, &in, nullptr) == 0) {
+                void* img = nullptr;
+                const std::wstring img_w = Utf8ToWidePriv(self->fallback_text_.custom_image_path);
+                if (load_i(img_w.c_str(), &img) == 0 && img) {
+                  void* gfx = nullptr;
+                  if (create_g(dc, &gfx) == 0 && gfx) {
+                    draw_i(gfx, img, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+                    del_g(gfx);
+                  }
+                  disp_i(img);
+                }
+                shutdown(tok);
+              }
+            }
+            FreeLibrary(gdiplus);
+          }
+        }
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        HFONT font = CreateFontW(-32, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        HGDIOBJ old_f = font ? SelectObject(dc, font) : nullptr;
+        const std::wstring headline = Utf8ToWidePriv(
+            self->fallback_text_.custom_text.empty()
+                ? "Soporte técnico en curso — Torobyte"
+                : self->fallback_text_.custom_text);
+        RECT tr = rc;
+        tr.top = (rc.bottom - rc.top) / 2 - 40;
+        DrawTextW(dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+        if (old_f) SelectObject(dc, old_f);
+        if (font) DeleteObject(font);
+      }
+      EndPaint(hwnd, &ps);
+      return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+  }
+
+  bool StartFallbackCover(const PrivacyScreenText& text, std::string& error) {
+    StopFallbackCover();
+    fallback_text_ = text;
+    static const wchar_t* kClass = L"TorobytePrivacyFallbackCover";
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = FallbackCoverWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kClass;
+    RegisterClassExW(&wc);
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = (std::max)(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    const int vh = (std::max)(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    fallback_hwnd_ = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        kClass, L"", WS_POPUP, vx, vy, vw, vh, nullptr, nullptr,
+        GetModuleHandleW(nullptr), nullptr);
+    if (!fallback_hwnd_) {
+      error = Error("CreateWindowExW fallback privacy cover");
+      return false;
+    }
+    SetWindowLongPtrW(fallback_hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    // Exclude this cover from screen capture so the remote technician sees the real desktop.
+    SetWindowDisplayAffinity(fallback_hwnd_, 0x00000011 /* WDA_EXCLUDEFROMCAPTURE */);
+    ShowWindow(fallback_hwnd_, SW_SHOWNOACTIVATE);
+    UpdateWindow(fallback_hwnd_);
+    return true;
+  }
+
+  void StopFallbackCover() {
+    fallback_cover_active_ = false;
+    if (fallback_hwnd_) {
+      DestroyWindow(fallback_hwnd_);
+      fallback_hwnd_ = nullptr;
+    }
+  }
+
+  bool fallback_cover_active_ = false;
+  HWND fallback_hwnd_ = nullptr;
+  PrivacyScreenText fallback_text_;
   std::string health_error_;
 };
 

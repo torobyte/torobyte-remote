@@ -81,11 +81,11 @@ WindowsResolutionModes(const wchar_t *device, const DEVMODEW &current,
       DEVMODEW probe = current;
       probe.dmPelsWidth = static_cast<DWORD>(w);
       probe.dmPelsHeight = static_cast<DWORD>(h);
-      probe.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
-                       (current.dmFields & (DM_POSITION | DM_DISPLAYORIENTATION |
-                                            DM_DISPLAYFIXEDOUTPUT));
+      probe.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
       if (api.change(device, &probe, nullptr, CDS_TEST, nullptr) ==
-          DISP_CHANGE_SUCCESSFUL) {
+              DISP_CHANGE_SUCCESSFUL ||
+          api.change(nullptr, &probe, nullptr, CDS_TEST, nullptr) ==
+              DISP_CHANGE_SUCCESSFUL) {
         modes[{w, h}] = probe;
       }
     }
@@ -108,29 +108,56 @@ inline bool ApplyWindowsResolutionMode(const wchar_t *device,
   current.dmSize = sizeof(current);
   if (!api.enumerate(device, ENUM_CURRENT_SETTINGS, &current))
     return false;
-  for (auto mode : WindowsResolutionModes(device, current, api)) {
-    if (mode.dmPelsWidth != requested.width ||
-        mode.dmPelsHeight != requested.height)
-      continue;
-    if (current.dmPelsWidth == requested.width &&
-        current.dmPelsHeight == requested.height)
-      return true;
-    if (api.change(device, &mode, nullptr, CDS_TEST, nullptr) !=
-        DISP_CHANGE_SUCCESSFUL)
-      return false;
-    // Dynamic change only; never persist remote choices in the user's registry.
-    if (api.change(device, &mode, nullptr, 0, nullptr) !=
+  if (current.dmPelsWidth == static_cast<DWORD>(requested.width) &&
+      current.dmPelsHeight == static_cast<DWORD>(requested.height))
+    return true;
+
+  auto try_apply = [&](const wchar_t *target_dev, DEVMODEW mode, DWORD flags) -> bool {
+    if (api.change(target_dev, &mode, nullptr, flags, nullptr) !=
         DISP_CHANGE_SUCCESSFUL)
       return false;
     DEVMODEW applied{};
     applied.dmSize = sizeof(applied);
     if (api.enumerate(device, ENUM_CURRENT_SETTINGS, &applied) &&
-        applied.dmPelsWidth == requested.width &&
-        applied.dmPelsHeight == requested.height)
+        applied.dmPelsWidth == static_cast<DWORD>(requested.width) &&
+        applied.dmPelsHeight == static_cast<DWORD>(requested.height))
       return true;
-    api.change(device, &current, nullptr, 0, nullptr);
     return false;
+  };
+
+  // 1. Try matched enumerated mode first (cleanest on physical displays).
+  for (auto mode : WindowsResolutionModes(device, current, api)) {
+    if (mode.dmPelsWidth != static_cast<DWORD>(requested.width) ||
+        mode.dmPelsHeight != static_cast<DWORD>(requested.height))
+      continue;
+    if (api.change(device, &mode, nullptr, CDS_TEST, nullptr) ==
+            DISP_CHANGE_SUCCESSFUL &&
+        try_apply(device, mode, 0))
+      return true;
   }
+
+  // 2. Fallback for VPS / Hyper-V / KVM / RDP / virtual display adapters:
+  // strip frequency/flags/position and apply minimal DM_PELSWIDTH|DM_PELSHEIGHT.
+  DEVMODEW minimal{};
+  minimal.dmSize = sizeof(minimal);
+  minimal.dmPelsWidth = static_cast<DWORD>(requested.width);
+  minimal.dmPelsHeight = static_cast<DWORD>(requested.height);
+  minimal.dmBitsPerPel = current.dmBitsPerPel ? current.dmBitsPerPel : 32;
+  minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+  if (try_apply(device, minimal, 0) ||
+      try_apply(device, minimal, CDS_UPDATEREGISTRY) ||
+      try_apply(nullptr, minimal, 0) ||
+      try_apply(nullptr, minimal, CDS_UPDATEREGISTRY)) {
+    return true;
+  }
+
+  // 3. Final attempt: width/height only without bpp constraint.
+  minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+  if (try_apply(device, minimal, 0) || try_apply(nullptr, minimal, 0)) {
+    return true;
+  }
+
+  api.change(device, &current, nullptr, 0, nullptr);
   return false;
 }
 
