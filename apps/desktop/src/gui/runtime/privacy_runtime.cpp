@@ -116,7 +116,10 @@ void GuiRuntime::SyncPrivacyScreenSettings() {
                     mode == PrivacyScreenMode::black,
                     mode == PrivacyScreenMode::display_off,
                     config_center_->GetPrivacyCustomText(),
-                    config_center_->GetPrivacyCustomImage()});
+                    config_center_->GetPrivacyCustomImage(),
+                    config_center_->IsPrivacyShowText(),
+                    config_center_->IsPrivacyShowImage(),
+                    config_center_->IsPrivacyShowTimer()});
 }
 
 void GuiRuntime::HandlePrivacy() {

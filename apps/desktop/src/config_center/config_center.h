@@ -175,6 +175,12 @@ class ConfigCenter {
   int SetPrivacyCustomText(const std::string& text);
   std::string GetPrivacyCustomImage() const;
   int SetPrivacyCustomImage(const std::string& image_path);
+  bool IsPrivacyShowText() const { return privacy_show_text_.load(); }
+  int SetPrivacyShowText(bool enabled);
+  bool IsPrivacyShowImage() const { return privacy_show_image_.load(); }
+  int SetPrivacyShowImage(bool enabled);
+  bool IsPrivacyShowTimer() const { return privacy_show_timer_.load(); }
+  int SetPrivacyShowTimer(bool enabled);
   bool IsNotifyDeviceStatus() const { return notify_device_status_.load(); }
   int SetNotifyDeviceStatus(bool enabled);
 #if defined(_WIN32) || defined(__APPLE__)
@@ -262,6 +268,9 @@ class ConfigCenter {
   mutable std::mutex privacy_custom_mutex_;
   std::string privacy_custom_text_{"Soporte técnico en curso — Torobyte"};
   std::string privacy_custom_image_;
+  std::atomic<bool> privacy_show_text_{true};
+  std::atomic<bool> privacy_show_image_{true};
+  std::atomic<bool> privacy_show_timer_{true};
 #if defined(_WIN32) || defined(__APPLE__)
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #endif

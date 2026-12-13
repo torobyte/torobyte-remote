@@ -23,20 +23,30 @@ std::wstring Utf8ToWideLocal(const std::string& s) {
   return out;
 }
 
-void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image) {
+void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
+                            bool& show_text, bool& show_image, bool& show_timer) {
   out_text = L"Soporte técnico en curso — Torobyte";
   out_image.clear();
+  show_text = true;
+  show_image = true;
+  show_timer = true;
   std::ifstream in("C:\\ProgramData\\TorobyteRemote\\privacy_cover.txt", std::ios::binary);
   if (!in) return;
-  std::string line1, line2;
+  auto clean = [](std::string& s) {
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
+  };
+  std::string line1, line2, line3, line4, line5;
   if (std::getline(in, line1)) {
-    while (!line1.empty() && (line1.back() == '\r' || line1.back() == '\n')) line1.pop_back();
+    clean(line1);
     if (!line1.empty()) out_text = Utf8ToWideLocal(line1);
   }
   if (std::getline(in, line2)) {
-    while (!line2.empty() && (line2.back() == '\r' || line2.back() == '\n')) line2.pop_back();
+    clean(line2);
     if (!line2.empty()) out_image = Utf8ToWideLocal(line2);
   }
+  if (std::getline(in, line3)) { clean(line3); show_text = (line3 != "0"); }
+  if (std::getline(in, line4)) { clean(line4); show_image = (line4 != "0"); }
+  if (std::getline(in, line5)) { clean(line5); show_timer = (line5 != "0"); }
 }
 
 void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path) {
@@ -121,9 +131,14 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   if (width <= 0 || height <= 0) return false;
   if (style == PrivacyCoverStyle::black) return true;
   std::wstring custom_text_w, custom_image_w;
-  LoadCustomPrivacyCover(custom_text_w, custom_image_w);
-  if (!custom_image_w.empty()) {
+  bool show_text = true, show_image = true, show_timer = true;
+  LoadCustomPrivacyCover(custom_text_w, custom_image_w, show_text, show_image, show_timer);
+  (void)show_timer;
+  if (show_image && !custom_image_w.empty()) {
     DrawBackgroundImageDynamic(dc, rect, custom_image_w);
+  }
+  if (!show_text) {
+    custom_text_w = L" ";
   }
   const bool allow_local_unlock = style == PrivacyCoverStyle::unlock_hint;
   // Scale with the monitor DPI, shrinking the whole group on small displays.

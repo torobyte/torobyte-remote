@@ -8,16 +8,16 @@
 
 namespace {
 NSImage* LoadPrivacyLogo() {
-  // The macOS installer currently packages the icon as "crossedesk.icns".
-  for (NSString* name in @[@"crossdesk", @"crossedesk"]) {
+  for (NSString* name in @[@"torobyte", @"Torobyte", @"AppIcon", @"crossdesk", @"crossedesk"]) {
     NSString* path = [NSBundle.mainBundle pathForResource:name ofType:@"icns"];
     if (path) {
       NSImage* image = [[NSImage alloc] initWithContentsOfFile:path];
       if (image.valid) return image;
     }
   }
-  // Support unbundled development builds, including launches from outside
-  // the repository. No source-tree path is embedded in the executable.
+  if (NSApp && NSApp.applicationIconImage && NSApp.applicationIconImage.valid) {
+    return NSApp.applicationIconImage;
+  }
   NSString* resource = @"apps/desktop/resources/macos/crossdesk.icns";
   NSString* directory = NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent;
   NSMutableArray<NSString*>* paths = [NSMutableArray arrayWithObject:
@@ -113,9 +113,41 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 @property(nonatomic, copy) NSString* unlockHint;
 @property(nonatomic) BOOL allowLocalUnlock;
 @property(nonatomic) BOOL blackScreen;
+@property(nonatomic) BOOL showText;
+@property(nonatomic) BOOL showImage;
+@property(nonatomic) BOOL showTimer;
+@property(nonatomic, strong) NSDate* connectedSince;
+@property(nonatomic, strong) NSTimer* clockTimer;
 @end
 
 @implementation CrossDeskPrivacyCoverView
+- (instancetype)initWithFrame:(NSRect)frameRect {
+  self = [super initWithFrame:frameRect];
+  if (self) {
+    _showText = YES;
+    _showImage = YES;
+    _showTimer = YES;
+    _connectedSince = [NSDate date];
+    __weak CrossDeskPrivacyCoverView* weakSelf = self;
+    _clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                  repeats:YES
+                                                    block:^(NSTimer* _Nonnull timer) {
+      CrossDeskPrivacyCoverView* strongSelf = weakSelf;
+      if (!strongSelf) {
+        [timer invalidate];
+        return;
+      }
+      if (strongSelf.showTimer && !strongSelf.blackScreen) {
+        strongSelf.needsDisplay = YES;
+      }
+    }];
+  }
+  return self;
+}
+- (void)dealloc {
+  [_clockTimer invalidate];
+  _clockTimer = nil;
+}
 - (BOOL)isOpaque { return YES; }
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirtyRect {
@@ -124,8 +156,8 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   if (self.blackScreen) return;
   const CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
   if (width <= 0 || height <= 0) return;
-  // Draw custom background image (aspect-fill) if configured.
-  if (self.customBackground && self.customBackground.valid &&
+  // Draw custom background image (aspect-fill) if enabled and configured.
+  if (self.showImage && self.customBackground && self.customBackground.valid &&
       self.customBackground.size.width > 0 && self.customBackground.size.height > 0) {
     const CGFloat iw = self.customBackground.size.width;
     const CGFloat ih = self.customBackground.size.height;
@@ -137,57 +169,89 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
                             operation:NSCompositingOperationSourceOver
                              fraction:1.0 respectFlipped:YES
                                 hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
-    [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.38] setFill];
-    NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    if (self.showText || self.showTimer || self.allowLocalUnlock) {
+      [[NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.38] setFill];
+      NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
+    }
   }
-  // Match the Windows cover's sizes, colors and bottom-left alignment.
-  // AppKit coordinates are points; Retina backing scale is applied by AppKit.
   const CGFloat scale = std::min({CGFloat(1), width / 960, height / 280});
   const CGFloat margin = 32 * scale, brand_gap = 12 * scale;
-  NSString* headline = (self.customText.length > 0)
-                           ? self.customText
-                           : @"Soporte técnico en curso — Torobyte";
-  NSAttributedString* brand = Text(headline, 28 * scale,
-                                   NSFontWeightSemibold, NSColor.whiteColor);
-  NSAttributedString* subtitle = Text(@"Sesión remota protegida · Pantalla oculta por privacidad",
-                                      15 * scale, NSFontWeightRegular,
-                                      [NSColor colorWithSRGBRed:148.0 / 255 green:163.0 / 255
-                                                           blue:184.0 / 255 alpha:1]);
-  const CGFloat logo_size = 64 * scale;
-  const CGFloat brand_text_width = std::ceil(std::max(brand.size.width, subtitle.size.width));
-  const CGFloat brand_text_height = std::ceil(brand.size.height);
-  const CGFloat sub_height = std::ceil(subtitle.size.height);
-  // Keep the corner branding fixed when local unlocking is toggled.
   const CGFloat brand_bottom = height - margin;
-  const CGFloat logo_top = brand_bottom - logo_size;
-  [self.logo drawInRect:NSMakeRect(margin, logo_top, logo_size, logo_size)
-              fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
-              fraction:1 respectFlipped:YES hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
-  const CGFloat text_left = margin + logo_size + brand_gap;
-  [brand drawWithRect:NSMakeRect(text_left, logo_top + 4 * scale,
-                                brand_text_width, brand_text_height)
-             options:kTextOptions];
-  [subtitle drawWithRect:NSMakeRect(text_left, logo_top + brand_text_height + 8 * scale,
-                                    brand_text_width, sub_height)
-                 options:kTextOptions];
+  CGFloat footer_height = 0;
+
+  if (self.showText) {
+    NSString* headline = (self.customText.length > 0)
+                             ? self.customText
+                             : @"Soporte técnico en curso — Torobyte";
+    NSAttributedString* brand = Text(headline, 28 * scale,
+                                     NSFontWeightSemibold, NSColor.whiteColor);
+    NSAttributedString* subtitle = Text(@"Sesión remota protegida · Pantalla oculta por privacidad",
+                                        15 * scale, NSFontWeightRegular,
+                                        [NSColor colorWithSRGBRed:148.0 / 255 green:163.0 / 255
+                                                             blue:184.0 / 255 alpha:1]);
+    const CGFloat logo_size = self.logo ? (64 * scale) : 0;
+    const CGFloat brand_text_width = std::ceil(std::max(brand.size.width, subtitle.size.width));
+    const CGFloat brand_text_height = std::ceil(brand.size.height);
+    const CGFloat sub_height = std::ceil(subtitle.size.height);
+    const CGFloat logo_top = brand_bottom - std::max(logo_size, brand_text_height + sub_height + 12 * scale);
+    if (self.logo) {
+      [self.logo drawInRect:NSMakeRect(margin, logo_top, logo_size, logo_size)
+                  fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                  fraction:1 respectFlipped:YES hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
+    }
+    const CGFloat text_left = margin + (self.logo ? (logo_size + brand_gap) : 0);
+    [brand drawWithRect:NSMakeRect(text_left, logo_top + 4 * scale,
+                                  brand_text_width, brand_text_height)
+               options:kTextOptions];
+    [subtitle drawWithRect:NSMakeRect(text_left, logo_top + brand_text_height + 8 * scale,
+                                      brand_text_width, sub_height)
+                   options:kTextOptions];
+    footer_height = std::max(logo_size, brand_text_height + sub_height + 12 * scale);
+  }
+
+  // Optional live elapsed session timer (top-right pill).
+  if (self.showTimer && self.connectedSince) {
+    const NSTimeInterval elapsed = std::max(0.0, [[NSDate date] timeIntervalSinceDate:self.connectedSince]);
+    const int total_sec = static_cast<int>(elapsed);
+    const int hrs = total_sec / 3600;
+    const int mins = (total_sec % 3600) / 60;
+    const int secs = total_sec % 60;
+    NSString* timerStr = [NSString stringWithFormat:@"Tiempo conectado: %02d:%02d:%02d", hrs, mins, secs];
+    NSAttributedString* timerAttr = Text(timerStr, 18 * scale, NSFontWeightSemibold, NSColor.whiteColor);
+    const CGFloat pad_x = 18 * scale, pad_y = 10 * scale;
+    const CGFloat tw = std::ceil(timerAttr.size.width) + pad_x * 2;
+    const CGFloat th = std::ceil(timerAttr.size.height) + pad_y * 2;
+    NSRect pill = NSMakeRect(width - margin - tw, margin, tw, th);
+    NSBezierPath* pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:10 * scale yRadius:10 * scale];
+    [[NSColor colorWithSRGBRed:15.0 / 255 green:23.0 / 255 blue:42.0 / 255 alpha:0.82] setFill];
+    [pillPath fill];
+    [[NSColor colorWithSRGBRed:56.0 / 255 green:189.0 / 255 blue:248.0 / 255 alpha:0.65] setStroke];
+    pillPath.lineWidth = 1.5 * scale;
+    [pillPath stroke];
+    [timerAttr drawAtPoint:NSMakePoint(pill.origin.x + pad_x, pill.origin.y + pad_y)];
+  }
+
   if (!self.allowLocalUnlock) return;
   DrawUnlockInstructions(self.unlockHint, self.bounds.size, scale,
-                         brand_bottom - std::max(logo_size, brand_text_height + sub_height + 12 * scale));
+                         brand_bottom - footer_height);
 }
 @end
 
 namespace crossdesk {
 bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
                                bool black_screen, NSString* custom_text,
-                               NSString* custom_image_path) {
+                               NSString* custom_image_path,
+                               bool show_text, bool show_image, bool show_timer) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
   if (!black_screen && !cover.logo) {
     cover.logo = LoadPrivacyLogo();
-    if (!cover.logo) return false;
   }
   cover.unlockHint = hint ?: @"To turn off the privacy screen, press";
   cover.allowLocalUnlock = allow_local_unlock;
   cover.blackScreen = black_screen;
+  cover.showText = show_text;
+  cover.showImage = show_image;
+  cover.showTimer = show_timer;
   cover.customText = custom_text ?: @"";
   NSString* img_path = custom_image_path ?: @"";
   if (![img_path isEqualToString:(cover.customBackgroundPath ?: @"")]) {
@@ -204,10 +268,12 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
 }
 NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,
                                   bool black_screen, NSString* custom_text,
-                                  NSString* custom_image_path) {
+                                  NSString* custom_image_path,
+                                  bool show_text, bool show_image, bool show_timer) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
-  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen,
-                                 custom_text, custom_image_path)) return nil;
+  UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen,
+                            custom_text, custom_image_path,
+                            show_text, show_image, show_timer);
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

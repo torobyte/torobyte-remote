@@ -72,6 +72,21 @@ WindowsResolutionModes(const wchar_t *device, const DEVMODEW &current,
   // EnumDisplaySettingsW may only report the single active mode even though the driver
   // accepts additional standard modes via CDS_TEST. Probe common desktop resolutions.
   if (result.size() <= 1) {
+    // Try raw mode enumeration first (many virtual/VPS adapters hide modes unless EDS_RAWMODE is set).
+    for (DWORD index = 0; index < 4096; ++index) {
+      DEVMODEW mode{};
+      mode.dmSize = sizeof(mode);
+      if (!EnumDisplaySettingsExW(device, index, &mode, EDS_RAWMODE)) break;
+      if ((mode.dmDisplayFlags & DM_INTERLACED) || mode.dmPelsWidth > 32768 ||
+          mode.dmPelsHeight > 32768 ||
+          !ValidDisplayResolution({int(mode.dmPelsWidth), int(mode.dmPelsHeight)}))
+        continue;
+      if (mode.dmBitsPerPel == 0) mode.dmBitsPerPel = current.dmBitsPerPel ? current.dmBitsPerPel : 32;
+      mode.dmPosition = current.dmPosition;
+      mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
+                      (current.dmFields & DM_POSITION);
+      modes[{int(mode.dmPelsWidth), int(mode.dmPelsHeight)}] = mode;
+    }
     static constexpr std::pair<int, int> kVpsFallbackModes[] = {
         {2560, 1440}, {1920, 1200}, {1920, 1080}, {1680, 1050}, {1600, 900},
         {1440, 900},  {1366, 768},  {1280, 1024}, {1280, 800},  {1280, 720},
@@ -112,17 +127,34 @@ inline bool ApplyWindowsResolutionMode(const wchar_t *device,
       current.dmPelsHeight == static_cast<DWORD>(requested.height))
     return true;
 
+  auto verify_applied = [&]() -> bool {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      DEVMODEW applied{};
+      applied.dmSize = sizeof(applied);
+      if (api.enumerate(device, ENUM_CURRENT_SETTINGS, &applied) &&
+          applied.dmPelsWidth == static_cast<DWORD>(requested.width) &&
+          applied.dmPelsHeight == static_cast<DWORD>(requested.height)) {
+        return true;
+      }
+      if (attempt < 4) Sleep(40);
+    }
+    return false;
+  };
+
   auto try_apply = [&](const wchar_t *target_dev, DEVMODEW mode, DWORD flags) -> bool {
     if (api.change(target_dev, &mode, nullptr, flags, nullptr) !=
         DISP_CHANGE_SUCCESSFUL)
       return false;
-    DEVMODEW applied{};
-    applied.dmSize = sizeof(applied);
-    if (api.enumerate(device, ENUM_CURRENT_SETTINGS, &applied) &&
-        applied.dmPelsWidth == static_cast<DWORD>(requested.width) &&
-        applied.dmPelsHeight == static_cast<DWORD>(requested.height))
-      return true;
-    return false;
+    return verify_applied();
+  };
+
+  auto try_apply_two_step = [&](const wchar_t *target_dev, DEVMODEW mode) -> bool {
+    if (api.change(target_dev, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET,
+                   nullptr) != DISP_CHANGE_SUCCESSFUL)
+      return false;
+    if (api.change(nullptr, nullptr, nullptr, 0, nullptr) != DISP_CHANGE_SUCCESSFUL)
+      return false;
+    return verify_applied();
   };
 
   // 1. Try matched enumerated mode first (cleanest on physical displays).
@@ -132,7 +164,7 @@ inline bool ApplyWindowsResolutionMode(const wchar_t *device,
       continue;
     if (api.change(device, &mode, nullptr, CDS_TEST, nullptr) ==
             DISP_CHANGE_SUCCESSFUL &&
-        try_apply(device, mode, 0))
+        (try_apply(device, mode, 0) || try_apply_two_step(device, mode)))
       return true;
   }
 
@@ -143,21 +175,27 @@ inline bool ApplyWindowsResolutionMode(const wchar_t *device,
   minimal.dmPelsWidth = static_cast<DWORD>(requested.width);
   minimal.dmPelsHeight = static_cast<DWORD>(requested.height);
   minimal.dmBitsPerPel = current.dmBitsPerPel ? current.dmBitsPerPel : 32;
-  minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+  minimal.dmPosition = current.dmPosition;
+  minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL |
+                     (current.dmFields & DM_POSITION);
   if (try_apply(device, minimal, 0) ||
+      try_apply_two_step(device, minimal) ||
       try_apply(device, minimal, CDS_RESET) ||
       try_apply(device, minimal, CDS_UPDATEREGISTRY) ||
       try_apply(device, minimal, CDS_UPDATEREGISTRY | CDS_RESET) ||
       try_apply(nullptr, minimal, 0) ||
+      try_apply_two_step(nullptr, minimal) ||
       try_apply(nullptr, minimal, CDS_UPDATEREGISTRY | CDS_RESET)) {
     return true;
   }
 
-  // 3. Final attempt: width/height only without bpp constraint.
+  // 3. Final attempt: width/height only without bpp/position constraint.
   minimal.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
   if (try_apply(device, minimal, 0) ||
+      try_apply_two_step(device, minimal) ||
       try_apply(device, minimal, CDS_UPDATEREGISTRY | CDS_RESET) ||
       try_apply(nullptr, minimal, 0) ||
+      try_apply_two_step(nullptr, minimal) ||
       try_apply(nullptr, minimal, CDS_UPDATEREGISTRY | CDS_RESET)) {
     return true;
   }

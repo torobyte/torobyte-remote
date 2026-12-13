@@ -20,6 +20,9 @@ struct PrivacyScreenText {
   bool display_off = false;  // Selected when starting privacy; held until recovery.
   std::string custom_text = "Soporte técnico en curso — Torobyte";
   std::string custom_image_path;
+  bool show_text = true;
+  bool show_image = true;
+  bool show_timer = true;
 };
 
 struct PrivacyCapabilities {

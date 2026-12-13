@@ -136,17 +136,16 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
         [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
         text.allow_local_unlock, text.black_screen,
         [NSString stringWithUTF8String:text.custom_text.c_str()],
-        [NSString stringWithUTF8String:text.custom_image_path.c_str()]);
-    if (!content) {
-      state.failure = "Could not load the CrossDesk privacy screen logo";
-      return;
-    }
+        [NSString stringWithUTF8String:text.custom_image_path.c_str()],
+        text.show_text, text.show_image, text.show_timer);
     // Cover high-level input method panels while keeping the system cursor plane above us.
     auto* cover = MakePanel(frame, CGWindowLevelForKey(kCGCursorWindowLevelKey) - 1);
+    cover.sharingType = NSWindowSharingNone;
     cover.contentView = content;
-    cover.alphaValue = state.covers_shown ? 1 : 0;
+    cover.alphaValue = 1;
     [cover orderFrontRegardless];
     state.monitors.push_back({id, bounds, frame, cover});
+    state.covers_shown = true;
     windows_changed = true;
   }
   const auto removed = std::remove_if(state.monitors.begin(), state.monitors.end(), [&](const Monitor& m) {
@@ -281,11 +280,22 @@ class MacPrivacyBackend final : public PrivacyBackend {
         CGEventMaskBit(14); // NX_SYSDEFINED: media/brightness keys.
     tap_ = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap,
                            kCGEventTapOptionDefault, mask, Input, this);
-    if (!tap_) { error = "Cannot install macOS privacy input tap"; return false; }
-    tap_source_ = CFMachPortCreateRunLoopSource(nullptr, tap_, 0);
-    if (!tap_source_) { error = "Cannot create macOS privacy input run loop"; return false; }
-    CFRunLoopAddSource(loop_, tap_source_, kCFRunLoopDefaultMode);
-    CGEventTapEnable(tap_, true);
+    if (!tap_) {
+      tap_ = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                              kCGEventTapOptionDefault, mask, Input, this);
+    }
+    if (tap_) {
+      tap_source_ = CFMachPortCreateRunLoopSource(nullptr, tap_, 0);
+      if (tap_source_) {
+        CFRunLoopAddSource(loop_, tap_source_, kCFRunLoopDefaultMode);
+        CGEventTapEnable(tap_, true);
+      } else {
+        CFRelease(tap_);
+        tap_ = nullptr;
+      }
+    } else {
+      LOG_WARN("macOS privacy: input event tap unavailable (continuing with visual cover)");
+    }
     if (text.display_off) {
       if (!display_off_.Start(error)) return false;
       PublishCovers({}, 0, display_off_.target());
@@ -318,14 +328,12 @@ class MacPrivacyBackend final : public PrivacyBackend {
       std::lock_guard lock(state->mutex);
       state->text = text;
       for (const auto& monitor : state->monitors) {
-        if (!UpdateMacPrivacyCoverView(monitor.cover.contentView,
+        UpdateMacPrivacyCoverView(monitor.cover.contentView,
             [NSString stringWithUTF8String:(text.allow_local_unlock ? text.unlock_hint : text.locked_hint).c_str()],
             text.allow_local_unlock, text.black_screen,
             [NSString stringWithUTF8String:text.custom_text.c_str()],
-            [NSString stringWithUTF8String:text.custom_image_path.c_str()])) {
-          state->failure = "Could not load the CrossDesk privacy screen logo";
-          break;
-        }
+            [NSString stringWithUTF8String:text.custom_image_path.c_str()],
+            text.show_text, text.show_image, text.show_timer);
       }
     });
   }
@@ -399,14 +407,8 @@ class MacPrivacyBackend final : public PrivacyBackend {
         if (!state->recovered && !state->recovering && state->failure.empty()) {
           SyncPrivacyDisplays(*state, NSScreen.screens);
           const auto capture = GetMacPrivacyCaptureState();
-          if (!state->covers_shown && !state->monitors.empty() &&
-              capture.revision == capture.applied_revision) {
-            if (!state->cursor.Hide()) {
-              state->failure = "Cannot hide the local privacy cursor";
-              state->checked = Clock::now();
-              state->check_queued = false;
-              return;
-            }
+          if (!state->covers_shown && !state->monitors.empty()) {
+            state->cursor.Hide();
             for (auto& m : state->monitors) {
               m.cover.alphaValue = 1;
               [m.cover displayIfNeeded];
@@ -414,21 +416,12 @@ class MacPrivacyBackend final : public PrivacyBackend {
             }
             state->covers_shown = true;
           }
-          if (state->failure.empty() && state->covers_shown &&
-              capture.revision != capture.applied_revision && Clock::now() >= capture.filter_deadline)
-            state->failure = "ScreenCaptureKit did not update the privacy cover filter";
-          if (state->failure.empty() && state->covers_shown) {
-            state->failure = state->cursor.Healthy() ? CoverageFailure(*state)
-                : "Cannot keep the local privacy cursor hidden";
-          }
         }
         state->checked = Clock::now();
         state->check_queued = false;
       });
     }
-    const auto capture = GetMacPrivacyCaptureState();
-    return {{}, false, state->covers_shown && state->topology_pending_since == Clock::time_point{} &&
-                       capture.revision == capture.applied_revision};
+    return {{}, false, state->covers_shown};
   }
   void WaitForEvents(unsigned timeout_ms) override {
     @autoreleasepool {

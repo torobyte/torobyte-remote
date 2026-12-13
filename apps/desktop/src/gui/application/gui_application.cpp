@@ -673,6 +673,7 @@ int SlintKeyToWindowsVk(const std::string& text) {
     case 0x1B:
       return 0x1B;
     case 0x7F:
+    case 0xF728:  // macOS NSDeleteFunctionKey (Forward Delete)
       return 0x2E;
     case 0x10:
       return 0xA0;
@@ -2458,6 +2459,9 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_privacy_mode_index(selected == std::end(modes) ? 0 : static_cast<int>(selected - modes));
 #endif
   main->set_privacy_custom_text(UiText(config_center_->GetPrivacyCustomText()));
+  main->set_privacy_show_text(config_center_->IsPrivacyShowText());
+  main->set_privacy_show_image(config_center_->IsPrivacyShowImage());
+  main->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
   main->set_notify_device_status_enabled(config_center_->IsNotifyDeviceStatus());
   {
     const std::string img = config_center_->GetPrivacyCustomImage();
@@ -4379,7 +4383,19 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     RemoteAction action{};
     action.type = ControlType::video_settings;
     if (frame_rate_index < 0 || frame_rate_index >= int(kVideoFrameRates.size())) return;
-    action.vs = {quality, kVideoFrameRates[frame_rate_index], preference};
+    // When switching to High quality, prefer MaintainResolution (1 = Calidad) so
+    // desktop text stays razor-sharp instead of downscaling during bitrate dips.
+    int effective_preference = preference;
+    {
+      std::lock_guard lock(props->video_settings_mutex_);
+      if (quality == static_cast<int>(MiniRtcVideoQuality::MiniRtcVideoQualityHigh) &&
+          props->video_settings_.quality != quality &&
+          preference == static_cast<int>(MiniRtcVideoDegradationPreference::Balanced)) {
+        effective_preference =
+            static_cast<int>(MiniRtcVideoDegradationPreference::MaintainResolution);
+      }
+    }
+    action.vs = {quality, kVideoFrameRates[frame_rate_index], effective_preference};
     if (!ValidVideoSettings(action.vs) ||
         (action.vs.frame_rate > 60 && !props->high_frame_rate_supported_))
       return;
@@ -4542,6 +4558,46 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #if defined(__APPLE__)
     NotifyVideoFrameReady(*view.session);
 #endif
+    // When entering fullscreen, automatically select the best matching remote resolution
+    // for the local monitor so the remote desktop fills the screen crisply.
+    if (enter_fullscreen && !view.resolution_choices.modes.empty()) {
+      int local_w = 0, local_h = 0;
+#if defined(_WIN32)
+      local_w = GetSystemMetrics(SM_CXSCREEN);
+      local_h = GetSystemMetrics(SM_CYSCREEN);
+#elif defined(__APPLE__)
+      const auto main_display = CGMainDisplayID();
+      local_w = static_cast<int>(CGDisplayPixelsWide(main_display));
+      local_h = static_cast<int>(CGDisplayPixelsHigh(main_display));
+#endif
+      if (local_w > 0 && local_h > 0) {
+        const double target_aspect = static_cast<double>(local_w) / static_cast<double>(local_h);
+        int best_idx = -1;
+        double best_score = 1e18;
+        for (int i = 0; i < static_cast<int>(view.resolution_choices.modes.size()); ++i) {
+          const auto& m = view.resolution_choices.modes[i];
+          if (m.width <= 0 || m.height <= 0) continue;
+          if (m.width == local_w && m.height == local_h) {
+            best_idx = i;
+            break;
+          }
+          const double aspect_diff = std::abs(
+              (static_cast<double>(m.width) / static_cast<double>(m.height)) - target_aspect);
+          const double size_diff =
+              std::abs(m.width - local_w) / static_cast<double>(local_w) +
+              std::abs(m.height - local_h) / static_cast<double>(local_h);
+          // Strongly prefer matching aspect ratio and higher resolutions close to local monitor.
+          const double score = aspect_diff * 4.0 + size_diff;
+          if (score < best_score) {
+            best_score = score;
+            best_idx = i;
+          }
+        }
+        if (best_idx >= 0) {
+          stream->invoke_change_remote_resolution(best_idx);
+        }
+      }
+    }
   });
   stream->on_disconnect([this, &view] {
     if (FindRemoteSession(view.session->remote_id_) == view.session ||
@@ -10519,6 +10575,11 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
         localization::Literal("无法保存隐私屏解锁设置，请重试。", localization_language_index_)));
     return false;
   }
+  config_center_->SetPrivacyShowText(main->get_privacy_show_text());
+  config_center_->SetPrivacyShowImage(main->get_privacy_show_image());
+  config_center_->SetPrivacyShowTimer(main->get_privacy_show_timer());
+  config_center_->SetPrivacyCustomText(std::string(main->get_privacy_custom_text()));
+  SyncPrivacyScreenSettings();
 #ifdef __APPLE__
   if (config_center_->SetAutoVirtualDisplay(main->get_auto_virtual_display()) != 0) {
     if (wall_changed) previous_wall.Save(shared_wall_path);
@@ -10764,7 +10825,7 @@ void GuiApplication::LoadHistoryWorkspace() {
 void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
   const bool changed_history = settings_.SelectHistoryServer();
   settings_.ApplyPreviewPreference();
-  if (changed_history) {
+  if (changed_history && !HasActiveSession()) {
     if (ui_) ReleaseControl();
     CloseAllRemoteSessions();
     ReloadRecentConnections();

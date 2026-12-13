@@ -585,6 +585,23 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
 
   static LRESULT CALLBACK FallbackCoverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<WindowsPrivacyBackend*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_TIMER && wp == 1 && self) {
+      if (self->allow_local_unlock_) {
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+        const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        const bool f12 = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
+        if (ctrl && alt && shift && f12) {
+          self->emergency_ = true;
+          if (self->wake_event_) SetEvent(self->wake_event_);
+          return 0;
+        }
+      }
+      if (self->fallback_text_.show_timer && !self->fallback_text_.black_screen) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      return 0;
+    }
     if (msg == WM_PAINT && self) {
       PAINTSTRUCT ps{};
       HDC dc = BeginPaint(hwnd, &ps);
@@ -593,7 +610,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
       if (!self->fallback_text_.black_screen) {
         // Optional custom background image via dynamic GDI+
-        if (!self->fallback_text_.custom_image_path.empty()) {
+        if (self->fallback_text_.show_image && !self->fallback_text_.custom_image_path.empty()) {
           HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
           if (gdiplus) {
             struct GdiplusStartupInput { UINT32 v; void* cb; BOOL no_bg; BOOL no_ext; };
@@ -632,20 +649,54 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
           }
         }
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        HFONT font = CreateFontW(-32, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                 ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        HGDIOBJ old_f = font ? SelectObject(dc, font) : nullptr;
-        const std::wstring headline = Utf8ToWidePriv(
-            self->fallback_text_.custom_text.empty()
-                ? "Soporte técnico en curso — Torobyte"
-                : self->fallback_text_.custom_text);
-        RECT tr = rc;
-        tr.top = (rc.bottom - rc.top) / 2 - 40;
-        DrawTextW(dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-        if (old_f) SelectObject(dc, old_f);
-        if (font) DeleteObject(font);
+        if (self->fallback_text_.show_text) {
+          SetTextColor(dc, RGB(255, 255, 255));
+          HFONT font = CreateFontW(-32, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                   ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+          HGDIOBJ old_f = font ? SelectObject(dc, font) : nullptr;
+          const std::wstring headline = Utf8ToWidePriv(
+              self->fallback_text_.custom_text.empty()
+                  ? "Soporte técnico en curso — Torobyte"
+                  : self->fallback_text_.custom_text);
+          RECT tr = rc;
+          tr.top = (rc.bottom - rc.top) / 2 - 44;
+          DrawTextW(dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+          if (old_f) SelectObject(dc, old_f);
+          if (font) DeleteObject(font);
+        }
+        if (self->fallback_text_.show_timer) {
+          const uint64_t elapsed_sec =
+              (GetTickCount64() >= self->fallback_started_tick_)
+                  ? (GetTickCount64() - self->fallback_started_tick_) / 1000ULL
+                  : 0ULL;
+          const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
+          const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
+          const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
+          wchar_t timer_buf[64]{};
+          swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
+          HFONT tfont = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+          HGDIOBJ old_tf = tfont ? SelectObject(dc, tfont) : nullptr;
+          SetTextColor(dc, RGB(125, 211, 252));
+          RECT tm_rc{rc.left, rc.top + 32, rc.right - 36, rc.top + 80};
+          DrawTextW(dc, timer_buf, -1, &tm_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+          if (old_tf) SelectObject(dc, old_tf);
+          if (tfont) DeleteObject(tfont);
+        }
+        if (self->allow_local_unlock_) {
+          HFONT hfont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+          HGDIOBJ old_hf = hfont ? SelectObject(dc, hfont) : nullptr;
+          SetTextColor(dc, RGB(180, 190, 205));
+          RECT hint_rc{rc.left, rc.bottom - 72, rc.right, rc.bottom - 24};
+          DrawTextW(dc, L"Presiona Ctrl + Alt + Shift + F12 para desbloquear la pantalla",
+                    -1, &hint_rc, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+          if (old_hf) SelectObject(dc, old_hf);
+          if (hfont) DeleteObject(hfont);
+        }
       }
       EndPaint(hwnd, &ps);
       return 0;
@@ -656,6 +707,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   bool StartFallbackCover(const PrivacyScreenText& text, std::string& error) {
     StopFallbackCover();
     fallback_text_ = text;
+    fallback_started_tick_ = GetTickCount64();
     static const wchar_t* kClass = L"TorobytePrivacyFallbackCover";
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -678,6 +730,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     SetWindowLongPtrW(fallback_hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     // Exclude this cover from screen capture so the remote technician sees the real desktop.
     SetWindowDisplayAffinity(fallback_hwnd_, 0x00000011 /* WDA_EXCLUDEFROMCAPTURE */);
+    SetTimer(fallback_hwnd_, 1, 500, nullptr);
     ShowWindow(fallback_hwnd_, SW_SHOWNOACTIVATE);
     UpdateWindow(fallback_hwnd_);
     return true;
@@ -686,6 +739,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   void StopFallbackCover() {
     fallback_cover_active_ = false;
     if (fallback_hwnd_) {
+      KillTimer(fallback_hwnd_, 1);
       DestroyWindow(fallback_hwnd_);
       fallback_hwnd_ = nullptr;
     }
@@ -693,6 +747,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
 
   bool fallback_cover_active_ = false;
   HWND fallback_hwnd_ = nullptr;
+  uint64_t fallback_started_tick_ = 0;
   PrivacyScreenText fallback_text_;
   std::string health_error_;
 };

@@ -106,6 +106,29 @@ bool PlatformKeyboardCapturer::CaptureLayoutText(CGKeyCode key, CGEventRef event
     return owns_text;
   }
   if (held != presses_.end() && !owns_text) return false;
+  // Never run UCKeyTranslate for editing/navigation control keys (DEL, Backspace,
+  // Return, Tab, Escape, Home/End/PageUp/PageDown, arrows) — doing so with an
+  // active dead-key state or non-US layout can emit stray Unicode characters.
+  switch (key) {
+    case kVK_Delete:
+    case kVK_ForwardDelete:
+    case kVK_Return:
+    case kVK_ANSI_KeypadEnter:
+    case kVK_Tab:
+    case kVK_Escape:
+    case kVK_Home:
+    case kVK_End:
+    case kVK_PageUp:
+    case kVK_PageDown:
+    case kVK_LeftArrow:
+    case kVK_RightArrow:
+    case kVK_UpArrow:
+    case kVK_DownArrow:
+      dead_key_state_ = 0;
+      return owns_text;
+    default:
+      break;
+  }
   const auto flags = CGEventGetFlags(event);
   if (!use_layout_text_ || !on_text_ ||
       (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
@@ -532,6 +555,10 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
     if (cg_key_code == kVK_LeftArrow || cg_key_code == kVK_RightArrow ||
         cg_key_code == kVK_DownArrow || cg_key_code == kVK_UpArrow) {
       flags |= kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn;
+    } else if (cg_key_code == kVK_ForwardDelete || cg_key_code == kVK_Home ||
+               cg_key_code == kVK_End || cg_key_code == kVK_PageUp ||
+               cg_key_code == kVK_PageDown) {
+      flags |= kCGEventFlagMaskSecondaryFn;
     }
     CGEventSetFlags(event, flags);
     CGEventSetIntegerValueField(event, kCGEventSourceUserData,

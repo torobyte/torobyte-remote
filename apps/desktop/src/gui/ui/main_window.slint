@@ -1133,6 +1133,7 @@ export component MainWindow inherits Window {
     out property <bool> ip-only-draft: root.network-mode-index == 1;
     in-out property <bool> lan-listen-all-draft: true;
     in property <string> settings-save-error;
+    in-out property <string> settings-save-status;
     in-out property <bool> force-relay-enabled: false;
     in-out property <bool> self-hosted-enabled: false;
     in-out property <bool> autostart-enabled: false;
@@ -1178,6 +1179,9 @@ export component MainWindow inherits Window {
     in-out property <int> privacy-mode-index: 0;
     in-out property <string> privacy-custom-text: "Soporte técnico en curso — Torobyte";
     in property <string> privacy-custom-image-name: "";
+    in-out property <bool> privacy-show-text: true;
+    in-out property <bool> privacy-show-image: true;
+    in-out property <bool> privacy-show-timer: true;
     in-out property <bool> notify-device-status-enabled: false;
     changed notify-device-status-enabled => { root.set-notify-device-status(root.notify-device-status-enabled); }
     callback save-privacy-custom-text(string);
@@ -1612,7 +1616,7 @@ export component MainWindow inherits Window {
         // Center the 28px buttons above the cards with 6px of space on each side.
         connection-mode-switch := ModeSwitch {
             visible: !root.gallery-mode && root.ip-direct-enabled && !root.id-connections-blocked;
-            x: 20px; y: 6px;
+            x: root.host-only-mode ? 20px : 216px; y: 6px;
             width: min(self.label-width, (controlled-button.visible ? controlled-button.x : menu-button.x)
                 - self.x - open-gallery-button.width - 16px);
             enabled: !root.connection-pending && !root.lan-connecting;
@@ -2290,12 +2294,21 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: end;
+                            if root.settings-save-status != "": Text {
+                                y: (parent.height - self.preferred-height) / 2;
+                                text: root.settings-save-status;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: #16a34a;
+                                vertical-alignment: center;
+                            }
                             SettingsButton {
                                 y: (parent.height - 32px) / 2;
                                 width: max(88px, self.label-width); height: 32px;
                                 text: UiStrings.cancel;
                                 clicked => {
                                     root.cancel-settings();
+                                    root.settings-save-status = "";
                                     root.settings-open = false;
                                     root.self-host-settings-open = false;
                                 }
@@ -2308,8 +2321,7 @@ export component MainWindow inherits Window {
                                 enabled: !root.receive-folder-pending;
                                 clicked => {
                                     if root.save-settings() {
-                                        root.settings-open = false;
-                                        root.self-host-settings-open = false;
+                                        root.settings-save-status = root.is-english ? "✓ Saved" : "✓ Configuración guardada";
                                     }
                                 }
                             }
@@ -2940,6 +2952,21 @@ export component MainWindow inherits Window {
                                             clicked => { root.clear-privacy-custom-image(); }
                                         }
                                     }
+                                }
+                                SettingsToggleRow {
+                                    label: root.is-english ? "Show text on privacy screen" : "Mostrar texto en pantalla de privacidad";
+                                    divider: true;
+                                    checked <=> root.privacy-show-text;
+                                }
+                                SettingsToggleRow {
+                                    label: root.is-english ? "Show background image on privacy screen" : "Mostrar imagen de fondo en privacidad";
+                                    divider: true;
+                                    checked <=> root.privacy-show-image;
+                                }
+                                SettingsToggleRow {
+                                    label: root.is-english ? "Show elapsed session timer" : "Mostrar contador de tiempo conectado";
+                                    divider: true;
+                                    checked <=> root.privacy-show-timer;
                                 }
                                 SettingsToggleRow {
                                     label: UiStrings.privacy-local-unlock; divider: true;
@@ -5653,13 +5680,13 @@ export component MainWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
                 SettingsButton {
                     width: max(80px, self.label-width); text: UiStrings.cancel;
-                    clicked => { root.cancel-settings(); root.settings-open = false; root.self-host-settings-open = false; }
+                    clicked => { root.cancel-settings(); root.settings-save-status = ""; root.settings-open = false; root.self-host-settings-open = false; }
                 }
                 SettingsButton {
                     width: max(92px, self.label-width); primary: true;
                     text: GalleryStrings.texts[34];
                     enabled: !root.receive-folder-pending;
-                    clicked => { if root.save-settings() { root.settings-open = false; root.self-host-settings-open = false; } }
+                    clicked => { if root.save-settings() { root.settings-save-status = root.is-english ? "✓ Saved" : "✓ Configuración guardada"; } }
                 }
             }
             if root.window-active && root.settings-tab == 0 && root.settings-toggle-hint-visible: Rectangle {

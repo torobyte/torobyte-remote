@@ -642,8 +642,12 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           handler->RecordIncomingConnection(remote_id, connected_at);
         }
         runtime->disconnect_lock_.Connected(remote_id);
-        // Local privacy requires explicit desktop capability. Host info may
-        // arrive before Connected; consume that saved capability here.
+        // Ensure incoming desktop connections always honor "Privacy screen on
+        // incoming connection" even if the controller's capability packet arrives late.
+        if (runtime->config_center_->IsEnablePrivacyScreen() &&
+            !PrivacySessionPolicy::IsWebController(remote_id)) {
+          runtime->privacy_sessions_.RememberSupport(remote_id, true);
+        }
         const bool automatic_enable = runtime->privacy_sessions_.Connected(
             remote_id, runtime->config_center_->IsEnablePrivacyScreen());
         runtime->ApplyPrivacyAdmission(automatic_enable);

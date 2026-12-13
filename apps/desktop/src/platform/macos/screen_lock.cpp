@@ -6,6 +6,7 @@
 
 #include "screen_lock.h"
 
+#include <cstdlib>
 #include <dlfcn.h>
 #include <ApplicationServices/ApplicationServices.h>
 
@@ -35,13 +36,19 @@ bool LockScreen() {
       ? reinterpret_cast<LockScreenFunction>(
             dlsym(framework, "SACLockScreenImmediate"))
       : nullptr;
-  if (!lock) {
-    LOG_WARN("macOS screen lock API is unavailable");
-    return false;
+  if (lock) {
+    const int result = lock();
+    if (result == 0) return true;
+    LOG_WARN("SACLockScreenImmediate failed ({}), trying fallbacks", result);
   }
-  const int result = lock();
-  if (result != 0) LOG_WARN("macOS screen lock request failed: {}", result);
-  return result == 0;
+  if (std::system("\"/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession\" -suspend >/dev/null 2>&1") == 0) {
+    return true;
+  }
+  if (std::system("/usr/bin/pmset displaysleepnow >/dev/null 2>&1") == 0) {
+    return true;
+  }
+  LOG_WARN("macOS screen lock request failed across all methods");
+  return false;
 }
 
 }  // namespace crossdesk

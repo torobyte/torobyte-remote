@@ -341,6 +341,9 @@ int ConfigCenter::Load(LoadMode mode) {
         section_, "privacy_custom_text", "Soporte técnico en curso — Torobyte");
     privacy_custom_image_ = ini_->GetValue(section_, "privacy_custom_image", "");
   }
+  privacy_show_text_.store(ini_->GetBoolValue(section_, "privacy_show_text", true));
+  privacy_show_image_.store(ini_->GetBoolValue(section_, "privacy_show_image", true));
+  privacy_show_timer_.store(ini_->GetBoolValue(section_, "privacy_show_timer", true));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
 #ifdef __APPLE__
@@ -992,7 +995,10 @@ int ConfigCenter::SetPrivacyScreenMode(PrivacyScreenMode mode) {
 #endif
 
 static void MirrorPrivacyCoverConfigFile(const std::string& text,
-                                         const std::string& image_path) {
+                                         const std::string& image_path,
+                                         bool show_text = true,
+                                         bool show_image = true,
+                                         bool show_timer = true) {
 #ifdef _WIN32
   try {
     std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
@@ -1006,12 +1012,18 @@ static void MirrorPrivacyCoverConfigFile(const std::string& text,
       std::string clean_img = image_path;
       std::replace(clean_img.begin(), clean_img.end(), '\r', ' ');
       std::replace(clean_img.begin(), clean_img.end(), '\n', ' ');
-      out << clean_text << "\n" << clean_img << "\n";
+      out << clean_text << "\n" << clean_img << "\n"
+          << (show_text ? "1" : "0") << "\n"
+          << (show_image ? "1" : "0") << "\n"
+          << (show_timer ? "1" : "0") << "\n";
     }
   } catch (...) {}
 #else
   (void)text;
   (void)image_path;
+  (void)show_text;
+  (void)show_image;
+  (void)show_timer;
 #endif
 }
 
@@ -1028,7 +1040,9 @@ int ConfigCenter::SetPrivacyCustomText(const std::string& text) {
     privacy_custom_text_ = text;
     img = privacy_custom_image_;
   }
-  MirrorPrivacyCoverConfigFile(text, img);
+  MirrorPrivacyCoverConfigFile(text, img, privacy_show_text_.load(),
+                               privacy_show_image_.load(),
+                               privacy_show_timer_.load());
   return 0;
 }
 
@@ -1045,7 +1059,54 @@ int ConfigCenter::SetPrivacyCustomImage(const std::string& image_path) {
     privacy_custom_image_ = image_path;
     txt = privacy_custom_text_;
   }
-  MirrorPrivacyCoverConfigFile(txt, image_path);
+  MirrorPrivacyCoverConfigFile(txt, image_path, privacy_show_text_.load(),
+                               privacy_show_image_.load(),
+                               privacy_show_timer_.load());
+  return 0;
+}
+
+int ConfigCenter::SetPrivacyShowText(bool enabled) {
+  if (StoreValues({{"privacy_show_text", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  privacy_show_text_.store(enabled);
+  std::string txt, img;
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    txt = privacy_custom_text_;
+    img = privacy_custom_image_;
+  }
+  MirrorPrivacyCoverConfigFile(txt, img, enabled, privacy_show_image_.load(),
+                               privacy_show_timer_.load());
+  return 0;
+}
+
+int ConfigCenter::SetPrivacyShowImage(bool enabled) {
+  if (StoreValues({{"privacy_show_image", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  privacy_show_image_.store(enabled);
+  std::string txt, img;
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    txt = privacy_custom_text_;
+    img = privacy_custom_image_;
+  }
+  MirrorPrivacyCoverConfigFile(txt, img, privacy_show_text_.load(), enabled,
+                               privacy_show_timer_.load());
+  return 0;
+}
+
+int ConfigCenter::SetPrivacyShowTimer(bool enabled) {
+  if (StoreValues({{"privacy_show_timer", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  privacy_show_timer_.store(enabled);
+  std::string txt, img;
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    txt = privacy_custom_text_;
+    img = privacy_custom_image_;
+  }
+  MirrorPrivacyCoverConfigFile(txt, img, privacy_show_text_.load(),
+                               privacy_show_image_.load(), enabled);
   return 0;
 }
 
