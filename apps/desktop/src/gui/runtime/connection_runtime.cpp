@@ -26,7 +26,8 @@ namespace {
 constexpr auto kPresenceProbeTimeout = std::chrono::seconds(5);
 constexpr auto kPresenceRefreshInterval = std::chrono::seconds(30);
 constexpr auto kPresenceRetryInterval = std::chrono::seconds(1);
-constexpr auto kSignalRetryInterval = std::chrono::minutes(2);
+constexpr auto kSignalRetryInterval = std::chrono::seconds(12);
+constexpr auto kSignalStalledReconnectInterval = std::chrono::seconds(25);
 }  // namespace
 
 bool GuiRuntime::IdConnectionsAllowed() const {
@@ -385,10 +386,10 @@ bool GuiRuntime::CanRegisterDevice() {
 
 void GuiRuntime::TickSignalReconnect() {
   const auto status = signal_status_.load();
-  // MiniRTC owns transport backoff (including server retry_after and TLS
-  // failures). A stalled setup or login can remain offline with no retry queued.
+  // MiniRTC owns short-term transport backoff. Recover proactively if signaling
+  // remains offline or stalled in Reconnecting/Connecting so users never get stuck.
   if (managed_host_frontend_ || !peer_ || !IdConnectionsAllowed() ||
-      status == MiniRtcSignalConnected || status == MiniRtcSignalReconnecting ||
+      status == MiniRtcSignalConnected ||
       status == MiniRtcSignalTlsCertError) {
     signal_retry_at_ = {};
     return;
@@ -402,11 +403,17 @@ void GuiRuntime::TickSignalReconnect() {
     return;
   }
   const auto now = std::chrono::steady_clock::now();
+  const auto wait = (status == MiniRtcSignalReconnecting ||
+                     status == MiniRtcSignalConnecting)
+                        ? kSignalStalledReconnectInterval
+                        : kSignalRetryInterval;
   if (signal_retry_at_ == std::chrono::steady_clock::time_point{}) {
-    signal_retry_at_ = now + kSignalRetryInterval;
+    signal_retry_at_ = now + wait;
   } else if (now >= signal_retry_at_) {
-    LOG_INFO("Signaling still offline after two minutes; retrying connection");
+    LOG_INFO("Signaling still offline/stalled (status={}); forcing reconnect",
+             static_cast<int>(status));
     ForceSignalReconnect();
+    signal_retry_at_ = now + wait;
   }
 }
 

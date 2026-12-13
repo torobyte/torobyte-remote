@@ -706,6 +706,11 @@ jobs:
     needs: [prepare-version, build-macos, build-windows, build-android]
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout repository for changelog
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -717,33 +722,40 @@ jobs:
           find artifacts -type f \( -name '*.pkg' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} release/ \;
           ls -lh release/
 
+      - name: Generate dynamic release notes
+        env:
+          REL_VERSION: ${{ needs.prepare-version.outputs.version }}
+          REL_TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## Torobyte Remoto (${REL_VERSION})"
+            echo ""
+            echo "### Cambios incluidos en esta versión"
+            TAG_MSG="$(git for-each-ref --format='%(contents)' "refs/tags/${REL_TAG}" | sed '/^[[:space:]]*$/d' || true)"
+            TAG_LINES="$(printf '%s\n' "$TAG_MSG" | wc -l | tr -d ' ')"
+            if [ -n "$TAG_MSG" ] && [ "$TAG_LINES" -ge 2 ]; then
+              printf '%s\n' "$TAG_MSG"
+            else
+              PREV_TAG="$(git tag --sort=-creatordate | grep -v "^${REL_TAG}$" | head -n 1 || true)"
+              if [ -n "$PREV_TAG" ]; then
+                git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" || true
+              else
+                git log -n 10 --no-merges --pretty=format:"- %s" || true
+              fi
+              echo ""
+            fi
+            echo ""
+            echo "### Instaladores incluidos"
+            for f in release/*; do
+              [ -f "$f" ] && echo "- \`$(basename "$f")\`"
+            done
+          } > release_notes.md
+          cat release_notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: Torobyte Remote ${{ needs.prepare-version.outputs.version }}
           files: release/*
-          body: |
-            ## Torobyte Remote (${{ needs.prepare-version.outputs.version }})
-
-            Compilación personalizada **100% en español** (inglés opcional, sin idioma chino) preconfigurada para la plataforma de soporte **Torobyte**, basada en [CrossDesk](https://github.com/kunkundi/crossdesk) bajo licencia **GPL-3.0**.
-
-            ### Novedades en esta versión
-            - **Nuevo diseño Torobyte Remoto:** barra lateral azul marino con el logo **Torobyte en alta resolución (sin pixelado)**, navegación rápida y la mascota oficial de Torobyte; tarjeta destacada de **Escritorio local** en azul marino y barra inferior con indicador **`Conexión segura (TLS)`**.
-            - **`Equipos` y `★ Favoritos`:** se renombra *Libreta* a **Equipos** (en Desktop, Android y portal) y se agrega marcado de **★ Favoritos** con vista dedicada tanto en **Equipos** como en **Conexiones recientes**.
-            - **Barra de sesión remota rediseñada:** estilo *glass* azul marino con logo HD y menú ⚡ **Acciones del sistema** (`Enviar Ctrl+Alt+Supr` para pantalla de inicio de sesión en Windows Server, `Reiniciar equipo`, **`Apagar equipo`**, `Bloquear equipo`, `Terminal/CMD`, `Administrador de tareas`, `Mostrar escritorio`, `Capturar pantalla`, `Fondo negro`).
-            - **Chat lateral y llamadas de voz / cámara web:** panel lateral derecho fijo en la sesión del técnico (sin tapar la pantalla remota) y ventana flotante automática en la esquina inferior derecha en el equipo remoto, con llamadas de voz y videollamadas integradas.
-            - **Impresora virtual en Windows reparada:** inicio automático de `Spooler`, instalación silenciosa vía servicio `CrossDeskService` (sin bloqueo UAC) y soporte para Windows Server.
-            - **Tema oscuro completo, fondo negro activado por defecto y desinstalador total en macOS** (`Desinstalar Torobyte Remote.app`).
-            - **Paquetes simplificados:** instaladores `.exe` oficiales en Windows (sin portables `.zip`), `.pkg` en macOS (desde 10.15 Intel / 11.0 Silicon) y `.apk` en Android.
-
-            ### Descargas incluidas — Torobyte Remote (completo)
-            - **macOS (Apple Silicon):** `torobyte-remote-macos-arm64-*.pkg`
-            - **macOS (Intel):** `torobyte-remote-macos-x64-*.pkg`
-            - **Windows 64 bits:** `torobyte-remote-win-x64-*.exe`
-            - **Windows 32 bits:** `torobyte-remote-win-x86-*.exe`
-            - **Android (arm64-v8a):** `torobyte-remote-android-arm64-*.apk`
-
-            ### Descargas incluidas — Torobyte Remote Host (solo anfitrión para clientes)
-            - **macOS (Apple Silicon / Intel):** `torobyte-remote-host-macos-arm64-*.pkg` / `x64-*.pkg`
-            - **Windows (64 / 32 bits):** `torobyte-remote-host-win-x64-*.exe` / `x86-*.exe`
+          body_path: release_notes.md

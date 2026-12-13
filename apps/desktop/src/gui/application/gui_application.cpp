@@ -8543,6 +8543,9 @@ void GuiApplication::SyncStreamWindows() {
         if (session->connection_status_.load() ==
                 MiniRtcConnectionStatus::MiniRtcConnectionConnected ||
             rc_it->second.handoff_ready) {
+          if (!session->view_only_) {
+            session->control_mouse_ = true;
+          }
           ui_->auto_reconnects.erase(rc_it);
         }
       }
@@ -8551,6 +8554,9 @@ void GuiApplication::SyncStreamWindows() {
                rc_it != ui_->auto_reconnects.end() &&
                session->connection_status_.load() ==
                    MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      if (!session->view_only_) {
+        session->control_mouse_ = true;
+      }
       ui_->auto_reconnects.erase(rc_it);
     }
     SyncStreamWindow(it->second);
@@ -10958,10 +10964,24 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     return;
   }
   ui_->main->set_connection_input_error("");
-  if (auto existing = FindRemoteSession(remote_id);
-      existing && !existing->closing_ && existing->connection_established_) {
-    ShowStreamWindow(existing);
-    return;
+  if (!signal_connected_.load() && peer_) {
+    LOG_INFO("ConnectFromUi: signaling offline; triggering immediate reconnect");
+    ForceSignalReconnect();
+  }
+  if (auto existing = FindRemoteSession(remote_id)) {
+    const auto st = existing->connection_status_.load();
+    if (!existing->closing_ && existing->connection_established_ &&
+        st == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      if (!existing->view_only_) existing->control_mouse_ = true;
+      ShowStreamWindow(existing);
+      return;
+    }
+    // Clean up any stale/disconnected/stuck session so the user can always reconnect cleanly.
+    LOG_INFO("ConnectFromUi: cleaning stale session {} (status={}) before reconnecting",
+             remote_id, static_cast<int>(st));
+    DisconnectSession(remote_id);
+  } else if (ui_ && ui_->auto_reconnects.contains(remote_id)) {
+    ui_->auto_reconnects.erase(remote_id);
   }
 
   const auto password = thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground);

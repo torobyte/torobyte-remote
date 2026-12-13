@@ -359,7 +359,7 @@ void PrivacyController::Run(Factory factory) {
             SetState(PrivacyState::on, "Privacy screen is on");
           } else if (isolated_since && Now() - isolated_since > 10000)
             FailLocked("No captured frame from the isolated desktop");
-          else if (Now() - started_ > (display_off ? 150000u : 3000u))
+          else if (Now() - started_ > (display_off ? 150000u : 10000u))
             FailLocked("Privacy screen did not become ready");
         }
       }

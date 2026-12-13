@@ -83,6 +83,7 @@ struct WindowState {
   Clock::time_point topology_pending_since{};
   std::string failure;
   Clock::time_point checked = Clock::now();
+  Clock::time_point enable_started{};
 };
 
 CrossDeskPrivacyPanel* MakePanel(NSRect frame, NSInteger level) {
@@ -139,13 +140,13 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
         [NSString stringWithUTF8String:text.custom_image_path.c_str()],
         text.show_text, text.show_image, text.show_timer);
     // Cover high-level input method panels while keeping the system cursor plane above us.
+    // Keep sharingType = NSWindowSharingReadOnly (from MakePanel) so ScreenCaptureKit
+    // can enumerate and exclude the cover window on both Intel and Apple Silicon Macs.
     auto* cover = MakePanel(frame, CGWindowLevelForKey(kCGCursorWindowLevelKey) - 1);
-    cover.sharingType = NSWindowSharingNone;
     cover.contentView = content;
-    cover.alphaValue = 1;
+    cover.alphaValue = state.covers_shown ? 1 : 0;
     [cover orderFrontRegardless];
     state.monitors.push_back({id, bounds, frame, cover});
-    state.covers_shown = true;
     windows_changed = true;
   }
   const auto removed = std::remove_if(state.monitors.begin(), state.monitors.end(), [&](const Monitor& m) {
@@ -306,6 +307,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
       state_->recovered = false;
       state_->failure.clear();
       state_->checked = Clock::now();
+      state_->enable_started = Clock::now();
     }
     auto state = state_;
     OnMain([state, text] {
@@ -407,7 +409,12 @@ class MacPrivacyBackend final : public PrivacyBackend {
         if (!state->recovered && !state->recovering && state->failure.empty()) {
           SyncPrivacyDisplays(*state, NSScreen.screens);
           const auto capture = GetMacPrivacyCaptureState();
-          if (!state->covers_shown && !state->monitors.empty()) {
+          const bool sck_ready = capture.revision == capture.applied_revision;
+          const bool waited_enough =
+              state->enable_started != Clock::time_point{} &&
+              Clock::now() - state->enable_started >= std::chrono::milliseconds(1200);
+          if (!state->covers_shown && !state->monitors.empty() &&
+              (sck_ready || waited_enough)) {
             state->cursor.Hide();
             for (auto& m : state->monitors) {
               m.cover.alphaValue = 1;
@@ -438,7 +445,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
       return event;
     }
     if (!event) return event;
-    if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kCrossDeskInjectedEvent &&
+    if (CGEventGetIntegerValueField(event, kCGEventSourceUserData) == kCrossDeskInjectedEvent ||
         CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == getpid()) return event;
     const auto flags = CGEventGetFlags(event);
     const auto chord = kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskShift;
@@ -494,17 +501,24 @@ namespace {
 std::mutex g_mac_block_mu;
 std::atomic<bool> g_mac_block_active{false};
 CFRunLoopRef g_mac_block_loop = nullptr;
+CFMachPortRef g_mac_block_tap = nullptr;
 std::thread g_mac_block_thread;
 
 CGEventRef MacLocalOnlyBlockCallback(CGEventTapProxy, CGEventType type,
                                      CGEventRef event, void*) {
   if (!g_mac_block_active.load()) return event;
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    if (g_mac_block_tap) CGEventTapEnable(g_mac_block_tap, true);
     return event;
   }
-  // Allow synthetic events posted by our own Torobyte Remoto process (the technician).
+  if (!event) return event;
+  // Allow synthetic events posted by Torobyte Remoto (the remote technician).
+  // Note: macOS frequently sets kCGEventSourceUnixProcessID to 0 on CGEventPost
+  // from background threads, so we must check kCGEventSourceUserData as well.
+  const int64_t user_data = CGEventGetIntegerValueField(event, kCGEventSourceUserData);
   const int64_t src_pid = CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID);
-  if (src_pid == static_cast<int64_t>(getpid())) {
+  if (user_data == kCrossDeskInjectedEvent ||
+      src_pid == static_cast<int64_t>(getpid())) {
     return event;
   }
   // Drop physical local keyboard/mouse events from the local user.
@@ -531,6 +545,11 @@ void SetMacLocalOnlyInputBlock(bool enable) {
           kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
           mask, MacLocalOnlyBlockCallback, nullptr);
       if (!tap) {
+        tap = CGEventTapCreate(
+            kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+            mask, MacLocalOnlyBlockCallback, nullptr);
+      }
+      if (!tap) {
         LOG_WARN("macOS Bloquear PC: CGEventTapCreate failed (check Accessibility permission)");
         g_mac_block_active.store(false);
         return;
@@ -540,18 +559,20 @@ void SetMacLocalOnlyInputBlock(bool enable) {
       {
         std::lock_guard<std::mutex> inner_lk(g_mac_block_mu);
         g_mac_block_loop = loop;
+        g_mac_block_tap = tap;
       }
       CFRunLoopAddSource(loop, src, kCFRunLoopCommonModes);
       CGEventTapEnable(tap, true);
       CFRunLoopRun();
       CGEventTapEnable(tap, false);
       CFRunLoopRemoveSource(loop, src, kCFRunLoopCommonModes);
-      CFRelease(src);
-      CFRelease(tap);
       {
         std::lock_guard<std::mutex> inner_lk(g_mac_block_mu);
+        if (g_mac_block_tap == tap) g_mac_block_tap = nullptr;
         if (g_mac_block_loop == loop) g_mac_block_loop = nullptr;
       }
+      CFRelease(src);
+      CFRelease(tap);
     });
   } else {
     g_mac_block_active.store(false);
