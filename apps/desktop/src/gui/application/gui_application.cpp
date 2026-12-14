@@ -6634,6 +6634,7 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
         props->call_status_text_.clear();
       }
       props->call_stop_pending_.store(true);
+      if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
       LOG_INFO("SupportCall: controller received call end from {}", remote_id);
     }
     return;
@@ -6665,6 +6666,7 @@ void GuiRuntime::HandleIncomingCallControl(const std::string& remote_id,
       host_call_peer_id_.clear();
     }
     host_call_stop_pending_.store(true);
+    if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
     LOG_INFO("SupportCall: host received call end from {}", remote_id);
   }
 }
@@ -7227,9 +7229,11 @@ void GuiApplication::SyncMainWindow() {
       host_call_incoming_video = host_call_incoming_video_;
       host_call_status = host_call_status_text_;
     }
+    const bool has_standalone_call =
+        ui_ && (ui_->standalone_call_active.load() || !ui_->standalone_call_room.empty());
     if (host_call_stop_pending_.exchange(false) ||
         (host_call_state == 0 && host_support_call_.IsActive()) ||
-        (host_call_state != 0 && ConnectedControllers().empty())) {
+        (host_call_state != 0 && !has_standalone_call && ConnectedControllers().empty())) {
       EndHostSupportCall(false);
       host_call_state = 0;
       host_call_incoming_video = false;
@@ -7380,6 +7384,7 @@ void GuiApplication::SyncMainWindow() {
         chat_win->on_end_call([this] {
           if (ui_ && (!ui_->standalone_call_room.empty() || ui_->standalone_call_active.load())) {
             const std::string room = ui_->standalone_call_room;
+            const std::string peer = ui_->standalone_call_peer_id;
             const std::string my_id = StripNineDigits(std::string(client_id_));
             const auto [host, port] = ActiveAccountServer();
             ui_->standalone_call_active.store(false);
@@ -7395,8 +7400,11 @@ void GuiApplication::SyncMainWindow() {
               host_call_peer_id_.clear();
             }
             if (!room.empty() && my_id.size() == 9) {
-              std::thread([host, port, room, my_id] {
+              std::thread([host, port, room, my_id, peer] {
                 account::PostCallRoomSignal(host, port, room, my_id, "end", nlohmann::json::object());
+                if (peer.size() == 9) {
+                  account::SendChatRelay(host, port, my_id, peer, "", "__TB_CALL_END__:" + room);
+                }
               }).detach();
             }
             return;
@@ -12183,6 +12191,28 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
             const std::string ts = FormatChatEpoch(m.created_at);
             const std::string sender_disp =
                 m.sender_name.empty() ? FormatPeerId(peer) : m.sender_name;
+
+            // Intercept native standalone audio/video call hangup signals (works even while ringing!)
+            if (m.text.rfind("__TB_CALL_END__:", 0) == 0) {
+              const std::string ended_room = m.text.substr(16);
+              if (ui_ && (ended_room.empty() || ui_->standalone_call_room == ended_room ||
+                          ui_->standalone_call_peer_id == peer)) {
+                ui_->standalone_call_active.store(false);
+                ++ui_->standalone_call_gen;
+                ui_->standalone_call_room.clear();
+                ui_->standalone_call_peer_id.clear();
+                {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_state_ = 0;
+                  host_call_incoming_video_ = false;
+                  host_call_status_text_.clear();
+                  host_call_peer_id_.clear();
+                }
+                host_call_stop_pending_.store(true);
+                if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+              }
+              continue;
+            }
 
             // Intercept native standalone audio/video call invitations (NO browser link, NO remote desktop!)
             if (m.text.rfind("__TB_CALL__:", 0) == 0) {

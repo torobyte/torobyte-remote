@@ -133,7 +133,6 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::wstring custom_text_w, custom_image_w;
   bool show_text = true, show_image = true, show_timer = true;
   LoadCustomPrivacyCover(custom_text_w, custom_image_w, show_text, show_image, show_timer);
-  (void)show_timer;
   if (show_image && !custom_image_w.empty()) {
     DrawBackgroundImageDynamic(dc, rect, custom_image_w);
   }
@@ -199,17 +198,40 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   const int brand_left = rect.left + margin;
   // Keep the corner branding fixed when local unlocking is toggled.
   const int brand_bottom = rect.bottom - margin;
-  if (!DrawIconEx(dc, brand_left, brand_bottom - logo_size,
-                  resources.logo, logo_size,
-                  logo_size, 0, nullptr, DI_NORMAL))
-    return false;
-  const int brand_text_left = brand_left + logo_size + brand_gap;
-  const auto& brand = lines[kBrandLine];
-  if (!Select(dc, resources.fonts[kBrandLine])) return false;
-  RECT brand_bounds{brand_text_left, brand_bottom - brand.bounds.bottom,
-                    brand_text_left + brand.bounds.right, brand_bottom};
-  SetTextColor(dc, brand.color);
-  if (!DrawTextW(dc, brand.text, -1, &brand_bounds, brand_flags)) return false;
+  if (show_text) {
+    if (!DrawIconEx(dc, brand_left, brand_bottom - logo_size,
+                    resources.logo, logo_size,
+                    logo_size, 0, nullptr, DI_NORMAL))
+      return false;
+    const int brand_text_left = brand_left + logo_size + brand_gap;
+    const auto& brand = lines[kBrandLine];
+    if (!Select(dc, resources.fonts[kBrandLine])) return false;
+    RECT brand_bounds{brand_text_left, brand_bottom - brand.bounds.bottom,
+                      brand_text_left + brand.bounds.right, brand_bottom};
+    SetTextColor(dc, brand.color);
+    if (!DrawTextW(dc, brand.text, -1, &brand_bounds, brand_flags)) return false;
+  }
+  if (show_timer) {
+    static const ULONGLONG s_started_tick = GetTickCount64();
+    const ULONGLONG now_tick = GetTickCount64();
+    const ULONGLONG elapsed_sec = (now_tick >= s_started_tick) ? (now_tick - s_started_tick) / 1000ULL : 0ULL;
+    const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
+    const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
+    const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
+    wchar_t timer_buf[64]{};
+    swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
+    HFONT tfont = CreateFontW(-px(20), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    if (tfont) {
+      HGDIOBJ old_tf = SelectObject(dc, tfont);
+      SetTextColor(dc, RGB(125, 211, 252));
+      RECT tm_rc{rect.left + margin, rect.top + margin, rect.right - margin, rect.top + margin + px(40)};
+      DrawTextW(dc, timer_buf, -1, &tm_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
+      if (old_tf) SelectObject(dc, old_tf);
+      DeleteObject(tfont);
+    }
+  }
   if (!allow_local_unlock) return true;
 
   constexpr std::array<const wchar_t*, 4> keys{L"Ctrl", L"Alt", L"Shift", L"F12"};

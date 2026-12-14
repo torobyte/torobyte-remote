@@ -258,6 +258,39 @@ jobs:
           echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
           echo "Desktop version: ${VERSION_NUM}"
 
+      - name: Create or update GitHub Release immediately (per-platform uploads)
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_VERSION: ${{ steps.version.outputs.version }}
+          REL_TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## Torobyte Remoto (${REL_VERSION})"
+            echo ""
+            echo "### Cambios incluidos en esta versión"
+            TAG_MSG="$(git for-each-ref --format='%(contents)' "refs/tags/${REL_TAG}" | sed '/^[[:space:]]*$/d' || true)"
+            TAG_LINES="$(printf '%s\n' "$TAG_MSG" | wc -l | tr -d ' ')"
+            if [ -n "$TAG_MSG" ] && [ "$TAG_LINES" -ge 2 ]; then
+              printf '%s\n' "$TAG_MSG"
+            else
+              PREV_TAG="$(git tag --sort=-creatordate | grep -v "^${REL_TAG}$" | head -n 1 || true)"
+              if [ -n "$PREV_TAG" ]; then
+                git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" || true
+              else
+                git log -n 10 --no-merges --pretty=format:"- %s" || true
+              fi
+              echo ""
+            fi
+            echo ""
+            echo "_Los instaladores de cada plataforma (macOS Silicon, macOS Intel, Windows 64b, Windows 32b) se publican automáticamente apenas termina su compilación._"
+          } > release_notes.md
+          if gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release edit "${REL_TAG}" --title "Torobyte Remote ${REL_VERSION}" --notes-file release_notes.md
+          else
+            gh release create "${REL_TAG}" --title "Torobyte Remote ${REL_VERSION}" --notes-file release_notes.md
+          fi
+
   build-macos:
     name: Compilar macOS (${{ matrix.arch }})
     needs: prepare-version
@@ -448,6 +481,17 @@ jobs:
           path: torobyte-remote-host-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
           if-no-files-found: error
 
+      - name: Publish macOS (${{ matrix.arch }}) directly to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/desktop-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" \
+            "torobyte-remote-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg" \
+            "torobyte-remote-host-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg" \
+            --clobber
+
       - name: Remove macOS signing credentials
         if: always() && env.MACOS_SIGNING_REQUIRED == 'true'
         shell: bash
@@ -568,6 +612,19 @@ jobs:
           name: torobyte-soporte-rapido-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-soporte-rapido-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.exe
           if-no-files-found: error
+
+      - name: Publish Windows (${{ matrix.arch }}) directly to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/desktop-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $dir = "${{ github.workspace }}\apps\desktop\scripts\windows"
+          gh release upload $env:GITHUB_REF_NAME `
+            "$dir\torobyte-remote-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
+            "$dir\torobyte-remote-host-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
+            "$dir\torobyte-soporte-rapido-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
+            --clobber
 
   build-android:
     name: Android (arm64-v8a APK)
@@ -693,6 +750,15 @@ jobs:
           name: torobyte-remote-android-arm64-${{ env.VERSION_NUM }}
           path: ${{ github.workspace }}/torobyte-remote-android-arm64-${{ env.VERSION_NUM }}.apk
           if-no-files-found: error
+
+      - name: Publish Android APK directly to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" \
+            "${{ github.workspace }}/torobyte-remote-android-arm64-${VERSION_NUM}.apk" \
+            --clobber
 
   release:
     name: Publicar Release en GitHub

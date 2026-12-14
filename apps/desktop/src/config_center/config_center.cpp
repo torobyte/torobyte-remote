@@ -346,6 +346,33 @@ int ConfigCenter::Load(LoadMode mode) {
   privacy_show_timer_.store(ini_->GetBoolValue(section_, "privacy_show_timer", true));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
+  {
+    std::string txt, img;
+    {
+      std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+      txt = privacy_custom_text_;
+      img = privacy_custom_image_;
+    }
+    // Mirror privacy cover settings on startup so the Band Module always has current values.
+#ifdef _WIN32
+    try {
+      std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+      std::error_code ec;
+      std::filesystem::create_directories(dir, ec);
+      std::ofstream out(dir / "privacy_cover.txt", std::ios::binary | std::ios::trunc);
+      if (out) {
+        std::replace(txt.begin(), txt.end(), '\r', ' ');
+        std::replace(txt.begin(), txt.end(), '\n', ' ');
+        std::replace(img.begin(), img.end(), '\r', ' ');
+        std::replace(img.begin(), img.end(), '\n', ' ');
+        out << txt << "\n" << img << "\n"
+            << (privacy_show_text_.load() ? "1" : "0") << "\n"
+            << (privacy_show_image_.load() ? "1" : "0") << "\n"
+            << (privacy_show_timer_.load() ? "1" : "0") << "\n";
+      }
+    } catch (...) {}
+#endif
+  }
 #ifdef __APPLE__
   auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
   macos_immersive_fullscreen_.store(ini_->GetBoolValue(section_, "macos_immersive_fullscreen", true));
@@ -597,7 +624,23 @@ std::string ConfigCenter::ExportSharedHostConfig(std::optional<bool> ip_only,
   host.SetLongValue(section_, "video_encode_format", static_cast<long>(video_encode_format_));
   host.SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   host.SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
-  host.SetBoolValue(section_, "enable_privacy_screen", false);
+  host.SetBoolValue(section_, "enable_privacy_screen", enable_privacy_screen_.load());
+  host.SetBoolValue(section_, "privacy_local_unlock_allowed", privacy_local_unlock_allowed_.load());
+  host.SetBoolValue(section_, "privacy_show_text", privacy_show_text_.load());
+  host.SetBoolValue(section_, "privacy_show_image", privacy_show_image_.load());
+  host.SetBoolValue(section_, "privacy_show_timer", privacy_show_timer_.load());
+#if defined(_WIN32) || defined(__APPLE__)
+  {
+    const auto pmode = GetPrivacyScreenMode();
+    host.SetBoolValue(section_, "privacy_black_screen", pmode == PrivacyScreenMode::black);
+    host.SetBoolValue(section_, "privacy_display_off", pmode == PrivacyScreenMode::display_off);
+  }
+#endif
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    host.SetValue(section_, "privacy_custom_text", privacy_custom_text_.c_str());
+    host.SetValue(section_, "privacy_custom_image", privacy_custom_image_.c_str());
+  }
   host.SetBoolValue(section_, "save_remote_previews", false);
   host.SetBoolValue(section_, "enable_ip_direct", enable_ip.value_or(enable_ip_direct_));
   host.SetBoolValue(section_, "shared_lan_policy", true);
@@ -641,6 +684,15 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
       kDefaultDisableReceiverPaddingProbing);
   const bool trusted = host.GetBoolValue(section_, "trusted_devices_only", false);
   const bool lock = host.GetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
+  const bool priv_enable = host.GetBoolValue(section_, "enable_privacy_screen", enable_privacy_screen_.load());
+  const bool priv_unlock = host.GetBoolValue(section_, "privacy_local_unlock_allowed", privacy_local_unlock_allowed_.load());
+  const bool priv_show_text = host.GetBoolValue(section_, "privacy_show_text", privacy_show_text_.load());
+  const bool priv_show_img = host.GetBoolValue(section_, "privacy_show_image", privacy_show_image_.load());
+  const bool priv_show_timer = host.GetBoolValue(section_, "privacy_show_timer", privacy_show_timer_.load());
+  const bool priv_black = host.GetBoolValue(section_, "privacy_black_screen", false);
+  const bool priv_disp_off = host.GetBoolValue(section_, "privacy_display_off", false);
+  std::string priv_text = host.GetValue(section_, "privacy_custom_text", "");
+  std::string priv_img = host.GetValue(section_, "privacy_custom_image", "");
   MiniRtcSignalServerAddress address{};
   if (!IsValidTurnModeValue(turn) || !format ||
       (self_hosted && (port < 1 || port > 65535 ||
@@ -657,7 +709,16 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
                    {"disable_receiver_padding_probing",
                     disable_receiver_padding_probing ? "true" : "false"},
                    {"trusted_devices_only", trusted ? "true" : "false"},
-                   {"lock_on_disconnect", lock ? "true" : "false"}}) != 0) {
+                   {"lock_on_disconnect", lock ? "true" : "false"},
+                   {"enable_privacy_screen", priv_enable ? "true" : "false"},
+                   {"privacy_local_unlock_allowed", priv_unlock ? "true" : "false"},
+                   {"privacy_show_text", priv_show_text ? "true" : "false"},
+                   {"privacy_show_image", priv_show_img ? "true" : "false"},
+                   {"privacy_show_timer", priv_show_timer ? "true" : "false"},
+                   {"privacy_black_screen", priv_black ? "true" : "false"},
+                   {"privacy_display_off", priv_disp_off ? "true" : "false"},
+                   {"privacy_custom_text", priv_text},
+                   {"privacy_custom_image", priv_img}}) != 0) {
     if (save_failed) *save_failed = true;
     return -1;
   }
@@ -676,6 +737,41 @@ int ConfigCenter::ApplySharedHostConfig(const std::string& contents, bool* save_
   video_encode_format_ = *format;
   trusted_devices_only_.store(trusted);
   lock_on_disconnect_.store(lock);
+  enable_privacy_screen_.store(priv_enable);
+  privacy_local_unlock_allowed_.store(priv_unlock);
+  privacy_show_text_.store(priv_show_text);
+  privacy_show_image_.store(priv_show_img);
+  privacy_show_timer_.store(priv_show_timer);
+#if defined(_WIN32) || defined(__APPLE__)
+  privacy_screen_mode_.store(
+      priv_disp_off ? PrivacyScreenMode::display_off
+                    : (priv_black ? PrivacyScreenMode::black : PrivacyScreenMode::cover));
+#endif
+  {
+    std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+    if (!priv_text.empty()) privacy_custom_text_ = priv_text;
+    privacy_custom_image_ = priv_img;
+  }
+#ifdef _WIN32
+  try {
+    std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(dir / "privacy_cover.txt", std::ios::binary | std::ios::trunc);
+    if (out) {
+      std::string ct = priv_text.empty() ? GetPrivacyCustomText() : priv_text;
+      std::string ci = priv_img;
+      std::replace(ct.begin(), ct.end(), '\r', ' ');
+      std::replace(ct.begin(), ct.end(), '\n', ' ');
+      std::replace(ci.begin(), ci.end(), '\r', ' ');
+      std::replace(ci.begin(), ci.end(), '\n', ' ');
+      out << ct << "\n" << ci << "\n"
+          << (priv_show_text ? "1" : "0") << "\n"
+          << (priv_show_img ? "1" : "0") << "\n"
+          << (priv_show_timer ? "1" : "0") << "\n";
+    }
+  } catch (...) {}
+#endif
   return 0;
 }
 

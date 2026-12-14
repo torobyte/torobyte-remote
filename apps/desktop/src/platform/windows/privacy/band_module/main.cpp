@@ -181,6 +181,18 @@ class Windows {
       SetWindowLongPtrW(hwnd, GWLP_USERDATA,
                         reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
+    if (message == WM_CREATE) {
+      SetTimer(hwnd, 1, 1000, nullptr);
+      return 0;
+    }
+    if (message == WM_TIMER && wp == 1) {
+      InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
+    if (message == WM_DESTROY) {
+      KillTimer(hwnd, 1);
+      return 0;
+    }
     auto self =
         reinterpret_cast<Windows*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
