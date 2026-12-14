@@ -233,6 +233,33 @@ void PeerEventHandler::OnReceiveDataBuffer(
         }
         return;
       }
+      if (msg_type == "torobyte_privacy_config") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id) &&
+            runtime->config_center_) {
+          if (msg.contains("show_text"))
+            runtime->config_center_->SetPrivacyShowText(msg.value("show_text", true));
+          if (msg.contains("show_image"))
+            runtime->config_center_->SetPrivacyShowImage(msg.value("show_image", true));
+          if (msg.contains("show_timer"))
+            runtime->config_center_->SetPrivacyShowTimer(msg.value("show_timer", true));
+          if (msg.contains("allow_local_unlock"))
+            runtime->config_center_->SetPrivacyLocalUnlock(msg.value("allow_local_unlock", true));
+          if (msg.contains("custom_text"))
+            runtime->config_center_->SetPrivacyCustomText(msg.value("custom_text", std::string{}));
+#if defined(_WIN32) || defined(__APPLE__)
+          if (msg.contains("black_screen") || msg.contains("display_off")) {
+            const bool disp_off = msg.value("display_off", false);
+            const bool black = msg.value("black_screen", false);
+            runtime->config_center_->SetPrivacyScreenMode(
+                disp_off ? PrivacyScreenMode::display_off
+                         : (black ? PrivacyScreenMode::black : PrivacyScreenMode::cover));
+          }
+#endif
+          runtime->SyncPrivacyScreenSettings();
+        }
+        return;
+      }
       if (msg_type == "torobyte_query_printer" ||
           msg_type == "torobyte_install_printer") {
         if (source_id == runtime->control_data_label_ &&

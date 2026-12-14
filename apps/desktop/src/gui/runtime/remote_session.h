@@ -280,6 +280,7 @@ struct RemoteSession {
   std::mutex privacy_status_mutex_;
   PrivacyStatus privacy_status_{};
   bool privacy_status_received_ = false;
+  bool privacy_auto_synced_ = false;
   bool privacy_unlock_notice_ = false;
   bool privacy_desktop_available_ = true;
   bool privacy_command_pending_ = false;

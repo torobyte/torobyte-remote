@@ -291,11 +291,11 @@ int ConfigCenter::Load(LoadMode mode) {
   deskhub_enabled_.store(
       ini_->GetBoolValue(section_, "deskhub_enabled", false));
   hide_wallpaper_on_connect_.store(
-      ini_->GetBoolValue(section_, "hide_wallpaper_on_connect", true));
-  if (!ini_->GetBoolValue(section_, "torobyte_defaults_v3", false)) {
-    hide_wallpaper_on_connect_.store(true);
-    ini_->SetBoolValue(section_, "hide_wallpaper_on_connect", true);
-    ini_->SetBoolValue(section_, "torobyte_defaults_v3", true);
+      ini_->GetBoolValue(section_, "hide_wallpaper_on_connect", false));
+  if (!ini_->GetBoolValue(section_, "torobyte_defaults_v4", false)) {
+    hide_wallpaper_on_connect_.store(false);
+    ini_->SetBoolValue(section_, "hide_wallpaper_on_connect", false);
+    ini_->SetBoolValue(section_, "torobyte_defaults_v4", true);
     persist_config_migration = true;
   }
   theme_mode_.store(static_cast<int>(

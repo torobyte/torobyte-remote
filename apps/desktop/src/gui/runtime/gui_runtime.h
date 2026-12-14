@@ -321,7 +321,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string host_call_peer_id_;
   std::string host_call_room_;
   std::mutex host_wallpaper_mutex_;
-  std::unordered_set<std::string> wallpaper_override_controllers_;
+  std::unordered_map<std::string, bool> wallpaper_override_controllers_;
   std::unordered_set<std::string> input_blocked_controllers_;
   std::atomic<bool> host_input_currently_blocked_{false};
   std::atomic<bool> remote_update_requested_{false};

@@ -164,14 +164,14 @@ component ControlBarButton inherits Rectangle {
         !root.show-logo && root.action-enabled && !root.muted && touch.pressed;
     // Share the fill with the slash cutout so every icon stays legible while
     // transitioning between idle, hover and pressed states.
-    private property <color> button-fill: root.muted ? #ffffff0c
-        : root.button-pressed ? (root.danger ? #7a271a : root.selected ? #0369a1 : #ffffff30)
+    private property <color> button-fill: root.muted ? (UiSurface.dark-mode ? #ffffff0c : #0f172a0a)
+        : root.button-pressed ? (root.danger ? #7a271a : root.selected ? #0369a1 : (UiSurface.dark-mode ? #ffffff30 : #cbd5e1))
         : root.button-hovered ? (root.danger ? (root.selected ? #912018 : #b42318)
-            : root.selected ? #0284c7 : #ffffff22)
+            : root.selected ? #0284c7 : (UiSurface.dark-mode ? #ffffff22 : #e2e8f0))
         : root.danger ? (root.selected ? #b42318 : #d92d20)
-        : root.selected ? #0284c7 : #ffffff14;
-    private property <color> button-foreground: root.muted ? #64748b
-        : root.danger ? white : root.selected ? white : #e2e8f0;
+        : root.selected ? #0284c7 : (UiSurface.dark-mode ? #ffffff14 : #eef2f7);
+    private property <color> button-foreground: root.muted ? (UiSurface.dark-mode ? #64748b : #94a3b8)
+        : root.danger ? white : root.selected ? white : (UiSurface.dark-mode ? #e2e8f0 : #1e293b);
     animate button-fill, button-foreground {
         duration: 90ms;
         easing: ease-out;
@@ -1303,7 +1303,7 @@ export component StreamWindow inherits Window {
             width: parent.width;
             height: root.top-toolbar-height;
             z: 105;
-            background: #071734;
+            background: UiSurface.dark-mode ? #071734 : #f8fafc;
 
             TouchArea {
                 width: parent.width; height: parent.height;
@@ -1315,7 +1315,7 @@ export component StreamWindow inherits Window {
             Rectangle {
                 x: 0px; y: parent.height - 1px;
                 width: parent.width; height: 1px;
-                background: #1e3a5f;
+                background: UiSurface.dark-mode ? #1e3a5f : #cbd5e1;
             }
 
             HorizontalLayout {
@@ -1347,9 +1347,9 @@ export component StreamWindow inherits Window {
                     width: disp-row.preferred-width + 12px;
                     horizontal-stretch: 0;
                     border-radius: 6px;
-                    background: self.active ? #0284c7 : (disp-ta.has-hover ? #ffffff22 : #ffffff10);
+                    background: self.active ? #0284c7 : (disp-ta.has-hover ? (UiSurface.dark-mode ? #ffffff22 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff10 : #eef2f7));
                     border-width: 1px;
-                    border-color: self.active ? #38bdf8 : #ffffff20;
+                    border-color: self.active ? #38bdf8 : (UiSurface.dark-mode ? #ffffff20 : #cbd5e1);
                     disp-ta := TouchArea {
                         width: parent.width; height: parent.height;
                         mouse-cursor: MouseCursor.pointer;
@@ -1360,12 +1360,12 @@ export component StreamWindow inherits Window {
                         Text {
                             text: FontAwesomeIcons.display;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: disp-tab.active ? white : #7dd3fc;
+                            color: disp-tab.active ? white : (UiSurface.dark-mode ? #7dd3fc : #0284c7);
                             vertical-alignment: center;
                         }
                         Text {
                             text: label;
-                            color: white;
+                            color: disp-tab.active ? white : (UiSurface.dark-mode ? white : #0f172a);
                             font-size: 11px;
                             font-weight: disp-tab.active ? 700 : 500;
                             vertical-alignment: center;
@@ -1401,9 +1401,9 @@ export component StreamWindow inherits Window {
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
-                    background: root.recording-active ? #dc2626 : (rec-ta.has-hover ? #ffffff24 : #ffffff14);
+                    background: root.recording-active ? #dc2626 : (rec-ta.has-hover ? (UiSurface.dark-mode ? #ffffff24 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff14 : #eef2f7));
                     border-width: 1px;
-                    border-color: root.recording-active ? #fca5a5 : #38bdf855;
+                    border-color: root.recording-active ? #fca5a5 : (UiSurface.dark-mode ? #38bdf855 : #cbd5e1);
                     rec-pill-row := HorizontalLayout {
                         padding-left: 7px; padding-right: 7px; spacing: 5px; alignment: center;
                         Rectangle {
@@ -1415,7 +1415,7 @@ export component StreamWindow inherits Window {
                             text: root.recording-active
                                 ? ("REC " + root.recording-duration-text)
                                 : (root.is-english ? "Record" : "Grabar");
-                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                            color: root.recording-active ? white : (UiSurface.dark-mode ? white : #0f172a); font-size: 10px; font-weight: 700; vertical-alignment: center;
                         }
                     }
                     rec-ta := TouchArea {
@@ -1432,22 +1432,22 @@ export component StreamWindow inherits Window {
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
-                    background: !root.mouse-control-enabled ? #0284c7 : (vo-ta.has-hover ? #ffffff24 : #ffffff14);
+                    background: !root.mouse-control-enabled ? #0284c7 : (vo-ta.has-hover ? (UiSurface.dark-mode ? #ffffff24 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff14 : #eef2f7));
                     border-width: 1px;
-                    border-color: !root.mouse-control-enabled ? #7dd3fc : #38bdf855;
+                    border-color: !root.mouse-control-enabled ? #7dd3fc : (UiSurface.dark-mode ? #38bdf855 : #cbd5e1);
                     vo-pill-row := HorizontalLayout {
                         padding-left: 7px; padding-right: 7px; spacing: 5px; alignment: center;
                         Text {
                             text: !root.mouse-control-enabled ? FontAwesomeIcons.eye : FontAwesomeIcons.eye-slash;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: !root.mouse-control-enabled ? white : #93c5fd;
+                            color: !root.mouse-control-enabled ? white : (UiSurface.dark-mode ? #93c5fd : #0284c7);
                             vertical-alignment: center;
                         }
                         Text {
                             text: !root.mouse-control-enabled
                                 ? (root.is-english ? "View only" : "Solo ver")
                                 : "Control";
-                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                            color: !root.mouse-control-enabled ? white : (UiSurface.dark-mode ? white : #0f172a); font-size: 10px; font-weight: 700; vertical-alignment: center;
                         }
                     }
                     vo-ta := TouchArea {
@@ -1469,22 +1469,22 @@ export component StreamWindow inherits Window {
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
-                    background: root.remote-input-blocked ? #d97706 : (blk-ta.has-hover ? #ffffff24 : #ffffff14);
+                    background: root.remote-input-blocked ? #d97706 : (blk-ta.has-hover ? (UiSurface.dark-mode ? #ffffff24 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff14 : #eef2f7));
                     border-width: 1px;
-                    border-color: root.remote-input-blocked ? #fde68a : #38bdf855;
+                    border-color: root.remote-input-blocked ? #fde68a : (UiSurface.dark-mode ? #38bdf855 : #cbd5e1);
                     blk-pill-row := HorizontalLayout {
                         padding-left: 7px; padding-right: 7px; spacing: 5px; alignment: center;
                         Text {
                             text: FontAwesomeIcons.lock;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: root.remote-input-blocked ? white : #fbbf24;
+                            color: root.remote-input-blocked ? white : (UiSurface.dark-mode ? #fbbf24 : #d97706);
                             vertical-alignment: center;
                         }
                         Text {
                             text: root.remote-input-blocked
                                 ? (root.is-english ? "Input locked" : "PC bloqueado")
                                 : (root.is-english ? "Lock PC" : "Bloquear PC");
-                            color: white; font-size: 10px; font-weight: 700; vertical-alignment: center;
+                            color: root.remote-input-blocked ? white : (UiSurface.dark-mode ? white : #0f172a); font-size: 10px; font-weight: 700; vertical-alignment: center;
                         }
                     }
                     blk-ta := TouchArea {
@@ -1671,9 +1671,9 @@ export component StreamWindow inherits Window {
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
-                    background: #ffffff14;
+                    background: UiSurface.dark-mode ? #ffffff14 : #eef2f7;
                     border-width: 1px;
-                    border-color: #22c55e66;
+                    border-color: UiSurface.dark-mode ? #22c55e66 : #16a34a66;
                     dur-pill-row := HorizontalLayout {
                         width: parent.width;
                         height: parent.height;
@@ -1688,13 +1688,13 @@ export component StreamWindow inherits Window {
                             horizontal-stretch: 0;
                             text: FontAwesomeIcons.clock;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: #7dd3fc; vertical-alignment: center; horizontal-alignment: center;
+                            color: UiSurface.dark-mode ? #7dd3fc : #0284c7; vertical-alignment: center; horizontal-alignment: center;
                         }
                         Text {
                             width: 58px;
                             horizontal-stretch: 0;
                             text: root.session-duration-text;
-                            color: white; font-size: 11px; font-weight: 700;
+                            color: UiSurface.dark-mode ? white : #0f172a; font-size: 11px; font-weight: 700;
                             vertical-alignment: center; horizontal-alignment: center;
                         }
                     }

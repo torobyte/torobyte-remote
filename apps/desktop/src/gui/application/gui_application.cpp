@@ -2980,6 +2980,32 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #endif
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
+    // Broadcast updated privacy config in real time to ALL active remote sessions!
+    {
+      const auto pmode = config_center_->GetPrivacyScreenMode();
+      const nlohmann::json cfg_msg = {
+          {"type", "torobyte_privacy_config"},
+          {"show_text", config_center_->IsPrivacyShowText()},
+          {"show_image", config_center_->IsPrivacyShowImage()},
+          {"show_timer", config_center_->IsPrivacyShowTimer()},
+          {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+          {"custom_text", config_center_->GetPrivacyCustomText()},
+          {"black_screen", pmode == PrivacyScreenMode::black},
+          {"display_off", pmode == PrivacyScreenMode::display_off},
+      };
+      std::vector<std::shared_ptr<RemoteSession>> active_sessions;
+      {
+        std::shared_lock lock(remote_sessions_mutex_);
+        for (const auto& [_, sess] : remote_sessions_) {
+          if (sess && !sess->closing_ && sess->connection_established_) {
+            active_sessions.push_back(sess);
+          }
+        }
+      }
+      for (const auto& sess : active_sessions) {
+        SendSessionControlJson(sess, cfg_msg);
+      }
+    }
     main->set_settings_save_status(
         UiText(localization_language_index_ == 1 ? "✓ Privacy applied"
                                                  : "✓ Privacidad aplicada"));
@@ -2990,6 +3016,25 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     config_center_->SetPrivacyCustomText(s);
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
+    {
+      const nlohmann::json cfg_msg = {
+          {"type", "torobyte_privacy_config"},
+          {"custom_text", s},
+          {"show_text", config_center_->IsPrivacyShowText()},
+      };
+      std::vector<std::shared_ptr<RemoteSession>> active_sessions;
+      {
+        std::shared_lock lock(remote_sessions_mutex_);
+        for (const auto& [_, sess] : remote_sessions_) {
+          if (sess && !sess->closing_ && sess->connection_established_) {
+            active_sessions.push_back(sess);
+          }
+        }
+      }
+      for (const auto& sess : active_sessions) {
+        SendSessionControlJson(sess, cfg_msg);
+      }
+    }
     main->set_settings_save_status(
         UiText(localization_language_index_ == 1 ? "✓ Privacy text saved"
                                                  : "✓ Texto aplicado"));
@@ -4306,7 +4351,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (tab >= 0 && size_t(tab) < view.tab_displays.size())
       SwitchStreamDisplay(view, view.tab_displays[tab]);
   });
-  const auto send_privacy = [&view](bool relock) {
+  const auto send_privacy = [this, &view](bool relock) {
     const auto& props = view.session;
     if (!props->peer_ || props->view_only_ || (!relock && !props->control_mouse_) ||
         props->connection_status_.load() != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
@@ -4329,6 +4374,20 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       props->privacy_command_pending_ = true;
       props->privacy_command_tick_ = now;
       props->privacy_request_revision_ = status.revision;
+    }
+    // Always push the technician's latest privacy preferences right before enabling.
+    if (config_center_ && action.pc.flag != PrivacyCommandFlag::disable) {
+      const auto pmode = config_center_->GetPrivacyScreenMode();
+      SendSessionControlJson(props, {
+          {"type", "torobyte_privacy_config"},
+          {"show_text", config_center_->IsPrivacyShowText()},
+          {"show_image", config_center_->IsPrivacyShowImage()},
+          {"show_timer", config_center_->IsPrivacyShowTimer()},
+          {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+          {"custom_text", config_center_->GetPrivacyCustomText()},
+          {"black_screen", pmode == PrivacyScreenMode::black},
+          {"display_off", pmode == PrivacyScreenMode::display_off},
+      });
     }
     const auto message = action.to_json();
     if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
@@ -5869,13 +5928,22 @@ void GuiRuntime::SyncHostWallpaperState() {
     std::lock_guard lock(host_wallpaper_mutex_);
     for (auto it = wallpaper_override_controllers_.begin();
          it != wallpaper_override_controllers_.end();) {
-      if (std::find(controllers.begin(), controllers.end(), *it) == controllers.end()) {
+      if (std::find(controllers.begin(), controllers.end(), it->first) == controllers.end()) {
         it = wallpaper_override_controllers_.erase(it);
       } else {
         ++it;
       }
     }
-    if (!wallpaper_override_controllers_.empty()) want_hidden = true;
+    if (!wallpaper_override_controllers_.empty()) {
+      bool any_explicit_true = false;
+      bool any_explicit_false = false;
+      for (const auto& [_, ov] : wallpaper_override_controllers_) {
+        if (ov) any_explicit_true = true;
+        else any_explicit_false = true;
+      }
+      if (any_explicit_true) want_hidden = true;
+      else if (any_explicit_false) want_hidden = false;
+    }
   }
   wallpaper_.SetHidden(want_hidden, std::filesystem::path(cache_path_));
 }
@@ -5883,8 +5951,7 @@ void GuiRuntime::SyncHostWallpaperState() {
 void GuiRuntime::SetHostWallpaperOverride(const std::string& remote_id, bool hidden) {
   {
     std::lock_guard lock(host_wallpaper_mutex_);
-    if (hidden) wallpaper_override_controllers_.insert(remote_id);
-    else wallpaper_override_controllers_.erase(remote_id);
+    wallpaper_override_controllers_[remote_id] = hidden;
   }
   SyncHostWallpaperState();
 }
@@ -7016,7 +7083,52 @@ void GuiApplication::SyncMainWindow() {
       ui_->main->set_access_request_name(UiText(ar_name));
       ui_->main->set_access_request_id(UiText(FormatPeerId(ar_id)));
       if (bring_front) {
-        ShowMainWindow();
+        const bool main_visible = ui_->main->window().is_visible();
+        if (!main_visible) {
+          // App is minimized/hidden: show ONLY a floating native confirmation popup
+          // without bringing the full Torobyte Remoto window to the screen.
+          const std::string req_name_copy = ar_name.empty() ? FormatPeerId(ar_id) : ar_name;
+          const std::string req_id_copy = FormatPeerId(ar_id);
+          std::thread([this, req_name_copy, req_id_copy] {
+            bool approved = false;
+#ifdef _WIN32
+            const std::string msg_utf8 =
+                req_name_copy + " (" + req_id_copy +
+                ") solicita conectarse a este equipo mediante Torobyte Remoto.\n\n¿Deseas permitir la conexión?";
+            int wlen = MultiByteToWideChar(CP_UTF8, 0, msg_utf8.c_str(), -1, nullptr, 0);
+            std::wstring wmsg(wlen > 0 ? wlen : 1, L'\0');
+            if (wlen > 0) MultiByteToWideChar(CP_UTF8, 0, msg_utf8.c_str(), -1, wmsg.data(), wlen);
+            const int res = MessageBoxW(
+                nullptr, wmsg.c_str(), L"Torobyte Remoto — Solicitud de conexión",
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL);
+            approved = (res == IDYES);
+#elif defined(__APPLE__)
+            auto esc = [](std::string s) {
+              for (char& c : s) { if (c == '"' || c == '\\' || c == '\'' || c == '`') c = ' '; }
+              return s;
+            };
+            const std::string cmd =
+                "osascript -e 'display dialog \"" + esc(req_name_copy) + " (" + esc(req_id_copy) +
+                ") solicita conectarse a este equipo mediante Torobyte Remoto.\" "
+                "with title \"Torobyte Remoto\" buttons {\"Rechazar\", \"Permitir\"} "
+                "default button \"Permitir\" giving up after 85' 2>/dev/null";
+            FILE* p = popen(cmd.c_str(), "r");
+            if (p) {
+              char buf[256]{};
+              std::string out;
+              while (fgets(buf, sizeof(buf), p)) out += buf;
+              pclose(p);
+              approved = (out.find("Permitir") != std::string::npos);
+            }
+#endif
+            slint::invoke_from_event_loop([this, approved] {
+              if (ui_) {
+                if (approved) ui_->main->invoke_approve_access_request();
+                else ui_->main->invoke_reject_access_request();
+              }
+            });
+          }).detach();
+        }
       }
     }
   }
@@ -9401,6 +9513,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               : std::string{}));
   stream->set_mouse_control_enabled(props->control_mouse_);
   stream->set_view_only(props->view_only_);
+  bool need_auto_privacy_sync = false;
+  bool need_auto_privacy_enable = false;
   {
     std::lock_guard lock(props->privacy_status_mutex_);
     const auto& status = props->privacy_status_;
@@ -9410,6 +9524,15 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         now - props->privacy_status_tick_, now - props->privacy_command_tick_);
     const bool connected =
         props->connection_status_.load() == MiniRtcConnectionStatus::MiniRtcConnectionConnected;
+    if (connected && !props->view_only_ && props->privacy_status_received_ &&
+        !props->privacy_auto_synced_) {
+      props->privacy_auto_synced_ = true;
+      need_auto_privacy_sync = true;
+      if (config_center_ && config_center_->IsEnablePrivacyScreen() &&
+          status.supported && !controls.active && controls.can_toggle) {
+        need_auto_privacy_enable = true;
+      }
+    }
     stream->set_privacy_unlock_visible(connected && props->privacy_unlock_notice_);
     stream->set_privacy_can_lock(connected && !props->view_only_ && props->privacy_desktop_available_ &&
         props->privacy_status_received_ && status.supported &&
@@ -9430,6 +9553,22 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         : controls.off ? localization::privacy_off[language]
         : localization::privacy_screen[language];
     stream->set_privacy_status_text(UiText(text));
+  }
+  if (need_auto_privacy_sync && config_center_) {
+    const auto pmode = config_center_->GetPrivacyScreenMode();
+    SendSessionControlJson(props, {
+        {"type", "torobyte_privacy_config"},
+        {"show_text", config_center_->IsPrivacyShowText()},
+        {"show_image", config_center_->IsPrivacyShowImage()},
+        {"show_timer", config_center_->IsPrivacyShowTimer()},
+        {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+        {"custom_text", config_center_->GetPrivacyCustomText()},
+        {"black_screen", pmode == PrivacyScreenMode::black},
+        {"display_off", pmode == PrivacyScreenMode::display_off},
+    });
+    if (need_auto_privacy_enable) {
+      stream->invoke_toggle_privacy();
+    }
   }
   std::optional<VideoPoint> game_cursor;
   if (stream->get_game_mouse_active()) {
@@ -10728,6 +10867,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   main->set_force_relay_enabled(config_center_->IsForceRelay());
   config_center_->SetDeskHubEnabled(main->get_deskhub_enabled_draft());
   config_center_->SetHideWallpaperOnConnect(main->get_hide_wallpaper_on_connect());
+  config_center_->SetNotifyDeviceStatus(main->get_notify_device_status_enabled());
   config_center_->SetAutoRecordSessions(main->get_auto_record_sessions());
   config_center_->SetThemeMode(main->get_theme_mode_index());
   if (ui_) {
@@ -10940,13 +11080,15 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     if (!ui_->main->get_settings_open()) ResetSettingsUi();
     if (!ui_->wall->get_settings_open()) ResetSettingsUi(true);
   }
-  ApplyLanSettings();
+  if (!HasActiveSession()) {
+    ApplyLanSettings();
+  }
   if (changed_history) return;
   if (reconnect && !HasActiveSession()) {
     // Tick recreates the peer after asynchronous cleanup, using the committed
     // configuration. Keep the application and its console running throughout.
     CloseAllRemoteSessions();
-  } else {
+  } else if (!HasActiveSession()) {
     MiniRtcConnectionParams params{};
     params.video_codec = config_center_->GetPreferredVideoCodec();
     params.hardware_acceleration = true;
@@ -12512,10 +12654,30 @@ void GuiApplication::RenderAddressBook() {
     }
   }
 
-  ui_->ab_owned_model->set_vector(owned_rows);
-  ui_->ab_shared_model->set_vector(shared_rows);
-  ui_->ab_edit_folder_names->set_vector(edit_names);
-  ui_->ab_edit_folder_ids->set_vector(edit_ids);
+  // Silent in-place model diffing: avoids visual flicker/scroll resets during background refreshes.
+  auto sync_folders_in_place = [](const std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>>& model,
+                                  const std::vector<ui::AddressBookFolder>& rows) {
+    if (model->row_count() == rows.size()) {
+      for (size_t i = 0; i < rows.size(); ++i) {
+        auto cur = model->row_data(i);
+        if (!cur || cur->id != rows[i].id || cur->name != rows[i].name ||
+            cur->device_count != rows[i].device_count ||
+            cur->online_count != rows[i].online_count ||
+            cur->collapsed != rows[i].collapsed || cur->depth != rows[i].depth ||
+            cur->color_hex != rows[i].color_hex) {
+          model->set_row_data(i, rows[i]);
+        }
+      }
+    } else {
+      model->set_vector(rows);
+    }
+  };
+  sync_folders_in_place(ui_->ab_owned_model, owned_rows);
+  sync_folders_in_place(ui_->ab_shared_model, shared_rows);
+  if (ui_->ab_edit_folder_names->row_count() != edit_names.size()) {
+    ui_->ab_edit_folder_names->set_vector(edit_names);
+    ui_->ab_edit_folder_ids->set_vector(edit_ids);
+  }
 
   ab->set_ab_total_device_count(total_devices);
   ab->set_ab_total_online_count(total_online);
@@ -12631,7 +12793,20 @@ void GuiApplication::RenderAddressBook() {
   }
   std::stable_partition(dev_rows.begin(), dev_rows.end(),
                         [](const ui::AddressBookDevice& d) { return d.is_favorite; });
-  ui_->ab_devices_model->set_vector(dev_rows);
+  if (ui_->ab_devices_model->row_count() == dev_rows.size()) {
+    for (size_t i = 0; i < dev_rows.size(); ++i) {
+      auto cur = ui_->ab_devices_model->row_data(i);
+      if (!cur || cur->id != dev_rows[i].id || cur->online != dev_rows[i].online ||
+          cur->name != dev_rows[i].name || cur->is_favorite != dev_rows[i].is_favorite ||
+          cur->cpu_pct != dev_rows[i].cpu_pct || cur->ram_pct != dev_rows[i].ram_pct ||
+          cur->disk_pct != dev_rows[i].disk_pct || cur->os_kind != dev_rows[i].os_kind ||
+          cur->has_telemetry != dev_rows[i].has_telemetry) {
+        ui_->ab_devices_model->set_row_data(i, dev_rows[i]);
+      }
+    }
+  } else {
+    ui_->ab_devices_model->set_vector(dev_rows);
+  }
 
   if (ui_->ab_share_folder_id > 0) {
     for (const auto& f : ui_->account_folders) {
@@ -12711,16 +12886,41 @@ void GuiApplication::RefreshAddressBook() {
             SyncAccountMainBadge();
           }
           ui_->main->set_ab_show_wol(ab_res.show_wol);
-          // Notify online/offline transitions if user enabled device status notifications.
+          // Notify online/offline transitions with native OS notification if enabled.
           if (config_center_ && config_center_->IsNotifyDeviceStatus() &&
               !ui_->ab_prev_online_map.empty()) {
             for (const auto& f : ab_res.folders) {
               for (const auto& d : f.devices) {
                 auto prev_it = ui_->ab_prev_online_map.find(d.device_id);
                 if (prev_it != ui_->ab_prev_online_map.end() && prev_it->second != d.online) {
+                  const std::string msg_txt = d.online
+                      ? ("Equipo en línea: " + d.name)
+                      : ("Equipo desconectado: " + d.name);
                   ui_->main->set_ab_status_text(UiText(
-                      d.online ? ("🟢 Equipo conectado: " + d.name)
-                               : ("🔴 Equipo desconectado: " + d.name)));
+                      d.online ? ("🟢 " + msg_txt) : ("🔴 " + msg_txt)));
+                  std::thread([msg_txt] {
+#ifdef __APPLE__
+                    std::string safe = msg_txt;
+                    for (char& c : safe) { if (c == '"' || c == '\\' || c == '\'' || c == '`') c = ' '; }
+                    const std::string cmd =
+                        "osascript -e 'display notification \"" + safe +
+                        "\" with title \"Torobyte Remoto\" sound name \"Glass\"' >/dev/null 2>&1";
+                    std::system(cmd.c_str());
+#elif defined(_WIN32)
+                    std::string safe = msg_txt;
+                    for (char& c : safe) { if (c == '\'' || c == '"' || c == '`') c = ' '; }
+                    const std::string ps =
+                        "powershell -NoProfile -WindowStyle Hidden -Command \""
+                        "Add-Type -AssemblyName System.Windows.Forms; "
+                        "$n = New-Object System.Windows.Forms.NotifyIcon; "
+                        "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+                        "$n.Visible = $true; "
+                        "$n.ShowBalloonTip(4000, 'Torobyte Remoto', '" + safe + "', "
+                        "[System.Windows.Forms.ToolTipIcon]::Info); "
+                        "Start-Sleep -Seconds 5; $n.Dispose()\"";
+                    std::system(ps.c_str());
+#endif
+                  }).detach();
                 }
               }
             }
