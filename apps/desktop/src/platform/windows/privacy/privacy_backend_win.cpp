@@ -583,8 +583,101 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     return out;
   }
 
+  HBITMAP EnsureFallbackWallpaperBitmap(HDC ref_dc, const std::string& path, int w, int h) {
+    if (path.empty() || w <= 0 || h <= 0) {
+      if (fallback_bg_bmp_) {
+        DeleteObject(fallback_bg_bmp_);
+        fallback_bg_bmp_ = nullptr;
+      }
+      fallback_bg_path_.clear();
+      fallback_bg_w_ = fallback_bg_h_ = 0;
+      return nullptr;
+    }
+    if (fallback_bg_bmp_ && fallback_bg_path_ == path &&
+        fallback_bg_w_ == w && fallback_bg_h_ == h) {
+      return fallback_bg_bmp_;
+    }
+    if (fallback_bg_bmp_) {
+      DeleteObject(fallback_bg_bmp_);
+      fallback_bg_bmp_ = nullptr;
+    }
+    fallback_bg_path_ = path;
+    fallback_bg_w_ = w;
+    fallback_bg_h_ = h;
+
+    HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
+    if (!gdiplus) return nullptr;
+    struct GdiplusStartupInput { UINT32 v; void* cb; BOOL no_bg; BOOL no_ext; };
+    using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
+    using ShutdownFn = void(__stdcall*)(ULONG_PTR);
+    using CreateFn = int(__stdcall*)(HDC, void**);
+    using DelFn = int(__stdcall*)(void*);
+    using LoadFn = int(__stdcall*)(const wchar_t*, void**);
+    using DispFn = int(__stdcall*)(void*);
+    using GetWFn = int(__stdcall*)(void*, UINT*);
+    using GetHFn = int(__stdcall*)(void*, UINT*);
+    using SetInterpFn = int(__stdcall*)(void*, int);
+    using DrawFn = int(__stdcall*)(void*, void*, int, int, int, int);
+    auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
+    auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
+    auto create_g = reinterpret_cast<CreateFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
+    auto del_g = reinterpret_cast<DelFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
+    auto load_i = reinterpret_cast<LoadFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
+    auto disp_i = reinterpret_cast<DispFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
+    auto get_w = reinterpret_cast<GetWFn>(GetProcAddress(gdiplus, "GdipGetImageWidth"));
+    auto get_h = reinterpret_cast<GetHFn>(GetProcAddress(gdiplus, "GdipGetImageHeight"));
+    auto set_interp = reinterpret_cast<SetInterpFn>(GetProcAddress(gdiplus, "GdipSetInterpolationMode"));
+    auto draw_i = reinterpret_cast<DrawFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
+
+    if (startup && shutdown && create_g && del_g && load_i && disp_i && draw_i) {
+      ULONG_PTR tok = 0;
+      GdiplusStartupInput in{1, nullptr, FALSE, FALSE};
+      if (startup(&tok, &in, nullptr) == 0) {
+        void* img = nullptr;
+        const std::wstring img_w = Utf8ToWidePriv(path);
+        if (load_i(img_w.c_str(), &img) == 0 && img) {
+          UINT iw = 0, ih = 0;
+          if (get_w) get_w(img, &iw);
+          if (get_h) get_h(img, &ih);
+          HDC mem_dc = CreateCompatibleDC(ref_dc);
+          HBITMAP bmp = CreateCompatibleBitmap(ref_dc, w, h);
+          if (mem_dc && bmp) {
+            HGDIOBJ old_bmp = SelectObject(mem_dc, bmp);
+            RECT full{0, 0, w, h};
+            FillRect(mem_dc, &full, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            void* gfx = nullptr;
+            if (create_g(mem_dc, &gfx) == 0 && gfx) {
+              if (set_interp) set_interp(gfx, 7 /* InterpolationModeHighQualityBicubic */);
+              int dx = 0, dy = 0, dw = w, dh = h;
+              if (iw > 0 && ih > 0) {
+                // Aspect-fill (cover) so the wallpaper never stretches/distorts.
+                const double scale = (std::max)(static_cast<double>(w) / iw, static_cast<double>(h) / ih);
+                dw = static_cast<int>(iw * scale + 0.5);
+                dh = static_cast<int>(ih * scale + 0.5);
+                dx = (w - dw) / 2;
+                dy = (h - dh) / 2;
+              }
+              draw_i(gfx, img, dx, dy, dw, dh);
+              del_g(gfx);
+            }
+            SelectObject(mem_dc, old_bmp);
+            fallback_bg_bmp_ = bmp;
+          } else if (bmp) {
+            DeleteObject(bmp);
+          }
+          if (mem_dc) DeleteDC(mem_dc);
+          disp_i(img);
+        }
+        shutdown(tok);
+      }
+    }
+    FreeLibrary(gdiplus);
+    return fallback_bg_bmp_;
+  }
+
   static LRESULT CALLBACK FallbackCoverWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<WindowsPrivacyBackend*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_ERASEBKGND) return 1;
     if (msg == WM_TIMER && wp == 1 && self) {
       if (self->allow_local_unlock_) {
         const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -598,104 +691,109 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
         }
       }
       if (self->fallback_text_.show_timer && !self->fallback_text_.black_screen) {
-        InvalidateRect(hwnd, nullptr, FALSE);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        RECT timer_rc{rc.right - 460, rc.top, rc.right, rc.top + 100};
+        InvalidateRect(hwnd, &timer_rc, FALSE);
       }
       return 0;
     }
     if (msg == WM_PAINT && self) {
       PAINTSTRUCT ps{};
-      HDC dc = BeginPaint(hwnd, &ps);
+      HDC screen_dc = BeginPaint(hwnd, &ps);
       RECT rc{};
       GetClientRect(hwnd, &rc);
-      FillRect(dc, &rc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-      if (!self->fallback_text_.black_screen) {
-        // Optional custom background image via dynamic GDI+
-        if (self->fallback_text_.show_image && !self->fallback_text_.custom_image_path.empty()) {
-          HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
-          if (gdiplus) {
-            struct GdiplusStartupInput { UINT32 v; void* cb; BOOL no_bg; BOOL no_ext; };
-            using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
-            using ShutdownFn = void(__stdcall*)(ULONG_PTR);
-            using CreateFn = int(__stdcall*)(HDC, void**);
-            using DelFn = int(__stdcall*)(void*);
-            using LoadFn = int(__stdcall*)(const wchar_t*, void**);
-            using DispFn = int(__stdcall*)(void*);
-            using DrawFn = int(__stdcall*)(void*, void*, int, int, int, int);
-            auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
-            auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
-            auto create_g = reinterpret_cast<CreateFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
-            auto del_g = reinterpret_cast<DelFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
-            auto load_i = reinterpret_cast<LoadFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
-            auto disp_i = reinterpret_cast<DispFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
-            auto draw_i = reinterpret_cast<DrawFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
-            if (startup && shutdown && create_g && del_g && load_i && disp_i && draw_i) {
-              ULONG_PTR tok = 0;
-              GdiplusStartupInput in{1, nullptr, FALSE, FALSE};
-              if (startup(&tok, &in, nullptr) == 0) {
-                void* img = nullptr;
-                const std::wstring img_w = Utf8ToWidePriv(self->fallback_text_.custom_image_path);
-                if (load_i(img_w.c_str(), &img) == 0 && img) {
-                  void* gfx = nullptr;
-                  if (create_g(dc, &gfx) == 0 && gfx) {
-                    draw_i(gfx, img, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
-                    del_g(gfx);
-                  }
-                  disp_i(img);
-                }
-                shutdown(tok);
+      const int w = rc.right - rc.left;
+      const int h = rc.bottom - rc.top;
+      if (w > 0 && h > 0) {
+        HDC dc = CreateCompatibleDC(screen_dc);
+        HBITMAP back_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        HGDIOBJ old_back = (dc && back_bmp) ? SelectObject(dc, back_bmp) : nullptr;
+        HDC target_dc = (dc && back_bmp) ? dc : screen_dc;
+
+        HBRUSH bg_brush = CreateSolidBrush(RGB(7, 13, 26));
+        FillRect(target_dc, &rc, bg_brush ? bg_brush : static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        if (bg_brush) DeleteObject(bg_brush);
+
+        if (!self->fallback_text_.black_screen) {
+          if (self->fallback_text_.show_image && !self->fallback_text_.custom_image_path.empty()) {
+            HBITMAP wp_bmp = self->EnsureFallbackWallpaperBitmap(
+                screen_dc, self->fallback_text_.custom_image_path, w, h);
+            if (wp_bmp) {
+              HDC wp_dc = CreateCompatibleDC(screen_dc);
+              if (wp_dc) {
+                HGDIOBJ old_wp = SelectObject(wp_dc, wp_bmp);
+                BitBlt(target_dc, 0, 0, w, h, wp_dc, 0, 0, SRCCOPY);
+                SelectObject(wp_dc, old_wp);
+                DeleteDC(wp_dc);
               }
             }
-            FreeLibrary(gdiplus);
+          }
+          SetBkMode(target_dc, TRANSPARENT);
+          if (self->fallback_text_.show_text) {
+            SetTextColor(target_dc, RGB(255, 255, 255));
+            HFONT font = CreateFontW(-34, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ old_f = font ? SelectObject(target_dc, font) : nullptr;
+            const std::wstring headline = Utf8ToWidePriv(
+                self->fallback_text_.custom_text.empty()
+                    ? "Soporte técnico en curso — Torobyte"
+                    : self->fallback_text_.custom_text);
+            RECT tr = rc;
+            tr.top = h / 2 - 44;
+            DrawTextW(target_dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            if (old_f) SelectObject(target_dc, old_f);
+            if (font) DeleteObject(font);
+          }
+          if (self->fallback_text_.show_timer) {
+            const uint64_t elapsed_sec =
+                (GetTickCount64() >= self->fallback_started_tick_)
+                    ? (GetTickCount64() - self->fallback_started_tick_) / 1000ULL
+                    : 0ULL;
+            const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
+            const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
+            const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
+            wchar_t timer_buf[64]{};
+            swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
+            HFONT tfont = CreateFontW(-20, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ old_tf = tfont ? SelectObject(target_dc, tfont) : nullptr;
+            HBRUSH pill_br = CreateSolidBrush(RGB(15, 23, 42));
+            HPEN pill_pen = CreatePen(PS_SOLID, 1, RGB(56, 189, 248));
+            HGDIOBJ old_br = pill_br ? SelectObject(target_dc, pill_br) : nullptr;
+            HGDIOBJ old_pen = pill_pen ? SelectObject(target_dc, pill_pen) : nullptr;
+            RECT pill_rc{rc.right - 340, rc.top + 24, rc.right - 28, rc.top + 68};
+            RoundRect(target_dc, pill_rc.left, pill_rc.top, pill_rc.right, pill_rc.bottom, 12, 12);
+            if (old_br) SelectObject(target_dc, old_br);
+            if (old_pen) SelectObject(target_dc, old_pen);
+            if (pill_br) DeleteObject(pill_br);
+            if (pill_pen) DeleteObject(pill_pen);
+            SetTextColor(target_dc, RGB(224, 242, 254));
+            DrawTextW(target_dc, timer_buf, -1, &pill_rc,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (old_tf) SelectObject(target_dc, old_tf);
+            if (tfont) DeleteObject(tfont);
+          }
+          if (self->allow_local_unlock_) {
+            HFONT hfont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HGDIOBJ old_hf = hfont ? SelectObject(target_dc, hfont) : nullptr;
+            SetTextColor(target_dc, RGB(180, 190, 205));
+            RECT hint_rc{rc.left, rc.bottom - 72, rc.right, rc.bottom - 24};
+            DrawTextW(target_dc, L"Presiona Ctrl + Alt + Shift + F12 para desbloquear la pantalla",
+                      -1, &hint_rc, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (old_hf) SelectObject(target_dc, old_hf);
+            if (hfont) DeleteObject(hfont);
           }
         }
-        SetBkMode(dc, TRANSPARENT);
-        if (self->fallback_text_.show_text) {
-          SetTextColor(dc, RGB(255, 255, 255));
-          HFONT font = CreateFontW(-32, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                   ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-          HGDIOBJ old_f = font ? SelectObject(dc, font) : nullptr;
-          const std::wstring headline = Utf8ToWidePriv(
-              self->fallback_text_.custom_text.empty()
-                  ? "Soporte técnico en curso — Torobyte"
-                  : self->fallback_text_.custom_text);
-          RECT tr = rc;
-          tr.top = (rc.bottom - rc.top) / 2 - 44;
-          DrawTextW(dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-          if (old_f) SelectObject(dc, old_f);
-          if (font) DeleteObject(font);
-        }
-        if (self->fallback_text_.show_timer) {
-          const uint64_t elapsed_sec =
-              (GetTickCount64() >= self->fallback_started_tick_)
-                  ? (GetTickCount64() - self->fallback_started_tick_) / 1000ULL
-                  : 0ULL;
-          const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
-          const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
-          const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
-          wchar_t timer_buf[64]{};
-          swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
-          HFONT tfont = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-          HGDIOBJ old_tf = tfont ? SelectObject(dc, tfont) : nullptr;
-          SetTextColor(dc, RGB(125, 211, 252));
-          RECT tm_rc{rc.left, rc.top + 32, rc.right - 36, rc.top + 80};
-          DrawTextW(dc, timer_buf, -1, &tm_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
-          if (old_tf) SelectObject(dc, old_tf);
-          if (tfont) DeleteObject(tfont);
-        }
-        if (self->allow_local_unlock_) {
-          HFONT hfont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-          HGDIOBJ old_hf = hfont ? SelectObject(dc, hfont) : nullptr;
-          SetTextColor(dc, RGB(180, 190, 205));
-          RECT hint_rc{rc.left, rc.bottom - 72, rc.right, rc.bottom - 24};
-          DrawTextW(dc, L"Presiona Ctrl + Alt + Shift + F12 para desbloquear la pantalla",
-                    -1, &hint_rc, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
-          if (old_hf) SelectObject(dc, old_hf);
-          if (hfont) DeleteObject(hfont);
+        if (target_dc != screen_dc) {
+          BitBlt(screen_dc, 0, 0, w, h, target_dc, 0, 0, SRCCOPY);
+          SelectObject(dc, old_back);
+          DeleteObject(back_bmp);
+          DeleteDC(dc);
         }
       }
       EndPaint(hwnd, &ps);
@@ -730,7 +828,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     SetWindowLongPtrW(fallback_hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     // Exclude this cover from screen capture so the remote technician sees the real desktop.
     SetWindowDisplayAffinity(fallback_hwnd_, 0x00000011 /* WDA_EXCLUDEFROMCAPTURE */);
-    SetTimer(fallback_hwnd_, 1, 500, nullptr);
+    SetTimer(fallback_hwnd_, 1, 1000, nullptr);
     ShowWindow(fallback_hwnd_, SW_SHOWNOACTIVATE);
     UpdateWindow(fallback_hwnd_);
     return true;
@@ -743,10 +841,20 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       DestroyWindow(fallback_hwnd_);
       fallback_hwnd_ = nullptr;
     }
+    if (fallback_bg_bmp_) {
+      DeleteObject(fallback_bg_bmp_);
+      fallback_bg_bmp_ = nullptr;
+    }
+    fallback_bg_path_.clear();
+    fallback_bg_w_ = fallback_bg_h_ = 0;
   }
 
   bool fallback_cover_active_ = false;
   HWND fallback_hwnd_ = nullptr;
+  HBITMAP fallback_bg_bmp_ = nullptr;
+  std::string fallback_bg_path_;
+  int fallback_bg_w_ = 0;
+  int fallback_bg_h_ = 0;
   uint64_t fallback_started_tick_ = 0;
   PrivacyScreenText fallback_text_;
   std::string health_error_;

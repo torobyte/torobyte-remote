@@ -181,12 +181,16 @@ class Windows {
       SetWindowLongPtrW(hwnd, GWLP_USERDATA,
                         reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
+    if (message == WM_ERASEBKGND) return 1;
     if (message == WM_CREATE) {
       SetTimer(hwnd, 1, 1000, nullptr);
       return 0;
     }
     if (message == WM_TIMER && wp == 1) {
-      InvalidateRect(hwnd, nullptr, FALSE);
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      RECT timer_rc{rc.right - 460, rc.top, rc.right, rc.top + 100};
+      InvalidateRect(hwnd, &timer_rc, FALSE);
       return 0;
     }
     if (message == WM_DESTROY) {
@@ -213,7 +217,7 @@ class Windows {
     }
     if (message == WM_PAINT) {
       PAINTSTRUCT paint{};
-      HDC dc = BeginPaint(hwnd, &paint);
+      HDC screen_dc = BeginPaint(hwnd, &paint);
       RECT rect{};
       GetClientRect(hwnd, &rect);
       if (self) {
@@ -221,9 +225,25 @@ class Windows {
             InterlockedCompareExchange(&self->shared_->cover_style, 0, 0));
         const wchar_t* hint = style == PrivacyCoverStyle::unlock_hint
             ? self->shared_->unlock_hint : self->shared_->locked_hint;
-        if (!DrawPrivacyCover(dc, rect, PrivacyWindowDpi(hwnd), module, hint, style)) {
+        const int w = rect.right - rect.left;
+        const int h = rect.bottom - rect.top;
+        HDC mem_dc = (w > 0 && h > 0) ? CreateCompatibleDC(screen_dc) : nullptr;
+        HBITMAP back_bmp = mem_dc ? CreateCompatibleBitmap(screen_dc, w, h) : nullptr;
+        HGDIOBJ old_bmp = (mem_dc && back_bmp) ? SelectObject(mem_dc, back_bmp) : nullptr;
+        HDC target_dc = (mem_dc && back_bmp) ? mem_dc : screen_dc;
+        if (!DrawPrivacyCover(target_dc, rect, PrivacyWindowDpi(hwnd), module, hint, style)) {
           self->paint_failed_ = true;
           self->Fail(L"Paint privacy screen");
+        } else if (target_dc != screen_dc) {
+          BitBlt(screen_dc, 0, 0, w, h, target_dc, 0, 0, SRCCOPY);
+        }
+        if (mem_dc && back_bmp) {
+          SelectObject(mem_dc, old_bmp);
+          DeleteObject(back_bmp);
+          DeleteDC(mem_dc);
+        } else {
+          if (back_bmp) DeleteObject(back_bmp);
+          if (mem_dc) DeleteDC(mem_dc);
         }
       }
       EndPaint(hwnd, &paint);

@@ -138,7 +138,9 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
         return;
       }
       if (strongSelf.showTimer && !strongSelf.blackScreen) {
-        strongSelf.needsDisplay = YES;
+        const CGFloat w = NSWidth(strongSelf.bounds);
+        NSRect timerRect = NSMakeRect(std::max<CGFloat>(0, w - 420), 0, 420, 110);
+        [strongSelf setNeedsDisplayInRect:timerRect];
       }
     }];
   }

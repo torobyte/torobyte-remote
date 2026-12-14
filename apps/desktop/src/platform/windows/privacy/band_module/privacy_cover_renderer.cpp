@@ -51,47 +51,109 @@ void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
 
 void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path) {
   if (image_path.empty()) return;
-  HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
-  if (!gdiplus) return;
-  struct GdiplusStartupInput {
-    UINT32 GdiplusVersion;
-    void* DebugEventCallback;
-    BOOL SuppressBackgroundThread;
-    BOOL SuppressExternalCodecs;
-  };
-  using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
-  using ShutdownFn = void(__stdcall*)(ULONG_PTR);
-  using CreateFromHdcFn = int(__stdcall*)(HDC, void**);
-  using DeleteGraphicsFn = int(__stdcall*)(void*);
-  using LoadImageFn = int(__stdcall*)(const wchar_t*, void**);
-  using DisposeImageFn = int(__stdcall*)(void*);
-  using DrawImageRectIFn = int(__stdcall*)(void*, void*, int, int, int, int);
+  const int w = rect.right - rect.left;
+  const int h = rect.bottom - rect.top;
+  if (w <= 0 || h <= 0) return;
 
-  auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
-  auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
-  auto create_gfx = reinterpret_cast<CreateFromHdcFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
-  auto delete_gfx = reinterpret_cast<DeleteGraphicsFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
-  auto load_img = reinterpret_cast<LoadImageFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
-  auto dispose_img = reinterpret_cast<DisposeImageFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
-  auto draw_img = reinterpret_cast<DrawImageRectIFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
+  // Cache the decoded + aspect-fill scaled wallpaper in an HBITMAP so 1s timer repaints
+  // NEVER reload from disk or flicker.
+  static std::wstring s_cached_path;
+  static int s_cached_w = 0;
+  static int s_cached_h = 0;
+  static HBITMAP s_cached_bmp = nullptr;
 
-  if (startup && shutdown && create_gfx && delete_gfx && load_img && dispose_img && draw_img) {
-    ULONG_PTR token = 0;
-    GdiplusStartupInput input{1, nullptr, FALSE, FALSE};
-    if (startup(&token, &input, nullptr) == 0) {
-      void* img = nullptr;
-      if (load_img(image_path.c_str(), &img) == 0 && img) {
-        void* gfx = nullptr;
-        if (create_gfx(dc, &gfx) == 0 && gfx) {
-          draw_img(gfx, img, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
-          delete_gfx(gfx);
+  if (!s_cached_bmp || s_cached_path != image_path || s_cached_w != w || s_cached_h != h) {
+    if (s_cached_bmp) {
+      DeleteObject(s_cached_bmp);
+      s_cached_bmp = nullptr;
+    }
+    s_cached_path = image_path;
+    s_cached_w = w;
+    s_cached_h = h;
+
+    HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
+    if (gdiplus) {
+      struct GdiplusStartupInput {
+        UINT32 GdiplusVersion;
+        void* DebugEventCallback;
+        BOOL SuppressBackgroundThread;
+        BOOL SuppressExternalCodecs;
+      };
+      using StartupFn = int(__stdcall*)(ULONG_PTR*, const GdiplusStartupInput*, void*);
+      using ShutdownFn = void(__stdcall*)(ULONG_PTR);
+      using CreateFromHdcFn = int(__stdcall*)(HDC, void**);
+      using DeleteGraphicsFn = int(__stdcall*)(void*);
+      using LoadImageFn = int(__stdcall*)(const wchar_t*, void**);
+      using DisposeImageFn = int(__stdcall*)(void*);
+      using GetWFn = int(__stdcall*)(void*, UINT*);
+      using GetHFn = int(__stdcall*)(void*, UINT*);
+      using SetInterpFn = int(__stdcall*)(void*, int);
+      using DrawImageRectIFn = int(__stdcall*)(void*, void*, int, int, int, int);
+
+      auto startup = reinterpret_cast<StartupFn>(GetProcAddress(gdiplus, "GdiplusStartup"));
+      auto shutdown = reinterpret_cast<ShutdownFn>(GetProcAddress(gdiplus, "GdiplusShutdown"));
+      auto create_gfx = reinterpret_cast<CreateFromHdcFn>(GetProcAddress(gdiplus, "GdipCreateFromHDC"));
+      auto delete_gfx = reinterpret_cast<DeleteGraphicsFn>(GetProcAddress(gdiplus, "GdipDeleteGraphics"));
+      auto load_img = reinterpret_cast<LoadImageFn>(GetProcAddress(gdiplus, "GdipLoadImageFromFile"));
+      auto dispose_img = reinterpret_cast<DisposeImageFn>(GetProcAddress(gdiplus, "GdipDisposeImage"));
+      auto get_w = reinterpret_cast<GetWFn>(GetProcAddress(gdiplus, "GdipGetImageWidth"));
+      auto get_h = reinterpret_cast<GetHFn>(GetProcAddress(gdiplus, "GdipGetImageHeight"));
+      auto set_interp = reinterpret_cast<SetInterpFn>(GetProcAddress(gdiplus, "GdipSetInterpolationMode"));
+      auto draw_img = reinterpret_cast<DrawImageRectIFn>(GetProcAddress(gdiplus, "GdipDrawImageRectI"));
+
+      if (startup && shutdown && create_gfx && delete_gfx && load_img && dispose_img && draw_img) {
+        ULONG_PTR token = 0;
+        GdiplusStartupInput input{1, nullptr, FALSE, FALSE};
+        if (startup(&token, &input, nullptr) == 0) {
+          void* img = nullptr;
+          if (load_img(image_path.c_str(), &img) == 0 && img) {
+            UINT iw = 0, ih = 0;
+            if (get_w) get_w(img, &iw);
+            if (get_h) get_h(img, &ih);
+            HDC mem_dc = CreateCompatibleDC(dc);
+            HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+            if (mem_dc && bmp) {
+              HGDIOBJ old_bmp = SelectObject(mem_dc, bmp);
+              RECT full{0, 0, w, h};
+              FillRect(mem_dc, &full, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+              void* gfx = nullptr;
+              if (create_gfx(mem_dc, &gfx) == 0 && gfx) {
+                if (set_interp) set_interp(gfx, 7);
+                int dx = 0, dy = 0, dw = w, dh = h;
+                if (iw > 0 && ih > 0) {
+                  const double scale = (std::max)(static_cast<double>(w) / iw, static_cast<double>(h) / ih);
+                  dw = static_cast<int>(iw * scale + 0.5);
+                  dh = static_cast<int>(ih * scale + 0.5);
+                  dx = (w - dw) / 2;
+                  dy = (h - dh) / 2;
+                }
+                draw_img(gfx, img, dx, dy, dw, dh);
+                delete_gfx(gfx);
+              }
+              SelectObject(mem_dc, old_bmp);
+              s_cached_bmp = bmp;
+            } else if (bmp) {
+              DeleteObject(bmp);
+            }
+            if (mem_dc) DeleteDC(mem_dc);
+            dispose_img(img);
+          }
+          shutdown(token);
         }
-        dispose_img(img);
       }
-      shutdown(token);
+      FreeLibrary(gdiplus);
     }
   }
-  FreeLibrary(gdiplus);
+
+  if (s_cached_bmp) {
+    HDC src_dc = CreateCompatibleDC(dc);
+    if (src_dc) {
+      HGDIOBJ old = SelectObject(src_dc, s_cached_bmp);
+      BitBlt(dc, rect.left, rect.top, w, h, src_dc, 0, 0, SRCCOPY);
+      SelectObject(src_dc, old);
+      DeleteDC(src_dc);
+    }
+  }
 }
 
 constexpr size_t kInstructionLines = 2;

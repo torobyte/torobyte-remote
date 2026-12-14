@@ -2962,11 +2962,37 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           }
         });
   });
+  main->on_apply_privacy_settings([this, main] {
+    if (!config_center_) return;
+    config_center_->SetPrivacyScreen(main->get_privacy_on_connect_enabled());
+    config_center_->SetPrivacyLocalUnlock(main->get_privacy_local_unlock_allowed());
+    config_center_->SetPrivacyShowText(main->get_privacy_show_text());
+    config_center_->SetPrivacyShowImage(main->get_privacy_show_image());
+    config_center_->SetPrivacyShowTimer(main->get_privacy_show_timer());
+    config_center_->SetPrivacyCustomText(std::string(main->get_privacy_custom_text()));
+    config_center_->SetLockOnDisconnect(main->get_lock_on_disconnect_enabled());
+#if defined(_WIN32) || defined(__APPLE__)
+    const int mode_idx = main->get_privacy_mode_index();
+    const auto& modes = kPrivacyScreenModes;
+    if (mode_idx >= 0 && mode_idx < static_cast<int>(std::size(modes))) {
+      config_center_->SetPrivacyScreenMode(modes[mode_idx]);
+    }
+#endif
+    SyncPrivacyScreenSettings();
+    PublishSharedIdentity(true);
+    main->set_settings_save_status(
+        UiText(localization_language_index_ == 1 ? "✓ Privacy applied"
+                                                 : "✓ Privacidad aplicada"));
+  });
   main->on_save_privacy_custom_text([this, main](slint::SharedString text) {
     if (!config_center_) return;
     const std::string s(text);
     config_center_->SetPrivacyCustomText(s);
     SyncPrivacyScreenSettings();
+    PublishSharedIdentity(true);
+    main->set_settings_save_status(
+        UiText(localization_language_index_ == 1 ? "✓ Privacy text saved"
+                                                 : "✓ Texto aplicado"));
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -2986,6 +3012,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           const std::string fname = std::filesystem::path(path).filename().string();
           main->set_privacy_custom_image_name(UiText(fname));
           SyncPrivacyScreenSettings();
+          PublishSharedIdentity(true);
           if (ui_ && ui_->account_session) {
             const auto [host, port] = ActiveAccountServer();
             const std::string token = ui_->account_session->token;
@@ -3026,6 +3053,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     config_center_->SetPrivacyCustomImage("");
     main->set_privacy_custom_image_name("");
     SyncPrivacyScreenSettings();
+    PublishSharedIdentity(true);
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
