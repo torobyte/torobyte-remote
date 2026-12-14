@@ -311,7 +311,10 @@ bool PrivacyBandGuard::Windows(std::vector<PrivacyBandWindow>& windows,
 
 void PrivacyBandGuard::UpdateCoverStyle(const PrivacyScreenText& text) {
   const LONG style = static_cast<LONG>(CoverStyle(text));
-  if (!shared_ || InterlockedExchange(&shared_->cover_style, style) == style) return;
+  if (!shared_) return;
+  InterlockedExchange(&shared_->cover_style, style);
+  // Always repaint Band windows so live changes to show_text, show_image,
+  // show_timer, custom_text, or custom_image_path appear immediately.
   std::vector<PrivacyBandWindow> windows;
   std::string error;
   if (Windows(windows, error))

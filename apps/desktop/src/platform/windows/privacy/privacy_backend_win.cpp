@@ -152,8 +152,14 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   void UpdateText(const PrivacyScreenText& text) override {
     allow_local_unlock_ = text.allow_local_unlock;
     if (fallback_cover_active_) {
+      if (fallback_text_.custom_image_path != text.custom_image_path) {
+        fallback_bg_path_.clear();
+      }
       fallback_text_ = text;
-      if (fallback_hwnd_) InvalidateRect(fallback_hwnd_, nullptr, TRUE);
+      if (fallback_hwnd_) {
+        InvalidateRect(fallback_hwnd_, nullptr, FALSE);
+        UpdateWindow(fallback_hwnd_);
+      }
       return;
     }
     band_guard_.UpdateCoverStyle(text);

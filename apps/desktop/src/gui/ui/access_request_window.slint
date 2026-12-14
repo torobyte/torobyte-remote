@@ -1,0 +1,212 @@
+import { SurfaceSeparator, UiSurface } from "ui_surface.slint";
+import { DialogSurface, FontAwesomeIcons, ImGuiFontStyle } from "common.slint";
+
+export component AccessRequestPopupWindow inherits Window {
+    title: "Torobyte Remoto — Solicitud de acceso";
+    icon: @image-url("../../../resources/linux/crossdesk_256x256.png");
+    preferred-width: 420px;
+    preferred-height: 224px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-size: ImGuiFontStyle.base;
+
+    in property <string> heading: "Solicitud de conexión entrante";
+    in property <string> requester-name: "";
+    in property <string> requester-id: "";
+    in property <string> message: "Un técnico solicita controlar este equipo.";
+    in property <string> allow-label: "Permitir acceso";
+    in property <string> reject-label: "Rechazar";
+
+    callback approve-requested;
+    callback reject-requested;
+
+    DialogSurface {
+        width: parent.width;
+        height: parent.height;
+        background: UiSurface.dark-mode ? #0b1930 : #ffffff;
+        outline-color: #0284c7;
+        border-radius: 14px;
+        clip: true;
+
+        VerticalLayout {
+            width: parent.width;
+            height: parent.height;
+            padding: 0px;
+            spacing: 0px;
+
+            // Torobyte Branded Top Header
+            Rectangle {
+                height: 48px;
+                background: #071734;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 7px;
+                        background: #0284c733;
+                        border-width: 1px;
+                        border-color: #38bdf866;
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            x: 4px;
+                            y: 4px;
+                            source: @image-url("../../../resources/branding/torobyte-icon-white.png");
+                            image-fit: contain;
+                            image-rendering: smooth;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Torobyte Remoto";
+                            color: white;
+                            font-size: 13px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.heading;
+                            color: #7dd3fc;
+                            font-size: 10px;
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: close-ta.has-hover ? #ffffff22 : transparent;
+                        Text {
+                            text: FontAwesomeIcons.xmark;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 12px;
+                            color: #cbd5e1;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        close-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.reject-requested(); }
+                        }
+                    }
+                }
+            }
+
+            // Body
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                vertical-stretch: 1;
+
+                // Requester Info Card
+                Rectangle {
+                    height: 54px;
+                    border-radius: 10px;
+                    background: UiSurface.dark-mode ? #122645 : #f1f5f9;
+                    border-width: 1px;
+                    border-color: UiSurface.dark-mode ? #1e3a5f : #cbd5e1;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 17px;
+                            background: #0284c722;
+                            Text {
+                                text: FontAwesomeIcons.shield-halved;
+                                font-family: "Font Awesome 6 Free";
+                                font-weight: 900;
+                                font-size: 15px;
+                                color: #0284c7;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.requester-name != "" ? root.requester-name : root.requester-id;
+                                color: UiSurface.text;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            if root.requester-id != "": Text {
+                                text: "ID: " + root.requester-id;
+                                color: UiSurface.text-muted;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.message;
+                    color: UiSurface.text-secondary;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                // Action Buttons
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 10px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: rej-ta.pressed ? #991b1b : rej-ta.has-hover ? #dc2626 : (UiSurface.dark-mode ? #7f1d1d44 : #fef2f2);
+                        border-width: 1px;
+                        border-color: rej-ta.has-hover ? #dc2626 : #ef444488;
+                        Text {
+                            text: root.reject-label;
+                            color: rej-ta.has-hover ? white : (UiSurface.dark-mode ? #fca5a5 : #dc2626);
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        rej-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.reject-requested(); }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: acc-ta.pressed ? #15803d : acc-ta.has-hover ? #16a34a : #22c55e;
+                        Text {
+                            text: root.allow-label;
+                            color: white;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        acc-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.approve-requested(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

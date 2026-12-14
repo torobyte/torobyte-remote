@@ -129,6 +129,14 @@ struct AddressBookResponse {
 struct UserPreferences {
   bool ok = false;
   bool show_wol = true;
+  bool has_privacy_flags = false;
+  bool privacy_on_connect = false;
+  int privacy_mode = 0;
+  bool privacy_show_text = true;
+  bool privacy_show_image = true;
+  bool privacy_show_timer = true;
+  bool privacy_local_unlock = true;
+  bool lock_on_disconnect = false;
   std::string privacy_custom_text;
   std::string privacy_custom_image_name;
   std::string privacy_custom_image_b64;

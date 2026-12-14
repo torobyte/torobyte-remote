@@ -1556,6 +1556,7 @@ struct GuiApplication::SlintUi {
   };
   std::map<uint32_t, TransferNotification> transfer_notifications;
   std::optional<slint::ComponentHandle<ui::FileTransferNotification>> transfer_window;
+  std::optional<slint::ComponentHandle<ui::AccessRequestPopupWindow>> access_request_popup;
   std::vector<uint32_t> visible_transfer_ids;
   std::string transfer_details_peer;
   std::chrono::steady_clock::time_point next_transfer_sync{};
@@ -2962,7 +2963,110 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           }
         });
   });
-  main->on_apply_privacy_settings([this, main] {
+  auto push_privacy_to_session = [this](const std::shared_ptr<RemoteSession>& sess, bool include_image) {
+    if (!sess || !config_center_) return;
+    const auto pmode = config_center_->GetPrivacyScreenMode();
+    nlohmann::json cfg_msg = {
+        {"type", "torobyte_privacy_config"},
+        {"show_text", config_center_->IsPrivacyShowText()},
+        {"show_image", config_center_->IsPrivacyShowImage()},
+        {"show_timer", config_center_->IsPrivacyShowTimer()},
+        {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+        {"custom_text", config_center_->GetPrivacyCustomText()},
+        {"black_screen", pmode == PrivacyScreenMode::black},
+        {"display_off", pmode == PrivacyScreenMode::display_off},
+    };
+    const std::string img_path = config_center_->GetPrivacyCustomImage();
+    if (include_image && img_path.empty()) {
+      cfg_msg["image_clear"] = true;
+    }
+    if (!include_image || img_path.empty()) {
+      SendSessionControlJson(sess, cfg_msg);
+      return;
+    }
+    // Load & base64-encode custom privacy image (cached in memory by path+size)
+    static std::mutex s_img_mu;
+    static std::string s_cached_path;
+    static uintmax_t s_cached_size = 0;
+    static std::string s_cached_name;
+    static std::string s_cached_b64;
+    std::string fname;
+    std::string b64;
+    try {
+      std::error_code ec;
+      const auto fsz = std::filesystem::file_size(std::filesystem::path(img_path), ec);
+      if (!ec && fsz > 0 && fsz <= 3 * 1024 * 1024) {
+        std::lock_guard lk(s_img_mu);
+        if (s_cached_path == img_path && s_cached_size == fsz && !s_cached_b64.empty()) {
+          fname = s_cached_name;
+          b64 = s_cached_b64;
+        } else {
+          std::ifstream in(std::filesystem::path(img_path), std::ios::binary);
+          std::string bytes((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+          if (!bytes.empty()) {
+            static constexpr char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            b64.reserve(((bytes.size() + 2) / 3) * 4);
+            size_t i = 0;
+            while (i < bytes.size()) {
+              uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+              bool h2 = i < bytes.size();
+              if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+              bool h3 = i < bytes.size();
+              if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+              b64.push_back(kB64[(v >> 18) & 63]);
+              b64.push_back(kB64[(v >> 12) & 63]);
+              b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+              b64.push_back(h3 ? kB64[v & 63] : '=');
+            }
+            fname = std::filesystem::path(img_path).filename().string();
+            s_cached_path = img_path;
+            s_cached_size = fsz;
+            s_cached_name = fname;
+            s_cached_b64 = b64;
+          }
+        }
+      }
+    } catch (...) {}
+    if (!b64.empty() && b64.size() <= 28672) {
+      cfg_msg["image_name"] = fname;
+      cfg_msg["image_b64"] = b64;
+      SendSessionControlJson(sess, cfg_msg);
+    } else {
+      SendSessionControlJson(sess, cfg_msg);
+      if (!b64.empty()) {
+        constexpr size_t kChunk = 32768;
+        const int total = static_cast<int>((b64.size() + kChunk - 1) / kChunk);
+        for (int idx = 0; idx < total; ++idx) {
+          const size_t off = static_cast<size_t>(idx) * kChunk;
+          const size_t len = std::min(kChunk, b64.size() - off);
+          SendSessionControlJson(sess, {
+              {"type", "torobyte_privacy_image_chunk"},
+              {"name", fname},
+              {"idx", idx},
+              {"total", total},
+              {"data", b64.substr(off, len)},
+          });
+        }
+      }
+    }
+  };
+  auto broadcast_privacy_to_all = [this, push_privacy_to_session](bool include_image) {
+    std::vector<std::shared_ptr<RemoteSession>> active_sessions;
+    {
+      std::shared_lock lock(remote_sessions_mutex_);
+      for (const auto& [_, sess] : remote_sessions_) {
+        if (sess && !sess->closing_ && sess->connection_established_) {
+          active_sessions.push_back(sess);
+        }
+      }
+    }
+    for (const auto& sess : active_sessions) {
+      push_privacy_to_session(sess, include_image);
+    }
+  };
+  main->on_apply_privacy_settings([this, main, broadcast_privacy_to_all] {
     if (!config_center_) return;
     config_center_->SetPrivacyScreen(main->get_privacy_on_connect_enabled());
     config_center_->SetPrivacyLocalUnlock(main->get_privacy_local_unlock_allowed());
@@ -2981,60 +3085,36 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
     // Broadcast updated privacy config in real time to ALL active remote sessions!
-    {
-      const auto pmode = config_center_->GetPrivacyScreenMode();
-      const nlohmann::json cfg_msg = {
-          {"type", "torobyte_privacy_config"},
-          {"show_text", config_center_->IsPrivacyShowText()},
-          {"show_image", config_center_->IsPrivacyShowImage()},
-          {"show_timer", config_center_->IsPrivacyShowTimer()},
-          {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
-          {"custom_text", config_center_->GetPrivacyCustomText()},
-          {"black_screen", pmode == PrivacyScreenMode::black},
-          {"display_off", pmode == PrivacyScreenMode::display_off},
+    broadcast_privacy_to_all(false);
+    // Sync all privacy preferences to technician's online account
+    if (ui_ && ui_->account_session) {
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const nlohmann::json prefs_payload = {
+          {"privacy_on_connect", config_center_->IsEnablePrivacyScreen()},
+          {"privacy_mode", static_cast<int>(config_center_->GetPrivacyScreenMode())},
+          {"privacy_show_text", config_center_->IsPrivacyShowText()},
+          {"privacy_show_image", config_center_->IsPrivacyShowImage()},
+          {"privacy_show_timer", config_center_->IsPrivacyShowTimer()},
+          {"privacy_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+          {"lock_on_disconnect", config_center_->IsLockOnDisconnect()},
+          {"privacy_custom_text", config_center_->GetPrivacyCustomText()},
       };
-      std::vector<std::shared_ptr<RemoteSession>> active_sessions;
-      {
-        std::shared_lock lock(remote_sessions_mutex_);
-        for (const auto& [_, sess] : remote_sessions_) {
-          if (sess && !sess->closing_ && sess->connection_established_) {
-            active_sessions.push_back(sess);
-          }
-        }
-      }
-      for (const auto& sess : active_sessions) {
-        SendSessionControlJson(sess, cfg_msg);
-      }
+      std::thread([host, port, token, prefs_payload] {
+        account::SaveUserPreferences(host, port, token, prefs_payload);
+      }).detach();
     }
     main->set_settings_save_status(
         UiText(localization_language_index_ == 1 ? "✓ Privacy applied"
                                                  : "✓ Privacidad aplicada"));
   });
-  main->on_save_privacy_custom_text([this, main](slint::SharedString text) {
+  main->on_save_privacy_custom_text([this, main, broadcast_privacy_to_all](slint::SharedString text) {
     if (!config_center_) return;
     const std::string s(text);
     config_center_->SetPrivacyCustomText(s);
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
-    {
-      const nlohmann::json cfg_msg = {
-          {"type", "torobyte_privacy_config"},
-          {"custom_text", s},
-          {"show_text", config_center_->IsPrivacyShowText()},
-      };
-      std::vector<std::shared_ptr<RemoteSession>> active_sessions;
-      {
-        std::shared_lock lock(remote_sessions_mutex_);
-        for (const auto& [_, sess] : remote_sessions_) {
-          if (sess && !sess->closing_ && sess->connection_established_) {
-            active_sessions.push_back(sess);
-          }
-        }
-      }
-      for (const auto& sess : active_sessions) {
-        SendSessionControlJson(sess, cfg_msg);
-      }
-    }
+    broadcast_privacy_to_all(false);
     main->set_settings_save_status(
         UiText(localization_language_index_ == 1 ? "✓ Privacy text saved"
                                                  : "✓ Texto aplicado"));
@@ -3046,18 +3126,19 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       }).detach();
     }
   });
-  main->on_pick_privacy_custom_image([this, main] {
+  main->on_pick_privacy_custom_image([this, main, broadcast_privacy_to_all] {
     OpenFileDialog(
         localization_language_index_ == 1
             ? "Select privacy screen background image"
             : "Seleccionar imagen de fondo para pantalla de privacidad",
-        [this, main](std::string path) {
+        [this, main, broadcast_privacy_to_all](std::string path) {
           if (path.empty() || !config_center_) return;
           config_center_->SetPrivacyCustomImage(path);
           const std::string fname = std::filesystem::path(path).filename().string();
           main->set_privacy_custom_image_name(UiText(fname));
           SyncPrivacyScreenSettings();
           PublishSharedIdentity(true);
+          broadcast_privacy_to_all(true);
           if (ui_ && ui_->account_session) {
             const auto [host, port] = ActiveAccountServer();
             const std::string token = ui_->account_session->token;
@@ -3093,12 +3174,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           }
         });
   });
-  main->on_clear_privacy_custom_image([this, main] {
+  main->on_clear_privacy_custom_image([this, main, broadcast_privacy_to_all] {
     if (!config_center_) return;
     config_center_->SetPrivacyCustomImage("");
     main->set_privacy_custom_image_name("");
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
+    broadcast_privacy_to_all(true);
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -4375,7 +4457,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
       props->privacy_command_tick_ = now;
       props->privacy_request_revision_ = status.revision;
     }
-    // Always push the technician's latest privacy preferences right before enabling.
+    // Always push the technician's latest privacy preferences (including custom image) right before enabling.
     if (config_center_ && action.pc.flag != PrivacyCommandFlag::disable) {
       const auto pmode = config_center_->GetPrivacyScreenMode();
       SendSessionControlJson(props, {
@@ -4388,6 +4470,46 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
           {"black_screen", pmode == PrivacyScreenMode::black},
           {"display_off", pmode == PrivacyScreenMode::display_off},
       });
+      const std::string img_path = config_center_->GetPrivacyCustomImage();
+      if (!img_path.empty()) {
+        try {
+          std::ifstream in(std::filesystem::path(img_path), std::ios::binary);
+          std::string bytes((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+          if (!bytes.empty() && bytes.size() <= 3 * 1024 * 1024) {
+            static constexpr char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string b64;
+            b64.reserve(((bytes.size() + 2) / 3) * 4);
+            size_t i = 0;
+            while (i < bytes.size()) {
+              uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+              bool h2 = i < bytes.size();
+              if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+              bool h3 = i < bytes.size();
+              if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+              b64.push_back(kB64[(v >> 18) & 63]);
+              b64.push_back(kB64[(v >> 12) & 63]);
+              b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+              b64.push_back(h3 ? kB64[v & 63] : '=');
+            }
+            const std::string fname = std::filesystem::path(img_path).filename().string();
+            constexpr size_t kChunk = 32768;
+            const int total = static_cast<int>((b64.size() + kChunk - 1) / kChunk);
+            for (int idx = 0; idx < total; ++idx) {
+              const size_t off = static_cast<size_t>(idx) * kChunk;
+              const size_t len = std::min(kChunk, b64.size() - off);
+              SendSessionControlJson(props, {
+                  {"type", "torobyte_privacy_image_chunk"},
+                  {"name", fname},
+                  {"idx", idx},
+                  {"total", total},
+                  {"data", b64.substr(off, len)},
+              });
+            }
+          }
+        } catch (...) {}
+      }
     }
     const auto message = action.to_json();
     if (MiniRtcSendReliableDataFrame(props->peer_, message.data(), message.size(),
@@ -4400,6 +4522,32 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   };
   stream->on_toggle_privacy([send_privacy] { send_privacy(false); });
   stream->on_lock_privacy([send_privacy] { send_privacy(true); });
+  stream->on_update_privacy_option([this, &view](slint::SharedString key_s, bool val) {
+    if (!config_center_ || !ui_) return;
+    const std::string key(key_s);
+    if (key == "show_text") {
+      config_center_->SetPrivacyShowText(val);
+      ui_->main->set_privacy_show_text(val);
+    } else if (key == "show_image") {
+      config_center_->SetPrivacyShowImage(val);
+      ui_->main->set_privacy_show_image(val);
+    } else if (key == "show_timer") {
+      config_center_->SetPrivacyShowTimer(val);
+      ui_->main->set_privacy_show_timer(val);
+    } else if (key == "local_unlock") {
+      config_center_->SetPrivacyLocalUnlock(val);
+      ui_->main->set_privacy_local_unlock_allowed(val);
+    } else if (key == "black_mode") {
+#if defined(_WIN32) || defined(__APPLE__)
+      config_center_->SetPrivacyScreenMode(val ? PrivacyScreenMode::black : PrivacyScreenMode::cover);
+      ui_->main->set_privacy_mode_index(val ? 1 : 0);
+#endif
+    }
+    ui_->main->invoke_apply_privacy_settings();
+  });
+  stream->on_pick_privacy_image([this] {
+    if (ui_) ui_->main->invoke_pick_privacy_custom_image();
+  });
   stream->on_dismiss_privacy_unlock([&view] {
     std::lock_guard lock(view.session->privacy_status_mutex_);
     view.session->privacy_unlock_notice_ = false;
@@ -7079,55 +7227,70 @@ void GuiApplication::SyncMainWindow() {
       }
     }
     ui_->main->set_access_request_open(show_ar);
-    if (show_ar) {
+    if (!show_ar) {
+      if (ui_->access_request_popup) {
+        (*ui_->access_request_popup)->window().hide();
+      }
+    } else {
       ui_->main->set_access_request_name(UiText(ar_name));
       ui_->main->set_access_request_id(UiText(FormatPeerId(ar_id)));
       if (bring_front) {
         const bool main_visible = ui_->main->window().is_visible();
         if (!main_visible) {
-          // App is minimized/hidden: show ONLY a floating native confirmation popup
-          // without bringing the full Torobyte Remoto window to the screen.
-          const std::string req_name_copy = ar_name.empty() ? FormatPeerId(ar_id) : ar_name;
-          const std::string req_id_copy = FormatPeerId(ar_id);
-          std::thread([this, req_name_copy, req_id_copy] {
-            bool approved = false;
-#ifdef _WIN32
-            const std::string msg_utf8 =
-                req_name_copy + " (" + req_id_copy +
-                ") solicita conectarse a este equipo mediante Torobyte Remoto.\n\n¿Deseas permitir la conexión?";
-            int wlen = MultiByteToWideChar(CP_UTF8, 0, msg_utf8.c_str(), -1, nullptr, 0);
-            std::wstring wmsg(wlen > 0 ? wlen : 1, L'\0');
-            if (wlen > 0) MultiByteToWideChar(CP_UTF8, 0, msg_utf8.c_str(), -1, wmsg.data(), wlen);
-            const int res = MessageBoxW(
-                nullptr, wmsg.c_str(), L"Torobyte Remoto — Solicitud de conexión",
-                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL);
-            approved = (res == IDYES);
-#elif defined(__APPLE__)
-            auto esc = [](std::string s) {
-              for (char& c : s) { if (c == '"' || c == '\\' || c == '\'' || c == '`') c = ' '; }
-              return s;
-            };
-            const std::string cmd =
-                "osascript -e 'display dialog \"" + esc(req_name_copy) + " (" + esc(req_id_copy) +
-                ") solicita conectarse a este equipo mediante Torobyte Remoto.\" "
-                "with title \"Torobyte Remoto\" buttons {\"Rechazar\", \"Permitir\"} "
-                "default button \"Permitir\" giving up after 85' 2>/dev/null";
-            FILE* p = popen(cmd.c_str(), "r");
-            if (p) {
-              char buf[256]{};
-              std::string out;
-              while (fgets(buf, sizeof(buf), p)) out += buf;
-              pclose(p);
-              approved = (out.find("Permitir") != std::string::npos);
-            }
-#endif
-            slint::invoke_from_event_loop([this, approved] {
+          // App is minimized/hidden: show ONLY our standalone Torobyte-branded floating popup
+          // without bringing the full main window to the screen.
+          if (!ui_->access_request_popup) {
+            ui_->access_request_popup.emplace(ui::AccessRequestPopupWindow::create());
+            auto& pop = *ui_->access_request_popup;
+            pop->on_approve_requested([this] {
               if (ui_) {
-                if (approved) ui_->main->invoke_approve_access_request();
-                else ui_->main->invoke_reject_access_request();
+                if (ui_->access_request_popup) (*ui_->access_request_popup)->window().hide();
+                ui_->main->invoke_approve_access_request();
               }
             });
-          }).detach();
+            pop->on_reject_requested([this] {
+              if (ui_) {
+                if (ui_->access_request_popup) (*ui_->access_request_popup)->window().hide();
+                ui_->main->invoke_reject_access_request();
+              }
+            });
+          }
+          auto& pop = *ui_->access_request_popup;
+          const bool en = (localization_language_index_ == 1);
+          pop->set_heading(UiText(en ? "Incoming connection request" : "Solicitud de conexión entrante"));
+          pop->set_requester_name(UiText(ar_name.empty() ? FormatPeerId(ar_id) : ar_name));
+          pop->set_requester_id(UiText(FormatPeerId(ar_id)));
+          pop->set_message(UiText(en
+              ? "A technician is requesting remote access to this computer."
+              : "Un técnico solicita acceso remoto a este equipo."));
+          pop->set_allow_label(UiText(en ? "Allow access" : "Permitir acceso"));
+          pop->set_reject_label(UiText(en ? "Reject" : "Rechazar"));
+          auto& win = pop->window();
+          // Position bottom-right on primary display
+          if (const SDL_DisplayID did = SDL_GetPrimaryDisplay()) {
+            SDL_Rect bounds{};
+            if (SDL_GetDisplayUsableBounds(did, &bounds)) {
+              const float scale = std::max(1.0f, SDL_GetDisplayContentScale(did));
+              const int pw = static_cast<int>(420.0f * scale);
+              const int ph = static_cast<int>(224.0f * scale);
+              const int margin = static_cast<int>(20.0f * scale);
+              win.set_position(slint::PhysicalPosition(
+                  {bounds.x + bounds.w - pw - margin, bounds.y + bounds.h - ph - margin}));
+            }
+          }
+#if defined(__APPLE__)
+          ShowFileTransferNotification(win.appkit_view(), [&win] { win.show(); });
+#else
+          pop->show();
+#ifdef _WIN32
+          if (const HWND hwnd = win.win32_hwnd()) {
+            SetWindowLongPtr(hwnd, GWL_EXSTYLE,
+                (GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+          }
+#endif
+#endif
         }
       }
     }
@@ -9553,6 +9716,18 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         : controls.off ? localization::privacy_off[language]
         : localization::privacy_screen[language];
     stream->set_privacy_status_text(UiText(text));
+    if (config_center_) {
+      stream->set_privacy_show_text(config_center_->IsPrivacyShowText());
+      stream->set_privacy_show_image(config_center_->IsPrivacyShowImage());
+      stream->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
+      stream->set_privacy_local_unlock(config_center_->IsPrivacyLocalUnlockAllowed());
+      stream->set_privacy_black_mode(
+          config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::black);
+      const std::string pimg = config_center_->GetPrivacyCustomImage();
+      stream->set_privacy_custom_image_name(
+          pimg.empty() ? slint::SharedString{}
+                       : UiText(std::filesystem::path(pimg).filename().string()));
+    }
   }
   if (need_auto_privacy_sync && config_center_) {
     const auto pmode = config_center_->GetPrivacyScreenMode();
@@ -10898,7 +11073,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   if (ui_) {
     ui_->theme_initialized = false;  // Re-apply theme immediately on next tick.
     ui_->main->set_deskhub_enabled(config_center_->IsDeskHubEnabled());
-    if (!config_center_->IsDeskHubEnabled()) {
+    if (!config_center_->IsDeskHubEnabled() && ui_->wall->window().is_visible()) {
       CloseGalleryWindow();
     }
   }
@@ -12977,6 +13152,28 @@ void GuiApplication::RefreshAddressBook() {
               slint::invoke_from_event_loop([this, palive, prefs, priv_path, call_path] {
                 if (!palive->load() || !ui_ || !config_center_) return;
                 ui_->main->set_ab_show_wol(prefs.show_wol);
+                if (prefs.has_privacy_flags) {
+                  config_center_->SetPrivacyScreen(prefs.privacy_on_connect);
+                  config_center_->SetPrivacyShowText(prefs.privacy_show_text);
+                  config_center_->SetPrivacyShowImage(prefs.privacy_show_image);
+                  config_center_->SetPrivacyShowTimer(prefs.privacy_show_timer);
+                  config_center_->SetPrivacyLocalUnlock(prefs.privacy_local_unlock);
+                  config_center_->SetLockOnDisconnect(prefs.lock_on_disconnect);
+                  ui_->main->set_privacy_on_connect_enabled(prefs.privacy_on_connect);
+                  ui_->main->set_privacy_show_text(prefs.privacy_show_text);
+                  ui_->main->set_privacy_show_image(prefs.privacy_show_image);
+                  ui_->main->set_privacy_show_timer(prefs.privacy_show_timer);
+                  ui_->main->set_privacy_local_unlock_allowed(prefs.privacy_local_unlock);
+                  ui_->main->set_lock_on_disconnect_enabled(prefs.lock_on_disconnect);
+#if defined(_WIN32) || defined(__APPLE__)
+                  const auto& modes = kPrivacyScreenModes;
+                  if (prefs.privacy_mode >= 0 &&
+                      prefs.privacy_mode < static_cast<int>(std::size(modes))) {
+                    config_center_->SetPrivacyScreenMode(modes[prefs.privacy_mode]);
+                    ui_->main->set_privacy_mode_index(prefs.privacy_mode);
+                  }
+#endif
+                }
                 if (!prefs.privacy_custom_text.empty()) {
                   config_center_->SetPrivacyCustomText(prefs.privacy_custom_text);
                   ui_->main->set_privacy_custom_text(UiText(prefs.privacy_custom_text));

@@ -112,8 +112,8 @@ struct ControlBarTooltip {
 
 // Shared surface treatment for the capsule and its detached detail cards.
 component StreamControlSurface inherits FlatSurface {
-    background: #071734eb;
-    outline-color: #2667ff88;
+    background: UiSurface.dark-mode ? #071734f2 : #fffffff7;
+    outline-color: UiSurface.dark-mode ? #2667ff88 : #cbd5e1;
     border-radius: 16px;
 }
 
@@ -691,6 +691,14 @@ export component StreamWindow inherits Window {
     in property <bool> privacy-unsupported: false;
     // Privacy feedback stays on its toolbar button and hover tooltip.
     in property <string> privacy-status-text: "Privacy screen";
+    in-out property <bool> privacy-show-text: true;
+    in-out property <bool> privacy-show-image: true;
+    in-out property <bool> privacy-show-timer: true;
+    in-out property <bool> privacy-local-unlock: false;
+    in-out property <bool> privacy-black-mode: false;
+    in property <string> privacy-custom-image-name: "";
+    callback update-privacy-option(string, bool);
+    callback pick-privacy-image;
     // Numeric values mirror crossdesk::RemoteCursorShape and Slint's MouseCursor.
     in property <bool> use-remote-cursor: true;
     private property <MouseCursor> video-mouse-cursor:
@@ -986,13 +994,18 @@ export component StreamWindow inherits Window {
         186px + (root.remote-print-status == "" ? 0px : 28px);
     private property <length> print-menu-x: min(max(4px, print-button.absolute-position.x + print-button.width - root.print-menu-width), video.width - root.print-menu-width - 4px);
     private property <length> print-menu-y: 6px;
+    in-out property <bool> privacy-menu-open: false;
+    private property <length> privacy-menu-width: min(306px, video.width - 8px);
+    private property <length> privacy-menu-height: 316px;
+    private property <length> privacy-menu-x: min(max(4px, privacy-button.absolute-position.x + privacy-button.width - root.privacy-menu-width), video.width - root.privacy-menu-width - 4px);
+    private property <length> privacy-menu-y: 6px;
     in-out property <bool> actions-menu-open: false;
     private property <length> actions-menu-width: min(268px, video.width - 8px);
     private property <length> actions-menu-height: min(372px, max(220px, video.height - 16px));
     private property <length> actions-menu-x: min(max(4px, actions-button.absolute-position.x + actions-button.width - root.actions-menu-width), video.width - root.actions-menu-width - 4px);
     private property <length> actions-menu-y: 6px;
     private property <bool> control-menu-open:
-        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.actions-menu-open || root.win-logon-open;
+        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.privacy-menu-open || root.actions-menu-open || root.win-logon-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -1066,6 +1079,7 @@ export component StreamWindow inherits Window {
         root.video-menu-open = false;
         root.disconnect-menu-open = false;
         root.print-menu-open = false;
+        root.privacy-menu-open = false;
         root.actions-menu-open = false;
         root.reboot-confirm-armed = false;
         root.shutdown-confirm-armed = false;
@@ -1239,6 +1253,9 @@ export component StreamWindow inherits Window {
         let over-print-menu = root.print-menu-open
             && pointer-x >= root.print-menu-x && pointer-x <= root.print-menu-x + root.print-menu-width
             && pointer-y >= root.print-menu-y && pointer-y <= root.print-menu-y + root.print-menu-height;
+        let over-privacy-menu = root.privacy-menu-open
+            && pointer-x >= root.privacy-menu-x && pointer-x <= root.privacy-menu-x + root.privacy-menu-width
+            && pointer-y >= root.privacy-menu-y && pointer-y <= root.privacy-menu-y + root.privacy-menu-height;
         let over-actions-menu = root.actions-menu-open
             && pointer-x >= root.actions-menu-x && pointer-x <= root.actions-menu-x + root.actions-menu-width
             && pointer-y >= root.actions-menu-y && pointer-y <= root.actions-menu-y + root.actions-menu-height;
@@ -1246,7 +1263,7 @@ export component StreamWindow inherits Window {
             && pointer-x >= root.file-panel-x && pointer-x <= root.file-panel-x + root.file-panel-width
             && pointer-y >= root.file-panel-y && pointer-y <= root.file-panel-y + root.file-panel-height;
         return over-stats
-            || over-video-menu || over-disconnect-menu || over-print-menu || over-actions-menu || over-file-panel;
+            || over-video-menu || over-disconnect-menu || over-print-menu || over-privacy-menu || over-actions-menu || over-file-panel;
     }
 
     // Observe the whole client area, including child controls and drags across its edges.
@@ -1327,12 +1344,14 @@ export component StreamWindow inherits Window {
 
                 // Brand icon
                 Rectangle {
-                    width: 24px; height: 24px;
+                    width: 26px; height: 26px;
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
+                    border-radius: 6px;
+                    background: UiSurface.dark-mode ? transparent : #071734;
                     Image {
-                        width: 22px; height: 22px;
-                        x: 1px; y: 1px;
+                        width: 20px; height: 20px;
+                        x: 3px; y: 3px;
                         source: @image-url("../../../resources/branding/torobyte-icon-white.png");
                         image-fit: contain;
                         image-rendering: smooth;
@@ -1498,7 +1517,7 @@ export component StreamWindow inherits Window {
                     width: 1px; height: 18px;
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
-                    background: #ffffff28;
+                    background: UiSurface.dark-mode ? #ffffff28 : #cbd5e1;
                 }
 
                 // Session control icon buttons
@@ -1510,14 +1529,17 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.user-secret;
-                    selected: root.privacy-active;
+                    selected: root.privacy-active || root.privacy-menu-open;
                     slashed: root.privacy-off && !root.privacy-unsupported;
                     muted: root.privacy-unsupported || root.view-only;
-                    action-enabled: root.privacy-visible && root.privacy-can-toggle;
+                    action-enabled: root.privacy-visible && !root.view-only;
                     tooltip: root.privacy-status-text
-                        + (root.privacy-can-toggle ? "\n" + (root.privacy-active
-                            ? StreamStrings.privacy-disable : StreamStrings.privacy-enable) : "");
-                    clicked => { root.close-control-menus(); root.toggle-privacy(); }
+                        + (root.privacy-can-toggle ? "\n" + (root.is-english ? "Privacy options & live controls" : "Opciones de privacidad en tiempo real") : "");
+                    clicked => {
+                        let opening = !root.privacy-menu-open;
+                        root.close-control-menus();
+                        root.privacy-menu-open = opening;
+                    }
                 }
                 game-button := ControlBarButton {
                     visible: root.game-mouse-available;
@@ -1704,7 +1726,7 @@ export component StreamWindow inherits Window {
                     width: 1px; height: 18px;
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
-                    background: #ffffff28;
+                    background: UiSurface.dark-mode ? #ffffff28 : #cbd5e1;
                 }
 
                 close-button := ControlBarButton {
@@ -2451,6 +2473,197 @@ export component StreamWindow inherits Window {
                     if root.remote-print-status != "": Text {
                         text: root.remote-print-status;
                         color: UiSurface.info-text; font-size: 10px; font-weight: 500; wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.privacy-menu-open: StreamControlSurface {
+                x: root.privacy-menu-x; y: root.privacy-menu-y;
+                width: root.privacy-menu-width; height: root.privacy-menu-height;
+                z: 11;
+                TouchArea {
+                    mouse-cursor: default;
+                    scroll-event(event) => { accept }
+                }
+                VerticalLayout {
+                    width: parent.width; height: parent.height;
+                    padding: 12px; spacing: 8px;
+
+                    // Header + live status badge
+                    HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        Text {
+                            text: FontAwesomeIcons.user-secret;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: root.privacy-active ? #22c55e : #0284c7;
+                            vertical-alignment: center; horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: root.is-english ? "Privacy Screen" : "Pantalla de privacidad";
+                            color: UiSurface.text; font-size: 12px; font-weight: 700;
+                            vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                        Rectangle {
+                            height: 20px; width: priv-badge.preferred-width + 12px;
+                            y: (parent.height - self.height) / 2;
+                            horizontal-stretch: 0;
+                            border-radius: 10px;
+                            background: root.privacy-active ? UiSurface.success-bg : UiSurface.surface-subtle;
+                            border-width: 1px;
+                            border-color: root.privacy-active ? #22c55e66 : UiSurface.edge;
+                            priv-badge := Text {
+                                text: root.privacy-active
+                                    ? (root.is-english ? "Active" : "Activa")
+                                    : (root.is-english ? "Off" : "Inactiva");
+                                color: root.privacy-active ? UiSurface.success-text : UiSurface.text-muted;
+                                font-size: 10px; font-weight: 700;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Primary Activate / Deactivate CTA
+                    Rectangle {
+                        height: 32px; border-radius: UiRadius.control;
+                        background: !root.privacy-can-toggle ? UiSurface.surface-subtle
+                            : root.privacy-active
+                                ? (priv-cta.pressed ? #991b1b : priv-cta.has-hover ? #b91c1c : #dc2626)
+                                : (priv-cta.pressed ? #0369a1 : priv-cta.has-hover ? #0284c7 : #0ea5e9);
+                        Text {
+                            text: root.privacy-active
+                                ? (root.is-english ? "Deactivate privacy screen" : "Desactivar pantalla de privacidad")
+                                : (root.is-english ? "Activate privacy screen" : "Activar pantalla de privacidad");
+                            color: root.privacy-can-toggle ? white : UiSurface.text-muted;
+                            font-size: 11px; font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        priv-cta := TouchArea {
+                            enabled: root.privacy-can-toggle;
+                            mouse-cursor: root.privacy-can-toggle ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => { root.toggle-privacy(); }
+                        }
+                    }
+
+                    // Mode selector: Custom vs Black screen
+                    HorizontalLayout {
+                        height: 28px; spacing: 6px;
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: UiRadius.control;
+                            background: !root.privacy-black-mode ? #0284c7 : UiSurface.surface-subtle;
+                            border-width: 1px;
+                            border-color: !root.privacy-black-mode ? #38bdf8 : UiSurface.edge;
+                            Text {
+                                text: root.is-english ? "Custom" : "Personalizada";
+                                color: !root.privacy-black-mode ? white : UiSurface.text-secondary;
+                                font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.privacy-black-mode = false;
+                                    root.update-privacy-option("black_mode", false);
+                                }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1; border-radius: UiRadius.control;
+                            background: root.privacy-black-mode ? #0284c7 : UiSurface.surface-subtle;
+                            border-width: 1px;
+                            border-color: root.privacy-black-mode ? #38bdf8 : UiSurface.edge;
+                            Text {
+                                text: root.is-english ? "Black screen" : "Pantalla negra";
+                                color: root.privacy-black-mode ? white : UiSurface.text-secondary;
+                                font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.privacy-black-mode = true;
+                                    root.update-privacy-option("black_mode", true);
+                                }
+                            }
+                        }
+                    }
+
+                    SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+
+                    // Instant real-time toggles
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Show text on screen" : "Mostrar texto en pantalla";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        Rectangle {
+                            width: 36px; height: 26px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.privacy-show-text;
+                                toggled(v) => { root.update-privacy-option("show_text", v); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Show background image" : "Mostrar imagen de fondo";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        Rectangle {
+                            width: 36px; height: 26px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.privacy-show-image;
+                                toggled(v) => { root.update-privacy-option("show_image", v); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Show session timer" : "Mostrar contador de tiempo";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        Rectangle {
+                            width: 36px; height: 26px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.privacy-show-timer;
+                                toggled(v) => { root.update-privacy-option("show_timer", v); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Allow local unlock" : "Permitir desbloqueo local";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        Rectangle {
+                            width: 36px; height: 26px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.privacy-local-unlock;
+                                toggled(v) => { root.update-privacy-option("local_unlock", v); }
+                            }
+                        }
+                    }
+
+                    SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+
+                    SecondaryButton {
+                        height: 28px;
+                        text: root.privacy-custom-image-name != ""
+                            ? ((root.is-english ? "Image: " : "Imagen: ") + root.privacy-custom-image-name)
+                            : (root.is-english ? "Choose background image…" : "Elegir imagen de fondo…");
+                        text-size: 11px;
+                        clicked => { root.pick-privacy-image(); }
                     }
                 }
             }

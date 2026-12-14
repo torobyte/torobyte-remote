@@ -8,10 +8,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -233,6 +235,93 @@ void PeerEventHandler::OnReceiveDataBuffer(
         }
         return;
       }
+      if (msg_type == "torobyte_privacy_image_chunk") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id) &&
+            runtime->config_center_) {
+          static std::mutex s_chunk_mu;
+          static std::string s_chunk_name;
+          static std::vector<std::string> s_chunks;
+          static int s_chunk_total = 0;
+          static int s_chunk_received = 0;
+          const std::string fname = msg.value("name", std::string{"privacy_bg.png"});
+          const int idx = msg.value("idx", -1);
+          const int total = msg.value("total", 0);
+          const std::string data_part = msg.value("data", std::string{});
+          if (idx >= 0 && total > 0 && total <= 256 && idx < total) {
+            std::string full_b64;
+            {
+              std::lock_guard lk(s_chunk_mu);
+              if (idx == 0 || s_chunk_name != fname || s_chunk_total != total) {
+                s_chunk_name = fname;
+                s_chunk_total = total;
+                s_chunk_received = 0;
+                s_chunks.assign(static_cast<size_t>(total), std::string{});
+              }
+              if (s_chunks[static_cast<size_t>(idx)].empty() && !data_part.empty()) {
+                s_chunks[static_cast<size_t>(idx)] = data_part;
+                ++s_chunk_received;
+              }
+              if (s_chunk_received == s_chunk_total) {
+                size_t total_len = 0;
+                for (const auto& c : s_chunks) total_len += c.size();
+                full_b64.reserve(total_len);
+                for (const auto& c : s_chunks) full_b64 += c;
+                s_chunks.clear();
+                s_chunk_total = 0;
+                s_chunk_received = 0;
+              }
+            }
+            if (!full_b64.empty()) {
+              static const int kDec[256] = {
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+                  -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+                  -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1};
+              std::string raw;
+              raw.reserve((full_b64.size() * 3) / 4);
+              int val = 0, valb = -8;
+              for (unsigned char c : full_b64) {
+                if (c >= 128 || kDec[c] == -1) continue;
+                val = (val << 6) + kDec[c];
+                valb += 6;
+                if (valb >= 0) {
+                  raw.push_back(static_cast<char>((val >> valb) & 0xFF));
+                  valb -= 8;
+                }
+              }
+              if (!raw.empty()) {
+                try {
+                  std::string safe_name;
+                  for (char c : fname) {
+                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')
+                      safe_name.push_back(c);
+                  }
+                  if (safe_name.empty()) safe_name = "privacy_bg.png";
+#ifdef _WIN32
+                  std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+#else
+                  std::filesystem::path dir = runtime->cache_path_.empty()
+                      ? std::filesystem::temp_directory_path()
+                      : std::filesystem::path(runtime->cache_path_);
+#endif
+                  std::error_code ec;
+                  std::filesystem::create_directories(dir, ec);
+                  auto dst = dir / ("remote_privacy_" + safe_name);
+                  std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+                  if (out) {
+                    out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+                    out.close();
+                    runtime->config_center_->SetPrivacyCustomImage(dst.string());
+                    runtime->SyncPrivacyScreenSettings();
+                  }
+                } catch (...) {}
+              }
+            }
+          }
+        }
+        return;
+      }
       if (msg_type == "torobyte_privacy_config") {
         if (source_id == runtime->control_data_label_ &&
             runtime->IsAuthorizedController(remote_id) &&
@@ -247,6 +336,60 @@ void PeerEventHandler::OnReceiveDataBuffer(
             runtime->config_center_->SetPrivacyLocalUnlock(msg.value("allow_local_unlock", true));
           if (msg.contains("custom_text"))
             runtime->config_center_->SetPrivacyCustomText(msg.value("custom_text", std::string{}));
+          if (msg.value("image_clear", false)) {
+            runtime->config_center_->SetPrivacyCustomImage("");
+          }
+          if (msg.contains("image_b64") && msg["image_b64"].is_string()) {
+            const std::string b64 = msg["image_b64"].get<std::string>();
+            const std::string fname = msg.value("image_name", std::string{"privacy_bg.png"});
+            if (b64.empty()) {
+              runtime->config_center_->SetPrivacyCustomImage("");
+            } else {
+              static const int kDec[256] = {
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+                  -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+                  -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1};
+              std::string raw;
+              raw.reserve((b64.size() * 3) / 4);
+              int val = 0, valb = -8;
+              for (unsigned char c : b64) {
+                if (c >= 128 || kDec[c] == -1) continue;
+                val = (val << 6) + kDec[c];
+                valb += 6;
+                if (valb >= 0) {
+                  raw.push_back(static_cast<char>((val >> valb) & 0xFF));
+                  valb -= 8;
+                }
+              }
+              if (!raw.empty()) {
+                try {
+                  std::string safe_name;
+                  for (char c : fname) {
+                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')
+                      safe_name.push_back(c);
+                  }
+                  if (safe_name.empty()) safe_name = "privacy_bg.png";
+#ifdef _WIN32
+                  std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+#else
+                  std::filesystem::path dir = runtime->cache_path_.empty()
+                      ? std::filesystem::temp_directory_path()
+                      : std::filesystem::path(runtime->cache_path_);
+#endif
+                  std::error_code ec;
+                  std::filesystem::create_directories(dir, ec);
+                  auto dst = dir / ("remote_privacy_" + safe_name);
+                  std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+                  if (out) {
+                    out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+                    out.close();
+                    runtime->config_center_->SetPrivacyCustomImage(dst.string());
+                  }
+                } catch (...) {}
+              }
+            }
+          }
 #if defined(_WIN32) || defined(__APPLE__)
           if (msg.contains("black_screen") || msg.contains("display_off")) {
             const bool disp_off = msg.value("display_off", false);
