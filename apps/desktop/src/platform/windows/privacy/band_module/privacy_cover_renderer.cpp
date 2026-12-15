@@ -399,6 +399,8 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
       RECT tr{card.left + px(24), cy, card.right - px(24), cy + px(40)};
       DrawPrivacyText(dc, custom_text_w, tr, px(28), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
       cy += px(38);
+    }
+    if (show_text || (show_tech && !tech_w.empty())) {
       RECT sr{card.left + px(24), cy, card.right - px(24), cy + px(42)};
       DrawPrivacyText(dc, subtitle_w, sr, px(15), FW_NORMAL, RGB(203, 213, 225), DT_CENTER | DT_WORDBREAK);
       cy += px(36);
@@ -434,6 +436,8 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
     if (show_text) {
       RECT tr{rect.left + margin, mid_y - px(20), rect.right - margin, mid_y + px(28)};
       DrawPrivacyText(dc, custom_text_w, tr, px(36), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+    }
+    if (show_text || (show_tech && !tech_w.empty())) {
       RECT sr{rect.left + margin, mid_y + px(30), rect.right - margin, mid_y + px(70)};
       DrawPrivacyText(dc, subtitle_w, sr, px(17), FW_MEDIUM, RGB(254, 243, 199), DT_CENTER | DT_WORDBREAK);
     }
@@ -476,6 +480,8 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
     if (show_text) {
       RECT tr{rect.left + margin, mid_y - px(20), rect.right - margin, mid_y + px(30)};
       DrawPrivacyText(dc, custom_text_w, tr, px(38), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+    }
+    if (show_text || (show_tech && !tech_w.empty())) {
       RECT sr{rect.left + margin, mid_y + px(32), rect.right - margin, mid_y + px(72)};
       DrawPrivacyText(dc, subtitle_w, sr, px(17), FW_MEDIUM, RGB(226, 232, 240), DT_CENTER | DT_WORDBREAK);
     }

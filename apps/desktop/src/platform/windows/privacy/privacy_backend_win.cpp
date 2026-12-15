@@ -752,11 +752,77 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
         HGDIOBJ old_back = (dc && back_bmp) ? SelectObject(dc, back_bmp) : nullptr;
         HDC target_dc = (dc && back_bmp) ? dc : screen_dc;
 
-        HBRUSH bg_brush = CreateSolidBrush(RGB(7, 13, 26));
-        FillRect(target_dc, &rc, bg_brush ? bg_brush : static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-        if (bg_brush) DeleteObject(bg_brush);
+        auto fill_solid = [](HDC hdc, const RECT& r, COLORREF c) {
+          HBRUSH b = CreateSolidBrush(c);
+          if (b) { FillRect(hdc, &r, b); DeleteObject(b); }
+        };
+        auto draw_rounded = [](HDC hdc, const RECT& r, int rad, COLORREF fill, COLORREF bd, int bw) {
+          HBRUSH b = CreateSolidBrush(fill);
+          HPEN p = CreatePen(PS_SOLID, (std::max)(1, bw), bd);
+          HGDIOBJ ob = SelectObject(hdc, b);
+          HGDIOBJ op = SelectObject(hdc, p);
+          RoundRect(hdc, r.left, r.top, r.right, r.bottom, rad, rad);
+          if (ob) SelectObject(hdc, ob);
+          if (op) SelectObject(hdc, op);
+          if (b) DeleteObject(b);
+          if (p) DeleteObject(p);
+        };
+        auto draw_txt = [](HDC hdc, const std::wstring& t, const RECT& r, int sz, int wt, COLORREF c, UINT fl) {
+          HFONT f = CreateFontW(-sz, 0, 0, 0, wt, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+          if (!f) return;
+          HGDIOBJ of = SelectObject(hdc, f);
+          SetTextColor(hdc, c);
+          RECT rr = r;
+          DrawTextW(hdc, t.c_str(), -1, &rr, fl | DT_NOPREFIX);
+          if (of) SelectObject(hdc, of);
+          DeleteObject(f);
+        };
+        auto draw_shield = [&](HDC hdc, int scx, int scy, int sw, COLORREF fill, COLORREF bd) {
+          const int hw = sw / 2;
+          const int hh = static_cast<int>(sw * 0.57);
+          POINT pts[6] = {
+              {scx, scy - hh},
+              {scx + hw, scy - hh + static_cast<int>(hh * 0.34)},
+              {scx + hw, scy + static_cast<int>(hh * 0.14)},
+              {scx, scy + hh},
+              {scx - hw, scy + static_cast<int>(hh * 0.14)},
+              {scx - hw, scy - hh + static_cast<int>(hh * 0.34)},
+          };
+          HBRUSH b = CreateSolidBrush(fill);
+          HPEN p = CreatePen(PS_SOLID, (std::max)(2, sw / 26), bd);
+          HGDIOBJ ob = SelectObject(hdc, b);
+          HGDIOBJ op = SelectObject(hdc, p);
+          Polygon(hdc, pts, 6);
+          if (ob) SelectObject(hdc, ob);
+          if (op) SelectObject(hdc, op);
+          DeleteObject(b);
+          DeleteObject(p);
+          const int bw = static_cast<int>(sw * 0.38);
+          const int bh = static_cast<int>(sw * 0.28);
+          const int bx = scx - bw / 2;
+          const int by = scy - bh / 4;
+          HPEN sp = CreatePen(PS_SOLID, (std::max)(2, sw / 18), RGB(255, 255, 255));
+          HGDIOBJ osp = SelectObject(hdc, sp);
+          HGDIOBJ onb = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+          const int sr = bw / 3;
+          Arc(hdc, scx - sr, by - sr, scx + sr, by + sr, scx + sr, by, scx - sr, by);
+          if (osp) SelectObject(hdc, osp);
+          if (onb) SelectObject(hdc, onb);
+          DeleteObject(sp);
+          draw_rounded(hdc, {bx, by, bx + bw, by + bh}, (std::max)(4, sw / 10), RGB(255, 255, 255), RGB(255, 255, 255), 1);
+          fill_solid(hdc, {scx - (std::max)(2, bw / 9), by + bh / 3, scx + (std::max)(2, bw / 9), by + bh / 3 + (std::max)(4, bh / 3)}, fill);
+        };
 
-        if (!self->fallback_text_.black_screen) {
+        const int theme = self->fallback_text_.theme;
+        if (self->fallback_text_.black_screen) {
+          fill_solid(target_dc, rc, RGB(0, 0, 0));
+        } else {
+          const COLORREF bg_col = (theme == 1) ? RGB(15, 23, 42)
+                                : (theme == 2) ? RGB(18, 14, 10)
+                                               : RGB(6, 15, 36);
+          fill_solid(target_dc, rc, bg_col);
           if (self->fallback_text_.show_image && !self->fallback_text_.custom_image_path.empty()) {
             HBITMAP wp_bmp = self->EnsureFallbackWallpaperBitmap(
                 screen_dc, self->fallback_text_.custom_image_path, w, h);
@@ -771,63 +837,159 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
             }
           }
           SetBkMode(target_dc, TRANSPARENT);
-          if (self->fallback_text_.show_text) {
-            SetTextColor(target_dc, RGB(255, 255, 255));
-            HFONT font = CreateFontW(-34, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-            HGDIOBJ old_f = font ? SelectObject(target_dc, font) : nullptr;
-            const std::wstring headline = Utf8ToWidePriv(
-                self->fallback_text_.custom_text.empty()
-                    ? "Soporte técnico en curso — Torobyte"
-                    : self->fallback_text_.custom_text);
-            RECT tr = rc;
-            tr.top = h / 2 - 44;
-            DrawTextW(target_dc, headline.c_str(), -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-            if (old_f) SelectObject(target_dc, old_f);
-            if (font) DeleteObject(font);
-          }
-          if (self->fallback_text_.show_timer) {
-            const uint64_t elapsed_sec =
-                (GetTickCount64() >= self->fallback_started_tick_)
-                    ? (GetTickCount64() - self->fallback_started_tick_) / 1000ULL
-                    : 0ULL;
-            const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
-            const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
-            const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
-            wchar_t timer_buf[64]{};
-            swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
-            HFONT tfont = CreateFontW(-20, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-            HGDIOBJ old_tf = tfont ? SelectObject(target_dc, tfont) : nullptr;
-            HBRUSH pill_br = CreateSolidBrush(RGB(15, 23, 42));
-            HPEN pill_pen = CreatePen(PS_SOLID, 1, RGB(56, 189, 248));
-            HGDIOBJ old_br = pill_br ? SelectObject(target_dc, pill_br) : nullptr;
-            HGDIOBJ old_pen = pill_pen ? SelectObject(target_dc, pill_pen) : nullptr;
-            RECT pill_rc{rc.right - 340, rc.top + 24, rc.right - 28, rc.top + 68};
-            RoundRect(target_dc, pill_rc.left, pill_rc.top, pill_rc.right, pill_rc.bottom, 12, 12);
-            if (old_br) SelectObject(target_dc, old_br);
-            if (old_pen) SelectObject(target_dc, old_pen);
-            if (pill_br) DeleteObject(pill_br);
-            if (pill_pen) DeleteObject(pill_pen);
-            SetTextColor(target_dc, RGB(224, 242, 254));
-            DrawTextW(target_dc, timer_buf, -1, &pill_rc,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            if (old_tf) SelectObject(target_dc, old_tf);
-            if (tfont) DeleteObject(tfont);
-          }
-          if (self->allow_local_unlock_) {
-            HFONT hfont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-            HGDIOBJ old_hf = hfont ? SelectObject(target_dc, hfont) : nullptr;
-            SetTextColor(target_dc, RGB(180, 190, 205));
-            RECT hint_rc{rc.left, rc.bottom - 72, rc.right, rc.bottom - 24};
-            DrawTextW(target_dc, L"Presiona Ctrl + Alt + Shift + F12 para desbloquear la pantalla",
-                      -1, &hint_rc, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
-            if (old_hf) SelectObject(target_dc, old_hf);
-            if (hfont) DeleteObject(hfont);
+          const double scale = (std::min)({1.15, w / 1280.0, h / 720.0});
+          const auto px = [scale](int v) { return (std::max)(1, static_cast<int>(v * scale + 0.5)); };
+          const int margin = px(28);
+          const int cx = rc.left + w / 2;
+
+          const uint64_t elapsed_sec =
+              (GetTickCount64() >= self->fallback_started_tick_)
+                  ? (GetTickCount64() - self->fallback_started_tick_) / 1000ULL
+                  : 0ULL;
+          wchar_t clock_buf[32]{};
+          swprintf_s(clock_buf, L"%02u:%02u:%02u",
+                     static_cast<unsigned>(elapsed_sec / 3600ULL),
+                     static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL),
+                     static_cast<unsigned>(elapsed_sec % 60ULL));
+          const std::wstring clock_w(clock_buf);
+
+          const std::wstring headline = Utf8ToWidePriv(
+              self->fallback_text_.custom_text.empty()
+                  ? "Modo de privacidad activo"
+                  : self->fallback_text_.custom_text);
+          const std::wstring tech_w = Utf8ToWidePriv(self->fallback_text_.technician_name);
+          const bool has_tech = self->fallback_text_.show_technician && !tech_w.empty();
+          const std::wstring subtitle = has_tech
+              ? (L"El equipo está siendo atendido por " + tech_w + L" (técnico autorizado).")
+              : L"El equipo está siendo atendido por un técnico autorizado.";
+          const std::wstring hint_w = L"Para desactivar la pantalla de privacidad, presione";
+
+          auto draw_shortcut = [&](int top_y, int box_w, COLORREF bbg, COLORREF bbd, COLORREF kbg, COLORREF kbd) {
+            const int box_h = px(106);
+            RECT br{cx - box_w / 2, top_y, cx + box_w / 2, top_y + box_h};
+            draw_rounded(target_dc, br, px(18), bbg, bbd, px(2));
+            draw_txt(target_dc, hint_w, {br.left + px(14), br.top + px(12), br.right - px(14), br.top + px(38)},
+                     px(15), FW_MEDIUM, RGB(226, 232, 240), DT_CENTER | DT_SINGLELINE);
+            const wchar_t* keys[4] = {L"Ctrl", L"Alt", L"Shift", L"F12"};
+            const int kh = px(40), kw = px(74), gap = px(24);
+            int kx = cx - (kw * 4 + gap * 3) / 2;
+            const int ky = br.top + px(48);
+            for (int i = 0; i < 4; ++i) {
+              RECT kr{kx, ky, kx + kw, ky + kh};
+              draw_rounded(target_dc, kr, px(12), kbg, kbd, px(2));
+              draw_txt(target_dc, keys[i], kr, px(15), FW_BOLD, RGB(255, 255, 255),
+                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+              kx += kw;
+              if (i < 3) {
+                draw_txt(target_dc, L"+", {kx, ky, kx + gap, ky + kh}, px(16), FW_SEMIBOLD,
+                         RGB(186, 230, 253), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                kx += gap;
+              }
+            }
+          };
+          auto draw_pill = [&](const std::wstring& lbl, COLORREF bg, COLORREF bd, COLORREF ic) {
+            const int pw = px(208), ph = px(46);
+            RECT pr{rc.left + margin, rc.bottom - margin - ph, rc.left + margin + pw, rc.bottom - margin};
+            draw_rounded(target_dc, pr, ph, bg, bd, px(2));
+            draw_rounded(target_dc, {pr.left + px(18), pr.top + px(15), pr.left + px(32), pr.bottom - px(13)}, px(4), ic, ic, 1);
+            fill_solid(target_dc, {pr.left + px(44), pr.top + px(11), pr.left + px(45), pr.bottom - px(11)}, RGB(90, 120, 130));
+            draw_txt(target_dc, lbl, {pr.left + px(56), pr.top, pr.right - px(14), pr.bottom},
+                     px(15), FW_SEMIBOLD, RGB(255, 255, 255), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+          };
+
+          if (theme == 1) {
+            const int cw = (std::min)(w - margin * 2, px(640));
+            const int ch = self->allow_local_unlock_ ? px(385) : px(275);
+            RECT card{cx - cw / 2, rc.top + (h - ch) / 2, cx + cw / 2, rc.top + (h + ch) / 2};
+            draw_rounded(target_dc, card, px(22), RGB(15, 23, 42), RGB(71, 85, 105), px(2));
+            fill_solid(target_dc, {card.left + px(16), card.top + px(2), card.right - px(16), card.top + px(6)}, RGB(59, 130, 246));
+            int cy = card.top + px(52);
+            draw_shield(target_dc, cx, cy, px(58), RGB(37, 99, 235), RGB(147, 197, 253));
+            cy += px(46);
+            if (self->fallback_text_.show_text) {
+              draw_txt(target_dc, headline, {card.left + px(24), cy, card.right - px(24), cy + px(40)},
+                       px(28), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+              cy += px(38);
+            }
+            if (self->fallback_text_.show_text || has_tech) {
+              draw_txt(target_dc, subtitle, {card.left + px(24), cy, card.right - px(24), cy + px(42)},
+                       px(15), FW_NORMAL, RGB(203, 213, 225), DT_CENTER | DT_WORDBREAK);
+              cy += px(36);
+            }
+            if (self->fallback_text_.show_timer) {
+              const int tw = px(250);
+              RECT chip{cx - tw / 2, cy, cx + tw / 2, cy + px(34)};
+              draw_rounded(target_dc, chip, px(34), RGB(30, 41, 59), RGB(59, 130, 246), px(1));
+              draw_txt(target_dc, L"Tiempo conectado  " + clock_w, chip, px(15), FW_SEMIBOLD,
+                       RGB(147, 197, 253), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+              cy += px(46);
+            }
+            if (self->allow_local_unlock_) {
+              draw_shortcut(cy, cw - px(48), RGB(30, 41, 59), RGB(100, 116, 139), RGB(15, 23, 42), RGB(148, 163, 184));
+            }
+            draw_pill(L"Sesión cifrada E2E", RGB(15, 23, 42), RGB(59, 130, 246), RGB(96, 165, 250));
+          } else if (theme == 2) {
+            const int bar_h = px(54);
+            fill_solid(target_dc, {rc.left, rc.top, rc.right, rc.top + bar_h}, RGB(28, 22, 14));
+            fill_solid(target_dc, {rc.left, rc.top + bar_h - px(2), rc.right, rc.top + bar_h}, RGB(245, 158, 11));
+            RECT lr{rc.left + margin, rc.top, rc.right - margin, rc.top + bar_h};
+            draw_txt(target_dc, L"SOPORTE TÉCNICO EN PROGRESO  ·  TOROBYTE REMOTO", lr,
+                     px(14), FW_BOLD, RGB(251, 191, 36), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (self->fallback_text_.show_timer) {
+              draw_txt(target_dc, L"Tiempo conectado  " + clock_w, lr,
+                       px(16), FW_BOLD, RGB(255, 255, 255), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            }
+            const int mid_y = rc.top + static_cast<int>(h * 0.45);
+            draw_shield(target_dc, cx, mid_y - px(74), px(72), RGB(217, 119, 6), RGB(253, 230, 138));
+            if (self->fallback_text_.show_text) {
+              draw_txt(target_dc, headline, {rc.left + margin, mid_y - px(20), rc.right - margin, mid_y + px(28)},
+                       px(36), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+            }
+            if (self->fallback_text_.show_text || has_tech) {
+              draw_txt(target_dc, subtitle, {rc.left + margin, mid_y + px(30), rc.right - margin, mid_y + px(70)},
+                       px(17), FW_MEDIUM, RGB(254, 243, 199), DT_CENTER | DT_WORDBREAK);
+            }
+            if (self->allow_local_unlock_) {
+              draw_shortcut(mid_y + px(82), (std::min)(w - margin * 2, px(510)),
+                            RGB(28, 22, 14), RGB(245, 158, 11), RGB(18, 14, 10), RGB(251, 191, 36));
+            }
+            draw_pill(L"Sesión protegida", RGB(28, 22, 14), RGB(245, 158, 11), RGB(251, 191, 36));
+          } else {
+            if (self->fallback_text_.show_timer) {
+              const int pw = px(236), ph = px(70);
+              RECT pill{rc.right - margin - pw, rc.top + margin, rc.right - margin, rc.top + margin + ph};
+              draw_rounded(target_dc, pill, px(20), RGB(8, 20, 44), RGB(56, 189, 248), px(2));
+              HPEN cp = CreatePen(PS_SOLID, px(2), RGB(125, 211, 252));
+              HGDIOBJ op = SelectObject(target_dc, cp);
+              HGDIOBJ ob = SelectObject(target_dc, GetStockObject(NULL_BRUSH));
+              const int icx = pill.left + px(32), icy = pill.top + ph / 2, ir = px(13);
+              Ellipse(target_dc, icx - ir, icy - ir, icx + ir, icy + ir);
+              MoveToEx(target_dc, icx, icy - px(7), nullptr);
+              LineTo(target_dc, icx, icy);
+              LineTo(target_dc, icx + px(5), icy + px(3));
+              if (op) SelectObject(target_dc, op);
+              if (ob) SelectObject(target_dc, ob);
+              DeleteObject(cp);
+              draw_txt(target_dc, L"Tiempo conectado", {pill.left + px(58), pill.top + px(11), pill.right - px(14), pill.top + px(29)},
+                       px(12), FW_MEDIUM, RGB(186, 230, 253), DT_LEFT | DT_SINGLELINE);
+              draw_txt(target_dc, clock_w, {pill.left + px(58), pill.top + px(28), pill.right - px(14), pill.bottom - px(8)},
+                       px(25), FW_BOLD, RGB(255, 255, 255), DT_LEFT | DT_SINGLELINE);
+            }
+            const int mid_y = rc.top + static_cast<int>(h * 0.45);
+            draw_shield(target_dc, cx, mid_y - px(76), px(74), RGB(14, 165, 233), RGB(186, 230, 253));
+            if (self->fallback_text_.show_text) {
+              draw_txt(target_dc, headline, {rc.left + margin, mid_y - px(20), rc.right - margin, mid_y + px(30)},
+                       px(38), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+            }
+            if (self->fallback_text_.show_text || has_tech) {
+              draw_txt(target_dc, subtitle, {rc.left + margin, mid_y + px(32), rc.right - margin, mid_y + px(72)},
+                       px(17), FW_MEDIUM, RGB(226, 232, 240), DT_CENTER | DT_WORDBREAK);
+            }
+            if (self->allow_local_unlock_) {
+              draw_shortcut(mid_y + px(84), (std::min)(w - margin * 2, px(510)),
+                            RGB(7, 23, 52), RGB(56, 189, 248), RGB(10, 28, 62), RGB(125, 211, 252));
+            }
+            draw_pill(L"Sesión segura", RGB(6, 28, 36), RGB(16, 185, 129), RGB(52, 211, 153));
           }
         }
         if (target_dc != screen_dc) {

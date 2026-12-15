@@ -2986,6 +2986,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       const auto& u = ui_->account_session->user;
       tech_name = u.display_name.empty() ? u.username : u.display_name;
     }
+    if (tech_name.empty()) {
+      const char* env_u = std::getenv("USER");
+      if (!env_u || !*env_u) env_u = std::getenv("USERNAME");
+      if (env_u && *env_u) tech_name = env_u;
+    }
     nlohmann::json cfg_msg = {
         {"type", "torobyte_privacy_config"},
         {"show_text", config_center_->IsPrivacyShowText()},
@@ -10044,6 +10049,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (ui_ && ui_->account_session) {
       const auto& u = ui_->account_session->user;
       tech_name = u.display_name.empty() ? u.username : u.display_name;
+    }
+    if (tech_name.empty()) {
+      const char* env_u = std::getenv("USER");
+      if (!env_u || !*env_u) env_u = std::getenv("USERNAME");
+      if (env_u && *env_u) tech_name = env_u;
     }
     SendSessionControlJson(props, {
         {"type", "torobyte_privacy_config"},

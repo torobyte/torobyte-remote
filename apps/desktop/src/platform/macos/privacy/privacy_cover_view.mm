@@ -373,6 +373,8 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
       [titleAttr drawWithRect:NSMakeRect(card.origin.x + 28 * s, cy, card.size.width - 56 * s, 38 * s)
                       options:kTextOptions];
       cy += 38 * s;
+    }
+    if (self.showText || (self.showTechnician && self.technicianName.length > 0)) {
       NSAttributedString* subAttr = MakeAttrText(
           subtitle, 14 * s, NSFontWeightRegular,
           [NSColor colorWithSRGBRed:203.0/255 green:213.0/255 blue:225.0/255 alpha:0.95]);
@@ -455,6 +457,8 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
       NSAttributedString* titleAttr = MakeAttrText(headline, 34 * s, NSFontWeightBold, NSColor.whiteColor);
       [titleAttr drawWithRect:NSMakeRect(margin, centerY - 22 * s, width - margin * 2, 46 * s)
                       options:kTextOptions];
+    }
+    if (self.showText || (self.showTechnician && self.technicianName.length > 0)) {
       NSAttributedString* subAttr = MakeAttrText(
           subtitle, 16 * s, NSFontWeightMedium,
           [NSColor colorWithSRGBRed:254.0/255 green:243.0/255 blue:199.0/255 alpha:0.92]);
@@ -530,16 +534,18 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
                       [NSColor colorWithSRGBRed:186.0/255 green:230.0/255 blue:253.0/255 alpha:0.95]);
 
   // Center headline & subtitle
-  if (self.showText) {
+  if (self.showText || (self.showTechnician && self.technicianName.length > 0)) {
     [NSGraphicsContext saveGraphicsState];
     NSShadow* ts = [[NSShadow alloc] init];
     ts.shadowColor = [NSColor colorWithSRGBRed:0 green:0 blue:0 alpha:0.75];
     ts.shadowBlurRadius = 10 * s;
     ts.shadowOffset = NSMakeSize(0, -2 * s);
     [ts set];
-    NSAttributedString* titleAttr = MakeAttrText(headline, 36 * s, NSFontWeightBold, NSColor.whiteColor);
-    [titleAttr drawWithRect:NSMakeRect(margin, centerY - 22 * s, width - margin * 2, 48 * s)
-                    options:kTextOptions];
+    if (self.showText) {
+      NSAttributedString* titleAttr = MakeAttrText(headline, 36 * s, NSFontWeightBold, NSColor.whiteColor);
+      [titleAttr drawWithRect:NSMakeRect(margin, centerY - 22 * s, width - margin * 2, 48 * s)
+                      options:kTextOptions];
+    }
     NSAttributedString* subAttr = MakeAttrText(
         subtitle, 16 * s, NSFontWeightMedium,
         [NSColor colorWithSRGBRed:226.0/255 green:232.0/255 blue:240.0/255 alpha:0.95]);
