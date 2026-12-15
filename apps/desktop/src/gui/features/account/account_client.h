@@ -325,6 +325,9 @@ void SaveSrLink(const std::string& cache_dir, const SoporteRapidoRuntimeConfig& 
 bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
                                      const std::string& slug,
                                      SoporteRapidoRuntimeConfig* out);
+bool FetchSoporteRapidoPublicProfileByCode(const std::string& host, int port,
+                                           const std::string& code,
+                                           SoporteRapidoRuntimeConfig* out);
 bool CheckinSoporteRapido(const std::string& host, int port,
                           const std::string& token,
                           const std::string& device_id,

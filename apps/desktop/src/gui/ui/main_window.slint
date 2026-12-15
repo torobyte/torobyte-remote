@@ -1219,6 +1219,9 @@ export component MainWindow inherits Window {
     in-out property <bool> lock-on-disconnect-enabled: false;
     in-out property <bool> exit-lock-enabled: false;
     in-out property <string> exit-lock-draft: "";
+    in-out property <string> exit-lock-confirm-draft: "";
+    in-out property <bool> exit-lock-visible: false;
+    in-out property <bool> new-password-visible: false;
     in-out property <string> exit-lock-status: "";
     in-out property <bool> exit-lock-prompt-open: false;
     in-out property <string> exit-lock-prompt-input: "";
@@ -3155,7 +3158,7 @@ export component MainWindow inherits Window {
                                             spacing: 8px; height: 32px;
                                             RoundedLineEdit {
                                                 horizontal-stretch: 1; height: 30px;
-                                                input-type: password;
+                                                input-type: root.exit-lock-visible ? InputType.text : InputType.password;
                                                 surrounding-background: WorkbenchStyle.canvas;
                                                 normal-outline-color: UiSurface.edge;
                                                 placeholder-text: root.exit-lock-enabled
@@ -3164,16 +3167,41 @@ export component MainWindow inherits Window {
                                                 text <=> root.exit-lock-draft;
                                             }
                                             SettingsButton {
+                                                width: 40px; height: 30px;
+                                                text: root.exit-lock-visible ? "🙈" : "👁";
+                                                clicked => { root.exit-lock-visible = !root.exit-lock-visible; }
+                                            }
+                                            if root.exit-lock-enabled: SettingsButton {
                                                 width: 160px; height: 30px;
-                                                primary: !root.exit-lock-enabled;
-                                                text: root.exit-lock-enabled
-                                                    ? (root.is-english ? "Disable protection" : "Desactivar protección")
-                                                    : (root.is-english ? "Enable protection" : "Activar protección");
+                                                primary: false;
+                                                text: root.is-english ? "Disable protection" : "Desactivar protección";
                                                 clicked => {
-                                                    if root.exit-lock-enabled {
-                                                        root.disable-exit-lock(root.exit-lock-draft);
+                                                    root.disable-exit-lock(root.exit-lock-draft);
+                                                }
+                                            }
+                                        }
+                                        if !root.exit-lock-enabled: HorizontalLayout {
+                                            spacing: 8px; height: 32px;
+                                            RoundedLineEdit {
+                                                horizontal-stretch: 1; height: 30px;
+                                                input-type: root.exit-lock-visible ? InputType.text : InputType.password;
+                                                surrounding-background: WorkbenchStyle.canvas;
+                                                normal-outline-color: UiSurface.edge;
+                                                placeholder-text: root.is-english ? "Confirm exit password..." : "Confirmar contraseña de cierre...";
+                                                text <=> root.exit-lock-confirm-draft;
+                                            }
+                                            SettingsButton {
+                                                width: 160px; height: 30px;
+                                                primary: true;
+                                                text: root.is-english ? "Enable protection" : "Activar protección";
+                                                clicked => {
+                                                    if root.exit-lock-draft == "" || root.exit-lock-draft != root.exit-lock-confirm-draft {
+                                                        root.exit-lock-status = root.is-english
+                                                            ? "Passwords do not match. Please confirm the same password."
+                                                            : "Las contraseñas no coinciden. Confirma exactamente la misma clave.";
                                                     } else {
                                                         root.set-exit-lock-password(root.exit-lock-draft);
+                                                        root.exit-lock-confirm-draft = "";
                                                     }
                                                 }
                                             }
@@ -4560,11 +4588,25 @@ export component MainWindow inherits Window {
                     color: WorkbenchStyle.muted-text;
                     font-size: 12px; wrap: word-wrap;
                 }
-                PasswordInput {
-                    width: parent.width - 48px; height: 38px; text-size: 16px;
-                    text <=> root.new-password-input;
-                    max-length: 32;
-                    error: root.reset-password-invalid;
+                HorizontalLayout {
+                    width: parent.width - 48px;
+                    height: 38px;
+                    spacing: 8px;
+                    RoundedLineEdit {
+                        horizontal-stretch: 1;
+                        height: 38px;
+                        input-type: root.new-password-visible ? InputType.text : InputType.password;
+                        surrounding-background: UiSurface.surface;
+                        normal-outline-color: root.reset-password-invalid ? #b42318 : UiSurface.edge;
+                        placeholder-text: root.is-english ? "Enter personal password..." : "Ingresa contraseña personal...";
+                        text <=> root.new-password-input;
+                    }
+                    SettingsButton {
+                        width: 42px;
+                        height: 38px;
+                        text: root.new-password-visible ? "🙈" : "👁";
+                        clicked => { root.new-password-visible = !root.new-password-visible; }
+                    }
                 }
                 if root.reset-password-invalid: Text {
                     text: root.lan-mode
@@ -4586,6 +4628,7 @@ export component MainWindow inherits Window {
                                 : (root.new-password-input != "" && root.set-personal-password(root.new-password-input));
                             if (ok) {
                                 root.new-password-input = "";
+                                root.new-password-visible = false;
                                 root.reset-password-invalid = false;
                                 root.reset-password-open = false;
                             } else { root.reset-password-invalid = true; }
@@ -4603,7 +4646,7 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                    SecondaryButton { text: UiStrings.cancel; height: 34px; horizontal-stretch: 1; clicked => { root.new-password-input = ""; root.reset-password-invalid = false; root.reset-password-open = false; } }
+                    SecondaryButton { text: UiStrings.cancel; height: 34px; horizontal-stretch: 1; clicked => { root.new-password-input = ""; root.new-password-visible = false; root.reset-password-invalid = false; root.reset-password-open = false; } }
                 }
             }
         }

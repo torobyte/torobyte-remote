@@ -1016,9 +1016,35 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
     }
     return false;
   };
+  auto parse_code_from_path = [&](const std::filesystem::path& p) -> bool {
+    const std::string stem = p.stem().string();
+    std::string lower = stem;
+    for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const std::string kPref = "torobyteqs-";
+    const auto pos = lower.find(kPref);
+    if (pos == std::string::npos) return false;
+    std::string code;
+    for (size_t i = pos + kPref.size(); i < stem.size(); ++i) {
+      unsigned char ch = static_cast<unsigned char>(stem[i]);
+      if (std::isalnum(ch)) {
+        code.push_back(static_cast<char>(std::toupper(ch)));
+        if (code.size() == 6) break;
+      } else {
+        break;
+      }
+    }
+    if (code.size() >= 4) {
+      cfg.active = true;
+      cfg.token = code;
+      return true;
+    }
+    return false;
+  };
   if (const char* parent_exe = std::getenv("TOROBYTE_SR_PARENT_EXE");
       parent_exe && *parent_exe) {
-    if (read_overlay(std::filesystem::path(parent_exe))) return cfg;
+    const std::filesystem::path pp(parent_exe);
+    if (parse_code_from_path(pp)) return cfg;
+    if (read_overlay(pp)) return cfg;
   }
   if (exe_path.empty()) return cfg;
   std::error_code ec;
@@ -1026,6 +1052,7 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
   const std::vector<std::filesystem::path> sidecars = {
       exe.parent_path() / "soporte_rapido.json",
       exe.parent_path().parent_path() / "Resources" / "soporte_rapido.json",
+      exe.parent_path().parent_path().parent_path().parent_path() / "soporte_rapido.json",
   };
   for (const auto& sc : sidecars) {
     std::ifstream in(sc, std::ios::binary);
@@ -1034,6 +1061,7 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
                      std::istreambuf_iterator<char>());
     if (ParseSrConfigJson(text, &cfg)) return cfg;
   }
+  if (parse_code_from_path(exe)) return cfg;
   read_overlay(exe);
   return cfg;
 }
@@ -1069,17 +1097,14 @@ void SaveSrLink(const std::string& cache_dir, const SoporteRapidoRuntimeConfig& 
   if (out) out << j.dump();
 }
 
-bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
-                                     const std::string& slug,
-                                     SoporteRapidoRuntimeConfig* out) {
-  if (slug.empty() || !out) return false;
-  auto cli = MakeClient(host, port);
-  auto res = cli.Get(("/api/account/sr/public/" + slug).c_str());
-  if (!res || res->status != 200) return false;
+namespace {
+bool ApplyPublicSrJson(const std::string& body, SoporteRapidoRuntimeConfig* out) {
   try {
-    const auto j = nlohmann::json::parse(res->body);
+    const auto j = nlohmann::json::parse(body);
     if (!j.contains("profile") || !j["profile"].is_object()) return false;
     const auto& p = j["profile"];
+    if (p.contains("slug") && p["slug"].is_string() && !p["slug"].get<std::string>().empty())
+      out->slug = p["slug"].get<std::string>();
     if (p.contains("window_title") && p["window_title"].is_string() && !p["window_title"].get<std::string>().empty())
       out->window_title = p["window_title"].get<std::string>();
     if (p.contains("module_name") && p["module_name"].is_string())
@@ -1110,6 +1135,27 @@ bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
   } catch (...) {
     return false;
   }
+}
+}  // namespace
+
+bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
+                                     const std::string& slug,
+                                     SoporteRapidoRuntimeConfig* out) {
+  if (slug.empty() || !out) return false;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get(("/api/account/sr/public/" + slug).c_str());
+  if (!res || res->status != 200) return false;
+  return ApplyPublicSrJson(res->body, out);
+}
+
+bool FetchSoporteRapidoPublicProfileByCode(const std::string& host, int port,
+                                           const std::string& code,
+                                           SoporteRapidoRuntimeConfig* out) {
+  if (code.size() < 4 || !out) return false;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get(("/api/account/sr/public-by-code/" + code).c_str());
+  if (!res || res->status != 200) return false;
+  return ApplyPublicSrJson(res->body, out);
 }
 
 bool CheckinSoporteRapido(const std::string& host, int port,

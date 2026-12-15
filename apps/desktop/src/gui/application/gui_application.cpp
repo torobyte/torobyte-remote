@@ -12008,17 +12008,20 @@ void GuiApplication::InitAccountSession() {
           ui_->main->set_sr_link_modal_open(true);
         }
       }
-      if (!sr_slug.empty()) {
+      if (!sr_slug.empty() || sr_tok.size() >= 4) {
         const auto [host, port] = ActiveAccountServer();
         const auto logo_dst = std::filesystem::path(cache_path_) / "qs_logo.png";
         auto alive = ui_ ? ui_->account_alive : nullptr;
-        std::thread([this, host, port, sr_slug, logo_dst, alive]() {
+        std::thread([this, host, port, sr_slug, sr_tok, logo_dst, alive]() {
           account::SoporteRapidoRuntimeConfig live;
           {
             std::lock_guard lock(sr_mutex_);
             live = sr_config_;
           }
-          if (account::FetchSoporteRapidoPublicProfile(host, port, sr_slug, &live)) {
+          const bool fetched = !sr_slug.empty()
+              ? account::FetchSoporteRapidoPublicProfile(host, port, sr_slug, &live)
+              : account::FetchSoporteRapidoPublicProfileByCode(host, port, sr_tok, &live);
+          if (fetched) {
             std::string saved_logo;
             const std::string& lu = live.logo_url;
             const auto comma = lu.find(";base64,");

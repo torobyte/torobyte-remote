@@ -375,7 +375,7 @@ int main(int argc, char* argv[]) {
       setenv("TOROBYTE_SR_PARENT_EXE", pval.c_str(), 1);
 #endif
     }
-    if (token.size() >= 16) {
+    if (token.size() >= 4) {
       const std::string val(token);
 #ifdef _WIN32
       _putenv_s("TOROBYTE_SR_TOKEN", val.c_str());
