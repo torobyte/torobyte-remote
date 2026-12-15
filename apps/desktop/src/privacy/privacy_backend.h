@@ -13,16 +13,19 @@
 namespace crossdesk {
 
 struct PrivacyScreenText {
-  std::string unlock_hint = "To turn off the privacy screen, press";
-  std::string locked_hint = "Privacy screen is on. Local unlocking is disabled.";
+  std::string unlock_hint = "Para desactivar la pantalla de privacidad, presione";
+  std::string locked_hint = "El desbloqueo local está desactivado.";
   bool allow_local_unlock = true;
   bool black_screen = false;
   bool display_off = false;  // Selected when starting privacy; held until recovery.
-  std::string custom_text = "Soporte técnico en curso — Torobyte";
+  std::string custom_text = "Modo de privacidad activo";
   std::string custom_image_path;
   bool show_text = true;
   bool show_image = true;
   bool show_timer = true;
+  int theme = 0;  // 0 = Cyber Neon (Torobyte), 1 = Corporate Glass, 2 = Executive Amber
+  bool show_technician = true;
+  std::string technician_name;
 };
 
 struct PrivacyCapabilities {

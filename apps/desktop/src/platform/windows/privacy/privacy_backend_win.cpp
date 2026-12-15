@@ -161,6 +161,8 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       for (char& c : txt) { if (c == '\r' || c == '\n') c = ' '; }
       std::string img = text.custom_image_path;
       for (char& c : img) { if (c == '\r' || c == '\n') c = ' '; }
+      std::string tech = text.technician_name;
+      for (char& c : tech) { if (c == '\r' || c == '\n') c = ' '; }
       const auto tmp = dir / "privacy_cover.tmp";
       const auto dst = dir / "privacy_cover.txt";
       {
@@ -170,7 +172,10 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
               << img << "\n"
               << (text.show_text ? "1" : "0") << "\n"
               << (text.show_image ? "1" : "0") << "\n"
-              << (text.show_timer ? "1" : "0") << "\n";
+              << (text.show_timer ? "1" : "0") << "\n"
+              << text.theme << "\n"
+              << (text.show_technician ? "1" : "0") << "\n"
+              << tech << "\n";
           out.flush();
         }
       }

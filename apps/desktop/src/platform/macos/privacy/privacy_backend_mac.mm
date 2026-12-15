@@ -138,7 +138,9 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
         text.allow_local_unlock, text.black_screen,
         [NSString stringWithUTF8String:text.custom_text.c_str()],
         [NSString stringWithUTF8String:text.custom_image_path.c_str()],
-        text.show_text, text.show_image, text.show_timer);
+        text.show_text, text.show_image, text.show_timer,
+        text.theme, text.show_technician,
+        [NSString stringWithUTF8String:text.technician_name.c_str()]);
     // Cover high-level input method panels while keeping the system cursor plane above us.
     // Keep sharingType = NSWindowSharingReadOnly (from MakePanel) so ScreenCaptureKit
     // can enumerate and exclude the cover window on both Intel and Apple Silicon Macs.
@@ -335,7 +337,9 @@ class MacPrivacyBackend final : public PrivacyBackend {
             text.allow_local_unlock, text.black_screen,
             [NSString stringWithUTF8String:text.custom_text.c_str()],
             [NSString stringWithUTF8String:text.custom_image_path.c_str()],
-            text.show_text, text.show_image, text.show_timer);
+            text.show_text, text.show_image, text.show_timer,
+            text.theme, text.show_technician,
+            [NSString stringWithUTF8String:text.technician_name.c_str()]);
       }
     });
   }

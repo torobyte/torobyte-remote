@@ -1177,11 +1177,13 @@ export component MainWindow inherits Window {
     in property <[string]> privacy-mode-options;
     in property <[bool]> privacy-modes-enabled;
     in-out property <int> privacy-mode-index: 0;
-    in-out property <string> privacy-custom-text: "Soporte técnico en curso — Torobyte";
+    in-out property <int> privacy-theme-index: 0;
+    in-out property <string> privacy-custom-text: "Modo de privacidad activo";
     in property <string> privacy-custom-image-name: "";
     in-out property <bool> privacy-show-text: true;
     in-out property <bool> privacy-show-image: true;
     in-out property <bool> privacy-show-timer: true;
+    in-out property <bool> privacy-show-technician: true;
     in-out property <bool> notify-device-status-enabled: false;
     changed notify-device-status-enabled => { root.set-notify-device-status(root.notify-device-status-enabled); }
     callback save-privacy-custom-text(string);
@@ -2547,111 +2549,9 @@ export component MainWindow inherits Window {
                             // === SECTION 1: CAMERA & AUDIO ===
                             if root.settings-section == 1: SettingsGroup {
                                 title: root.is-english ? "Privacy Screen" : "Pantalla de privacidad";
-                                // ── Professional Privacy Screen Card with Live Preview ──
-                                Rectangle {
-                                    height: 204px;
-                                    border-radius: 12px;
-                                    background: UiSurface.dark-mode ? #0b1324 : #f1f5f9;
-                                    border-width: 1px;
-                                    border-color: UiSurface.dark-mode ? #1e293b : #cbd5e1;
-                                    VerticalLayout {
-                                        padding: 12px;
-                                        spacing: 8px;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: root.is-english ? "Privacy Screen Live Preview" : "Vista previa en vivo — Pantalla de privacidad";
-                                                font-size: 12px; font-weight: 700;
-                                                color: UiSurface.dark-mode ? #e2e8f0 : #0f172a;
-                                                vertical-alignment: center;
-                                            }
-                                            Rectangle { horizontal-stretch: 1; }
-                                            Rectangle {
-                                                height: 20px; border-radius: 10px;
-                                                background: root.privacy-on-connect-enabled ? #16a34a : (UiSurface.dark-mode ? #334155 : #cbd5e1);
-                                                HorizontalLayout {
-                                                    padding-left: 8px; padding-right: 8px;
-                                                    Text {
-                                                        text: root.privacy-on-connect-enabled
-                                                            ? (root.is-english ? "Auto ON" : "Auto al conectar")
-                                                            : (root.is-english ? "Manual" : "Activación manual");
-                                                        font-size: 10px; font-weight: 600;
-                                                        color: root.privacy-on-connect-enabled ? #ffffff : (UiSurface.dark-mode ? #cbd5e1 : #334155);
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Rectangle {
-                                            vertical-stretch: 1;
-                                            border-radius: 8px;
-                                            clip: true;
-                                            background: root.privacy-mode-index == 1 ? #000000
-                                                : (root.privacy-show-image && root.privacy-custom-image-name != "" ? #10203a : #070d1a);
-                                            border-width: 1px;
-                                            border-color: #1e3a5f;
-                                            if root.privacy-mode-index != 1 && root.privacy-show-image && root.privacy-custom-image-name != "": Rectangle {
-                                                x: 10px; y: 10px;
-                                                height: 20px; border-radius: 6px;
-                                                background: #1e3a5f;
-                                                HorizontalLayout {
-                                                    padding-left: 8px; padding-right: 8px;
-                                                    Text {
-                                                        text: "🖼 " + root.privacy-custom-image-name;
-                                                        font-size: 10px; color: #bae6fd; vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
-                                            if root.privacy-mode-index != 1 && root.privacy-show-timer: Rectangle {
-                                                x: parent.width - self.width - 10px; y: 10px;
-                                                height: 22px; border-radius: 6px;
-                                                background: #0f172a;
-                                                border-width: 1px; border-color: #38bdf8;
-                                                HorizontalLayout {
-                                                    padding-left: 8px; padding-right: 8px;
-                                                    Text {
-                                                        text: "Tiempo conectado: 00:12:34";
-                                                        font-size: 10px; font-weight: 600; color: #e0f2fe; vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
-                                            if root.privacy-mode-index != 1 && root.privacy-show-text: VerticalLayout {
-                                                y: (parent.height - self.preferred-height) / 2;
-                                                width: parent.width;
-                                                spacing: 3px;
-                                                Text {
-                                                    text: root.privacy-custom-text != "" ? root.privacy-custom-text : "Soporte técnico en curso — Torobyte";
-                                                    font-size: 13.5px; font-weight: 700; color: #ffffff;
-                                                    horizontal-alignment: center; overflow: elide;
-                                                }
-                                                Text {
-                                                    text: "Sesión remota protegida · Pantalla oculta por privacidad";
-                                                    font-size: 10px; color: #94a3b8;
-                                                    horizontal-alignment: center;
-                                                }
-                                            }
-                                            if root.privacy-mode-index == 1: Text {
-                                                text: root.is-english ? "Solid black screen" : "Pantalla negra sólida";
-                                                font-size: 12px; color: #64748b;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
-                                            if root.privacy-mode-index != 1 && root.privacy-local-unlock-allowed: Rectangle {
-                                                x: (parent.width - self.width) / 2;
-                                                y: parent.height - 26px;
-                                                height: 18px; border-radius: 4px;
-                                                background: #111827;
-                                                border-width: 1px; border-color: #374151;
-                                                HorizontalLayout {
-                                                    padding-left: 8px; padding-right: 8px;
-                                                    Text {
-                                                        text: "Desbloquear: Ctrl + Alt + Shift + F12";
-                                                        font-size: 9.5px; color: #cbd5e1; vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                subtitle: root.is-english
+                                    ? "Synced in real time with your technician account and active remote sessions."
+                                    : "Sincronizado en tiempo real con tu cuenta técnica y sesiones remotas activas.";
                                 SettingsToggleRow {
                                     label: root.is-english ? "Enable privacy screen automatically on connect" : "Activar pantalla de privacidad al conectar";
                                     divider: true;
@@ -2666,6 +2566,20 @@ export component MainWindow inherits Window {
                                         model: root.privacy-mode-options;
                                         enabled-options: root.privacy-modes-enabled;
                                         current-index <=> root.privacy-mode-index;
+                                        selected => { root.apply-privacy-settings(); }
+                                    }
+                                }
+                                SettingsRow {
+                                    label: root.is-english ? "Visual design theme" : "Diseño de pantalla de privacidad";
+                                    divider: true; label-reserve: 260px;
+                                    SettingsSelect {
+                                        x: parent.width - 244px; y: (parent.height - self.height) / 2; width: 230px;
+                                        model: [
+                                            "Cyber Neón (Torobyte)",
+                                            "Corporativo Minimalista",
+                                            "Alerta Ejecutiva Ámbar"
+                                        ];
+                                        current-index <=> root.privacy-theme-index;
                                         selected => { root.apply-privacy-settings(); }
                                     }
                                 }
@@ -2724,6 +2638,12 @@ export component MainWindow inherits Window {
                                             clicked => { root.clear-privacy-custom-image(); }
                                         }
                                     }
+                                }
+                                SettingsToggleRow {
+                                    label: root.is-english ? "Show technician name on privacy screen" : "Mostrar nombre del técnico en pantalla";
+                                    divider: true;
+                                    checked <=> root.privacy-show-technician;
+                                    clicked => { root.apply-privacy-settings(); }
                                 }
                                 SettingsToggleRow {
                                     label: root.is-english ? "Show elapsed session timer" : "Mostrar contador de tiempo conectado";

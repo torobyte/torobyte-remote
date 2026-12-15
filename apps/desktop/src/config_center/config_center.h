@@ -181,6 +181,12 @@ class ConfigCenter {
   int SetPrivacyShowImage(bool enabled);
   bool IsPrivacyShowTimer() const { return privacy_show_timer_.load(); }
   int SetPrivacyShowTimer(bool enabled);
+  int GetPrivacyTheme() const { return privacy_theme_.load(); }
+  int SetPrivacyTheme(int theme);
+  bool IsPrivacyShowTechnician() const { return privacy_show_technician_.load(); }
+  int SetPrivacyShowTechnician(bool enabled);
+  std::string GetPrivacyTechnicianName() const;
+  void SetPrivacyTechnicianName(const std::string& name);
   bool IsNotifyDeviceStatus() const { return notify_device_status_.load(); }
   int SetNotifyDeviceStatus(bool enabled);
 #if defined(_WIN32) || defined(__APPLE__)
@@ -271,6 +277,9 @@ class ConfigCenter {
   std::atomic<bool> privacy_show_text_{true};
   std::atomic<bool> privacy_show_image_{true};
   std::atomic<bool> privacy_show_timer_{true};
+  std::atomic<int> privacy_theme_{0};
+  std::atomic<bool> privacy_show_technician_{true};
+  std::string privacy_technician_name_;
 #if defined(_WIN32) || defined(__APPLE__)
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #endif

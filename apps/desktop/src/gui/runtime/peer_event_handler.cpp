@@ -155,7 +155,7 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
   if (runtime->unattended_host_ && runtime->local_host_ &&
       (type == "presence" || type == "presence_update" ||
        type == "announcements" || type == "announcements_changed" ||
-       type == "access_request" || type == "access_response"))
+       type == "access_request" || type == "access_request_cancel" || type == "access_response"))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
   if (type == "join_delivery") {
@@ -232,6 +232,20 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
       }
       if (runtime->on_urgent_ui_wakeup_) runtime->on_urgent_ui_wakeup_();
     }
+  } else if (type == "access_request_cancel") {
+    const std::string from_id = j.value("from_id", std::string{});
+    const std::string request_id = j.value("request_id", std::string{});
+    bool cleared = false;
+    {
+      std::lock_guard<std::mutex> lock(runtime->access_request_mutex_);
+      if (runtime->incoming_access_request_.active &&
+          ((!request_id.empty() && runtime->incoming_access_request_.request_id == request_id) ||
+           (!from_id.empty() && runtime->incoming_access_request_.from_id == from_id))) {
+        runtime->incoming_access_request_ = {};
+        cleared = true;
+      }
+    }
+    if (cleared && runtime->on_urgent_ui_wakeup_) runtime->on_urgent_ui_wakeup_();
   } else if (type == "access_response") {
     const std::string request_id = j.value("request_id", std::string{});
     if (!request_id.empty()) {

@@ -344,6 +344,8 @@ int ConfigCenter::Load(LoadMode mode) {
   privacy_show_text_.store(ini_->GetBoolValue(section_, "privacy_show_text", true));
   privacy_show_image_.store(ini_->GetBoolValue(section_, "privacy_show_image", true));
   privacy_show_timer_.store(ini_->GetBoolValue(section_, "privacy_show_timer", true));
+  privacy_theme_.store(static_cast<int>(ini_->GetLongValue(section_, "privacy_theme", 0)));
+  privacy_show_technician_.store(ini_->GetBoolValue(section_, "privacy_show_technician", true));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
   {
@@ -1204,6 +1206,30 @@ int ConfigCenter::SetPrivacyShowTimer(bool enabled) {
   MirrorPrivacyCoverConfigFile(txt, img, privacy_show_text_.load(),
                                privacy_show_image_.load(), enabled);
   return 0;
+}
+
+int ConfigCenter::SetPrivacyTheme(int theme) {
+  if (theme < 0 || theme > 2) theme = 0;
+  if (StoreValues({{"privacy_theme", std::to_string(theme)}}) != 0) return -1;
+  privacy_theme_.store(theme);
+  return 0;
+}
+
+int ConfigCenter::SetPrivacyShowTechnician(bool enabled) {
+  if (StoreValues({{"privacy_show_technician", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  privacy_show_technician_.store(enabled);
+  return 0;
+}
+
+std::string ConfigCenter::GetPrivacyTechnicianName() const {
+  std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+  return privacy_technician_name_;
+}
+
+void ConfigCenter::SetPrivacyTechnicianName(const std::string& name) {
+  std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
+  privacy_technician_name_ = name;
 }
 
 int ConfigCenter::SetNotifyDeviceStatus(bool enabled) {

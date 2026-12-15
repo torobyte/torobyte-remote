@@ -694,10 +694,13 @@ export component StreamWindow inherits Window {
     in-out property <bool> privacy-show-text: true;
     in-out property <bool> privacy-show-image: true;
     in-out property <bool> privacy-show-timer: true;
+    in-out property <bool> privacy-show-technician: true;
     in-out property <bool> privacy-local-unlock: false;
     in-out property <bool> privacy-black-mode: false;
+    in-out property <int> privacy-theme-index: 0;
     in property <string> privacy-custom-image-name: "";
     callback update-privacy-option(string, bool);
+    callback select-privacy-theme(int);
     callback pick-privacy-image;
     // Numeric values mirror crossdesk::RemoteCursorShape and Slint's MouseCursor.
     in property <bool> use-remote-cursor: true;
@@ -996,7 +999,7 @@ export component StreamWindow inherits Window {
     private property <length> print-menu-y: 6px;
     in-out property <bool> privacy-menu-open: false;
     private property <length> privacy-menu-width: min(306px, video.width - 8px);
-    private property <length> privacy-menu-height: 316px;
+    private property <length> privacy-menu-height: 382px;
     private property <length> privacy-menu-x: min(max(4px, privacy-button.absolute-position.x + privacy-button.width - root.privacy-menu-width), video.width - root.privacy-menu-width - 4px);
     private property <length> privacy-menu-y: 6px;
     in-out property <bool> actions-menu-open: false;
@@ -2587,9 +2590,49 @@ export component StreamWindow inherits Window {
                         }
                     }
 
+                    // 3-Theme Visual Design Selector
+                    HorizontalLayout {
+                        height: 26px; spacing: 4px;
+                        for th[idx] in ["Cyber", "Glass", "Ámbar"]: Rectangle {
+                            horizontal-stretch: 1; border-radius: UiRadius.control;
+                            background: root.privacy-theme-index == idx ? #0ea5e9 : UiSurface.surface-subtle;
+                            border-width: 1px;
+                            border-color: root.privacy-theme-index == idx ? #38bdf8 : UiSurface.edge;
+                            Text {
+                                text: th;
+                                color: root.privacy-theme-index == idx ? white : UiSurface.text-secondary;
+                                font-size: 10.5px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.privacy-theme-index = idx;
+                                    root.select-privacy-theme(idx);
+                                }
+                            }
+                        }
+                    }
+
                     SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
 
                     // Instant real-time toggles
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Show technician name" : "Mostrar nombre del técnico";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        Rectangle {
+                            width: 36px; height: 26px; horizontal-stretch: 0;
+                            ToggleSwitch {
+                                x: 0px; y: (parent.height - self.height) / 2;
+                                checked <=> root.privacy-show-technician;
+                                toggled(v) => { root.update-privacy-option("show_technician", v); }
+                            }
+                        }
+                    }
                     HorizontalLayout {
                         height: 26px; spacing: 8px;
                         Text {

@@ -332,6 +332,12 @@ void PeerEventHandler::OnReceiveDataBuffer(
             runtime->config_center_->SetPrivacyShowImage(msg.value("show_image", true));
           if (msg.contains("show_timer"))
             runtime->config_center_->SetPrivacyShowTimer(msg.value("show_timer", true));
+          if (msg.contains("theme"))
+            runtime->config_center_->SetPrivacyTheme(msg.value("theme", 0));
+          if (msg.contains("show_technician"))
+            runtime->config_center_->SetPrivacyShowTechnician(msg.value("show_technician", true));
+          if (msg.contains("technician_name"))
+            runtime->config_center_->SetPrivacyTechnicianName(msg.value("technician_name", std::string{}));
           if (msg.contains("allow_local_unlock"))
             runtime->config_center_->SetPrivacyLocalUnlock(msg.value("allow_local_unlock", true));
           if (msg.contains("custom_text"))

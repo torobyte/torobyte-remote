@@ -345,26 +345,35 @@ void MacActivateWindow(void *appkit_view) {
   // IPC/Finder/AccessRequest activation bypasses the tray's ShowWindow(),
   // including when MinimizeToTray() previously removed the app from the Dock.
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-  auto activate = ^(NSView *view) {
-    NSWindow *window = [view window];
+  __weak NSView *weak_view = (__bridge NSView *)appkit_view;
+  auto activate = ^{
+    NSView *view = weak_view;
+    NSWindow *window = view ? [view window] : nil;
+    if (!window) {
+      for (NSWindow *w in [NSApp windows]) {
+        if ([w canBecomeMainWindow]) {
+          window = w;
+          break;
+        }
+      }
+    }
     if (!window) return;
+    [window setIgnoresMouseEvents:NO];
     [window setCollectionBehavior:
         ([window collectionBehavior] | NSWindowCollectionBehaviorMoveToActiveSpace)];
     if ([window isMiniaturized]) [window deminiaturize:nil];
     [NSApp unhide:nil];
     [NSApp activateIgnoringOtherApps:YES];
-    [NSApp requestUserAttention:NSCriticalRequest];
     [window makeKeyAndOrderFront:nil];
-    [window orderFrontRegardless];
+    if ([window contentView]) {
+      [window makeFirstResponder:[window contentView]];
+    }
   };
-  NSView *view = (__bridge NSView *)appkit_view;
-  activate(view);
-  // If the window was just restored from the menu bar tray, NSWindow may attach
-  // on the next main-queue pass; re-activate cleanly after 60ms.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_MSEC)),
-                 dispatch_get_main_queue(), ^{
-                   activate(view);
-                 });
+  activate();
+  // Re-activate once after NSApplicationActivationPolicyRegular settles so
+  // WindowServer always hands key/mouse focus back to the restored window.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(80 * NSEC_PER_MSEC)),
+                 dispatch_get_main_queue(), activate);
 }
 
 bool MacTray::MinimizeToTray() { return impl_->MinimizeToTray(); }

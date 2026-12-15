@@ -24,18 +24,22 @@ std::wstring Utf8ToWideLocal(const std::string& s) {
 }
 
 void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
-                            bool& show_text, bool& show_image, bool& show_timer) {
-  out_text = L"Soporte técnico en curso — Torobyte";
+                            bool& show_text, bool& show_image, bool& show_timer,
+                            int& out_theme, bool& show_technician, std::wstring& out_technician) {
+  out_text = L"Modo de privacidad activo";
   out_image.clear();
   show_text = true;
   show_image = true;
   show_timer = true;
+  out_theme = 0;
+  show_technician = true;
+  out_technician.clear();
   std::ifstream in("C:\\ProgramData\\TorobyteRemote\\privacy_cover.txt", std::ios::binary);
   if (!in) return;
   auto clean = [](std::string& s) {
     while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
   };
-  std::string line1, line2, line3, line4, line5;
+  std::string line1, line2, line3, line4, line5, line6, line7, line8;
   if (std::getline(in, line1)) {
     clean(line1);
     if (!line1.empty()) out_text = Utf8ToWideLocal(line1);
@@ -47,6 +51,17 @@ void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
   if (std::getline(in, line3)) { clean(line3); show_text = (line3 != "0"); }
   if (std::getline(in, line4)) { clean(line4); show_image = (line4 != "0"); }
   if (std::getline(in, line5)) { clean(line5); show_timer = (line5 != "0"); }
+  if (std::getline(in, line6)) {
+    clean(line6);
+    if (line6 == "1") out_theme = 1;
+    else if (line6 == "2") out_theme = 2;
+    else out_theme = 0;
+  }
+  if (std::getline(in, line7)) { clean(line7); show_technician = (line7 != "0"); }
+  if (std::getline(in, line8)) {
+    clean(line8);
+    if (!line8.empty()) out_technician = Utf8ToWideLocal(line8);
+  }
 }
 
 void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path) {
@@ -194,166 +209,286 @@ bool Select(HDC dc, HGDIOBJ object) {
 
 }  // namespace
 
+void FillSolidRect(HDC dc, const RECT& r, COLORREF color) {
+  HBRUSH br = CreateSolidBrush(color);
+  if (br) {
+    FillRect(dc, &r, br);
+    DeleteObject(br);
+  }
+}
+
+void DrawRoundedBox(HDC dc, const RECT& r, int radius, COLORREF fill, COLORREF border, int border_w) {
+  HBRUSH br = CreateSolidBrush(fill);
+  HPEN pen = CreatePen(PS_SOLID, (std::max)(1, border_w), border);
+  HGDIOBJ old_b = SelectObject(dc, br);
+  HGDIOBJ old_p = SelectObject(dc, pen);
+  RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+  if (old_b) SelectObject(dc, old_b);
+  if (old_p) SelectObject(dc, old_p);
+  if (br) DeleteObject(br);
+  if (pen) DeleteObject(pen);
+}
+
+void DrawShieldLockWin(HDC dc, int cx, int cy, int s_w, COLORREF fill, COLORREF border) {
+  const int hw = s_w / 2;
+  const int hh = static_cast<int>(s_w * 0.57);
+  POINT pts[6] = {
+      {cx, cy - hh},
+      {cx + hw, cy - hh + static_cast<int>(hh * 0.34)},
+      {cx + hw, cy + static_cast<int>(hh * 0.14)},
+      {cx, cy + hh},
+      {cx - hw, cy + static_cast<int>(hh * 0.14)},
+      {cx - hw, cy - hh + static_cast<int>(hh * 0.34)},
+  };
+  HBRUSH br = CreateSolidBrush(fill);
+  HPEN pen = CreatePen(PS_SOLID, (std::max)(2, s_w / 26), border);
+  HGDIOBJ old_b = SelectObject(dc, br);
+  HGDIOBJ old_p = SelectObject(dc, pen);
+  Polygon(dc, pts, 6);
+  if (old_b) SelectObject(dc, old_b);
+  if (old_p) SelectObject(dc, old_p);
+  DeleteObject(br);
+  DeleteObject(pen);
+
+  // White padlock inside shield
+  const int bw = static_cast<int>(s_w * 0.38);
+  const int bh = static_cast<int>(s_w * 0.28);
+  const int bx = cx - bw / 2;
+  const int by = cy - bh / 4;
+  HPEN shackle_pen = CreatePen(PS_SOLID, (std::max)(2, s_w / 18), RGB(255, 255, 255));
+  HGDIOBJ old_sp = SelectObject(dc, shackle_pen);
+  HGDIOBJ old_nb = SelectObject(dc, GetStockObject(NULL_BRUSH));
+  const int sr = bw / 3;
+  Arc(dc, cx - sr, by - sr, cx + sr, by + sr, cx + sr, by, cx - sr, by);
+  if (old_sp) SelectObject(dc, old_sp);
+  if (old_nb) SelectObject(dc, old_nb);
+  DeleteObject(shackle_pen);
+
+  RECT body_r{bx, by, bx + bw, by + bh};
+  DrawRoundedBox(dc, body_r, (std::max)(4, s_w / 10), RGB(255, 255, 255), RGB(255, 255, 255), 1);
+  RECT hole_r{cx - (std::max)(2, bw / 9), by + bh / 3, cx + (std::max)(2, bw / 9), by + bh / 3 + (std::max)(4, bh / 3)};
+  FillSolidRect(dc, hole_r, fill);
+}
+
+void DrawPrivacyText(HDC dc, const std::wstring& txt, const RECT& r, int px_size,
+                     int weight, COLORREF color, UINT flags) {
+  HFONT f = CreateFontW(-px_size, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                        ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+  if (!f) return;
+  HGDIOBJ old_f = SelectObject(dc, f);
+  SetTextColor(dc, color);
+  RECT rc = r;
+  DrawTextW(dc, txt.c_str(), -1, &rc, flags | DT_NOPREFIX);
+  if (old_f) SelectObject(dc, old_f);
+  DeleteObject(f);
+}
+
 bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
                       const wchar_t* unlock_hint, PrivacyCoverStyle style) {
-  if (!FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))))
-    return false;
+  (void)module;
   const int width = rect.right - rect.left;
   const int height = rect.bottom - rect.top;
   if (width <= 0 || height <= 0) return false;
-  if (style == PrivacyCoverStyle::black) return true;
-  std::wstring custom_text_w, custom_image_w;
-  bool show_text = true, show_image = true, show_timer = true;
-  LoadCustomPrivacyCover(custom_text_w, custom_image_w, show_text, show_image, show_timer);
+  if (style == PrivacyCoverStyle::black) {
+    return FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))) != FALSE;
+  }
+
+  std::wstring custom_text_w, custom_image_w, tech_w;
+  bool show_text = true, show_image = true, show_timer = true, show_tech = true;
+  int theme = 0;
+  LoadCustomPrivacyCover(custom_text_w, custom_image_w, show_text, show_image, show_timer,
+                         theme, show_tech, tech_w);
+
+  const COLORREF bg_col = (theme == 1) ? RGB(15, 23, 42)
+                        : (theme == 2) ? RGB(18, 14, 10)
+                                       : RGB(6, 15, 36);
+  FillSolidRect(dc, rect, bg_col);
   if (show_image && !custom_image_w.empty()) {
     DrawBackgroundImageDynamic(dc, rect, custom_image_w);
   }
-  if (!show_text) {
-    custom_text_w = L" ";
-  }
+
   const bool allow_local_unlock = style == PrivacyCoverStyle::unlock_hint;
-  // Scale with the monitor DPI, shrinking the whole group on small displays.
-  // All coordinates remain in the owning window's physical-pixel context.
-  const double scale = (std::min)({dpi / 96.0, width / 960.0, height / 280.0});
+  const double scale = (std::min)({dpi / 96.0, width / 1280.0, height / 720.0});
   const auto px = [scale](int value) {
     return (std::max)(1, static_cast<int>(value * scale + 0.5));
   };
-  const int margin = px(32);
-  const int text_width = px(420);
-  const int line_gap = px(16);
-  PaintResources resources{dc, SaveDC(dc)};
-  if (!resources.saved || !SetBkMode(dc, TRANSPARENT)) return false;
+  const int saved = SaveDC(dc);
+  if (!saved || !SetBkMode(dc, TRANSPARENT)) {
+    if (saved) RestoreDC(dc, saved);
+    return false;
+  }
 
-  struct Line {
-    const wchar_t* text;
-    int size;
-    int weight;
-    COLORREF color;
-    RECT bounds{};
+  static const ULONGLONG s_started_tick = GetTickCount64();
+  const ULONGLONG now_tick = GetTickCount64();
+  const ULONGLONG elapsed_sec = (now_tick >= s_started_tick) ? (now_tick - s_started_tick) / 1000ULL : 0ULL;
+  wchar_t clock_buf[32]{};
+  swprintf_s(clock_buf, L"%02u:%02u:%02u",
+             static_cast<unsigned>(elapsed_sec / 3600ULL),
+             static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL),
+             static_cast<unsigned>(elapsed_sec % 60ULL));
+  const std::wstring clock_w(clock_buf);
+
+  const std::wstring subtitle_w = (show_tech && !tech_w.empty())
+      ? (L"El equipo está siendo atendido por " + tech_w + L" (técnico autorizado).")
+      : L"El equipo está siendo atendido por un técnico autorizado.";
+  const std::wstring hint_w = (unlock_hint && *unlock_hint)
+      ? std::wstring(unlock_hint)
+      : L"Para desactivar la pantalla de privacidad, presione";
+
+  const int margin = px(28);
+  const int cx = rect.left + width / 2;
+
+  auto draw_shortcut_box = [&](int top_y, int box_w, COLORREF box_bg, COLORREF box_bd,
+                               COLORREF key_bg, COLORREF key_bd) {
+    const int box_h = px(106);
+    RECT box_r{cx - box_w / 2, top_y, cx + box_w / 2, top_y + box_h};
+    DrawRoundedBox(dc, box_r, px(18), box_bg, box_bd, px(2));
+    RECT cap_r{box_r.left + px(14), box_r.top + px(12), box_r.right - px(14), box_r.top + px(38)};
+    DrawPrivacyText(dc, hint_w, cap_r, px(15), FW_MEDIUM, RGB(226, 232, 240), DT_CENTER | DT_SINGLELINE);
+
+    constexpr std::array<const wchar_t*, 4> keys{L"Ctrl", L"Alt", L"Shift", L"F12"};
+    const int key_h = px(40);
+    const int key_w = px(74);
+    const int gap = px(24);
+    const int row_w = key_w * 4 + gap * 3;
+    int kx = cx - row_w / 2;
+    const int ky = box_r.top + px(48);
+    for (size_t i = 0; i < keys.size(); ++i) {
+      RECT kr{kx, ky, kx + key_w, ky + key_h};
+      DrawRoundedBox(dc, kr, px(12), key_bg, key_bd, px(2));
+      DrawPrivacyText(dc, keys[i], kr, px(15), FW_BOLD, RGB(255, 255, 255),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      kx += key_w;
+      if (i + 1 < keys.size()) {
+        RECT pr{kx, ky, kx + gap, ky + key_h};
+        DrawPrivacyText(dc, L"+", pr, px(16), FW_SEMIBOLD, RGB(186, 230, 253),
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        kx += gap;
+      }
+    }
   };
-  std::array<Line, kInstructionLines + 1> lines{{
-      {unlock_hint, 17, FW_NORMAL, RGB(166, 174, 186)},
-      {L"+", 16, FW_SEMIBOLD, RGB(229, 233, 240)},
-      {custom_text_w.c_str(), 28, FW_SEMIBOLD, RGB(255, 255, 255)},
-  }};
-  constexpr UINT flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX;
-  constexpr UINT brand_flags = DT_LEFT | DT_SINGLELINE | DT_NOPREFIX;
-  for (size_t i = 0; i < lines.size(); ++i) {
-    if (i < kInstructionLines && !allow_local_unlock) continue;
-    auto& line = lines[i];
-    resources.fonts[i] =
-        CreateFontW(-px(line.size), 0, 0, 0, line.weight, FALSE, FALSE, FALSE,
-                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    if (!resources.fonts[i] || !Select(dc, resources.fonts[i])) return false;
-    const int max_w = (i == kBrandLine) ? (std::max)(text_width, width - 2 * margin - px(80)) : text_width;
-    line.bounds = {0, 0, max_w, 0};
-    if (!DrawTextW(dc, line.text, -1, &line.bounds,
-                   (i == 0 ? flags : brand_flags) | DT_CALCRECT) ||
-        line.bounds.right > max_w)
-      return false;
-  }
-  // Keep the logo and status text side by side, aligned along their bottom edge.
-  const int logo_size = px(60);
-  const int brand_gap = px(8);
-  const int brand_width = logo_size + brand_gap +
-      static_cast<int>(lines[kBrandLine].bounds.right);
-  const int brand_height = (std::max)(logo_size,
-      static_cast<int>(lines[kBrandLine].bounds.bottom));
-  if (logo_size <= 0 ||
-      brand_height + 2 * margin > height ||
-      brand_width + 2 * margin > width)
-    return false;
-  resources.logo = static_cast<HICON>(LoadImageW(
-      module, L"IDI_CROSSDESK_LOGO", IMAGE_ICON, logo_size, logo_size, 0));
-  if (!resources.logo) return false;
-  const int brand_left = rect.left + margin;
-  // Keep the corner branding fixed when local unlocking is toggled.
-  const int brand_bottom = rect.bottom - margin;
-  if (show_text) {
-    if (!DrawIconEx(dc, brand_left, brand_bottom - logo_size,
-                    resources.logo, logo_size,
-                    logo_size, 0, nullptr, DI_NORMAL))
-      return false;
-    const int brand_text_left = brand_left + logo_size + brand_gap;
-    const auto& brand = lines[kBrandLine];
-    if (!Select(dc, resources.fonts[kBrandLine])) return false;
-    RECT brand_bounds{brand_text_left, brand_bottom - brand.bounds.bottom,
-                      brand_text_left + brand.bounds.right, brand_bottom};
-    SetTextColor(dc, brand.color);
-    if (!DrawTextW(dc, brand.text, -1, &brand_bounds, brand_flags)) return false;
-  }
-  if (show_timer) {
-    static const ULONGLONG s_started_tick = GetTickCount64();
-    const ULONGLONG now_tick = GetTickCount64();
-    const ULONGLONG elapsed_sec = (now_tick >= s_started_tick) ? (now_tick - s_started_tick) / 1000ULL : 0ULL;
-    const unsigned hrs = static_cast<unsigned>(elapsed_sec / 3600ULL);
-    const unsigned mins = static_cast<unsigned>((elapsed_sec % 3600ULL) / 60ULL);
-    const unsigned secs = static_cast<unsigned>(elapsed_sec % 60ULL);
-    wchar_t timer_buf[64]{};
-    swprintf_s(timer_buf, L"Tiempo conectado: %02u:%02u:%02u", hrs, mins, secs);
-    HFONT tfont = CreateFontW(-px(20), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                              ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    if (tfont) {
-      HGDIOBJ old_tf = SelectObject(dc, tfont);
-      SetTextColor(dc, RGB(125, 211, 252));
-      RECT tm_rc{rect.left + margin, rect.top + margin, rect.right - margin, rect.top + margin + px(40)};
-      DrawTextW(dc, timer_buf, -1, &tm_rc, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
-      if (old_tf) SelectObject(dc, old_tf);
-      DeleteObject(tfont);
-    }
-  }
-  if (!allow_local_unlock) return true;
 
-  constexpr std::array<const wchar_t*, 4> keys{L"Ctrl", L"Alt", L"Shift", L"F12"};
-  std::array<int, keys.size()> key_widths{};
-  const int key_gap = px(28);
-  const int key_height = (std::max)(px(44),
-      static_cast<int>(lines[1].bounds.bottom) + 2 * px(10));
-  int row_width = key_gap * static_cast<int>(keys.size() - 1);
-  if (!Select(dc, resources.fonts[1])) return false;
-  for (size_t i = 0; i < keys.size(); ++i) {
-    SIZE extent{};
-    if (!GetTextExtentPoint32W(dc, keys[i], lstrlenW(keys[i]), &extent)) return false;
-    key_widths[i] = (std::max)(px(48), static_cast<int>(extent.cx) + 2 * px(14));
-    row_width += key_widths[i];
-  }
-  const int content_height = static_cast<int>(lines[0].bounds.bottom) + line_gap + key_height;
-  // Center the instructions independently of the footer, leaving room on short displays.
-  const int top = (std::min)(static_cast<int>(rect.top) + (height - content_height) / 2,
-      brand_bottom - brand_height - px(32) - content_height);
-  if (top < rect.top + margin || (std::max)(row_width, text_width) + 2 * margin > width)
-    return false;
-  const int hint_left = rect.left + (width - text_width) / 2;
-  RECT hint_bounds{hint_left, top, hint_left + text_width, top + lines[0].bounds.bottom};
-  if (!Select(dc, resources.fonts[0])) return false;
-  SetTextColor(dc, lines[0].color);
-  if (!DrawTextW(dc, unlock_hint, -1, &hint_bounds, flags)) return false;
+  auto draw_bottom_pill = [&](const std::wstring& lbl, COLORREF bg, COLORREF bd, COLORREF ic) {
+    const int pw = px(208);
+    const int ph = px(46);
+    RECT pr{rect.left + margin, rect.bottom - margin - ph, rect.left + margin + pw, rect.bottom - margin};
+    DrawRoundedBox(dc, pr, ph, bg, bd, px(2));
+    RECT lock_r{pr.left + px(18), pr.top + px(15), pr.left + px(32), pr.bottom - px(13)};
+    DrawRoundedBox(dc, lock_r, px(4), ic, ic, 1);
+    RECT div_r{pr.left + px(44), pr.top + px(11), pr.left + px(45), pr.bottom - px(11)};
+    FillSolidRect(dc, div_r, RGB(90, 120, 130));
+    RECT tx_r{pr.left + px(56), pr.top, pr.right - px(14), pr.bottom};
+    DrawPrivacyText(dc, lbl, tx_r, px(15), FW_SEMIBOLD, RGB(255, 255, 255),
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  };
 
-  resources.key_fill = CreateSolidBrush(RGB(16, 19, 24));
-  resources.key_border = CreatePen(PS_SOLID, px(1), RGB(52, 58, 68));
-  if (!resources.key_fill || !resources.key_border ||
-      !Select(dc, resources.key_fill) || !Select(dc, resources.key_border) ||
-      !Select(dc, resources.fonts[1]))
-    return false;
-  const int key_top = top + static_cast<int>(lines[0].bounds.bottom) + line_gap;
-  int left = rect.left + (width - row_width) / 2;
-  constexpr UINT key_flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
-  for (size_t i = 0; i < keys.size(); ++i) {
-    RECT bounds{left, key_top, left + key_widths[i], key_top + key_height};
-    if (!RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px(16), px(16)))
-      return false;
-    SetTextColor(dc, lines[1].color);
-    if (!DrawTextW(dc, keys[i], -1, &bounds, key_flags)) return false;
-    left += key_widths[i];
-    if (i + 1 < keys.size()) {
-      RECT plus_bounds{left, key_top, left + key_gap, key_top + key_height};
-      SetTextColor(dc, lines[0].color);
-      if (!DrawTextW(dc, L"+", -1, &plus_bounds, key_flags)) return false;
-      left += key_gap;
+  if (theme == 1) {
+    const int card_w = (std::min)(width - margin * 2, px(640));
+    const int card_h = allow_local_unlock ? px(385) : px(275);
+    RECT card{cx - card_w / 2, rect.top + (height - card_h) / 2,
+              cx + card_w / 2, rect.top + (height + card_h) / 2};
+    DrawRoundedBox(dc, card, px(22), RGB(15, 23, 42), RGB(71, 85, 105), px(2));
+    RECT accent{card.left + px(16), card.top + px(2), card.right - px(16), card.top + px(6)};
+    FillSolidRect(dc, accent, RGB(59, 130, 246));
+
+    int cy = card.top + px(52);
+    DrawShieldLockWin(dc, cx, cy, px(58), RGB(37, 99, 235), RGB(147, 197, 253));
+    cy += px(46);
+    if (show_text) {
+      RECT tr{card.left + px(24), cy, card.right - px(24), cy + px(40)};
+      DrawPrivacyText(dc, custom_text_w, tr, px(28), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+      cy += px(38);
+      RECT sr{card.left + px(24), cy, card.right - px(24), cy + px(42)};
+      DrawPrivacyText(dc, subtitle_w, sr, px(15), FW_NORMAL, RGB(203, 213, 225), DT_CENTER | DT_WORDBREAK);
+      cy += px(36);
     }
+    if (show_timer) {
+      const int tw = px(250);
+      RECT chip{cx - tw / 2, cy, cx + tw / 2, cy + px(34)};
+      DrawRoundedBox(dc, chip, px(34), RGB(30, 41, 59), RGB(59, 130, 246), px(1));
+      DrawPrivacyText(dc, L"Tiempo conectado  " + clock_w, chip, px(15), FW_SEMIBOLD,
+                      RGB(147, 197, 253), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      cy += px(46);
+    }
+    if (allow_local_unlock) {
+      draw_shortcut_box(cy, card_w - px(48), RGB(30, 41, 59), RGB(100, 116, 139),
+                        RGB(15, 23, 42), RGB(148, 163, 184));
+    }
+    draw_bottom_pill(L"Sesión cifrada E2E", RGB(15, 23, 42), RGB(59, 130, 246), RGB(96, 165, 250));
+  } else if (theme == 2) {
+    const int bar_h = px(54);
+    RECT bar{rect.left, rect.top, rect.right, rect.top + bar_h};
+    FillSolidRect(dc, bar, RGB(28, 22, 14));
+    RECT line{rect.left, rect.top + bar_h - px(2), rect.right, rect.top + bar_h};
+    FillSolidRect(dc, line, RGB(245, 158, 11));
+    RECT left_r{rect.left + margin, rect.top, rect.right - margin, rect.top + bar_h};
+    DrawPrivacyText(dc, L"SOPORTE TÉCNICO EN PROGRESO  ·  TOROBYTE REMOTO", left_r,
+                    px(14), FW_BOLD, RGB(251, 191, 36), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (show_timer) {
+      DrawPrivacyText(dc, L"Tiempo conectado  " + clock_w, left_r,
+                      px(16), FW_BOLD, RGB(255, 255, 255), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    const int mid_y = rect.top + static_cast<int>(height * 0.45);
+    DrawShieldLockWin(dc, cx, mid_y - px(74), px(72), RGB(217, 119, 6), RGB(253, 230, 138));
+    if (show_text) {
+      RECT tr{rect.left + margin, mid_y - px(20), rect.right - margin, mid_y + px(28)};
+      DrawPrivacyText(dc, custom_text_w, tr, px(36), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+      RECT sr{rect.left + margin, mid_y + px(30), rect.right - margin, mid_y + px(70)};
+      DrawPrivacyText(dc, subtitle_w, sr, px(17), FW_MEDIUM, RGB(254, 243, 199), DT_CENTER | DT_WORDBREAK);
+    }
+    if (allow_local_unlock) {
+      draw_shortcut_box(mid_y + px(82), (std::min)(width - margin * 2, px(510)),
+                        RGB(28, 22, 14), RGB(245, 158, 11), RGB(18, 14, 10), RGB(251, 191, 36));
+    }
+    draw_bottom_pill(L"Sesión protegida", RGB(28, 22, 14), RGB(245, 158, 11), RGB(251, 191, 36));
+  } else {
+    if (show_timer) {
+      const int pw = px(236);
+      const int ph = px(70);
+      RECT pill{rect.right - margin - pw, rect.top + margin, rect.right - margin, rect.top + margin + ph};
+      DrawRoundedBox(dc, pill, px(20), RGB(8, 20, 44), RGB(56, 189, 248), px(2));
+      HPEN cp = CreatePen(PS_SOLID, px(2), RGB(125, 211, 252));
+      HGDIOBJ op = SelectObject(dc, cp);
+      HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+      const int icx = pill.left + px(32);
+      const int icy = pill.top + ph / 2;
+      const int ir = px(13);
+      Ellipse(dc, icx - ir, icy - ir, icx + ir, icy + ir);
+      MoveToEx(dc, icx, icy - px(7), nullptr);
+      LineTo(dc, icx, icy);
+      LineTo(dc, icx + px(5), icy + px(3));
+      if (op) SelectObject(dc, op);
+      if (ob) SelectObject(dc, ob);
+      DeleteObject(cp);
+
+      RECT lbl_r{pill.left + px(58), pill.top + px(11), pill.right - px(14), pill.top + px(29)};
+      DrawPrivacyText(dc, L"Tiempo conectado", lbl_r, px(12), FW_MEDIUM, RGB(186, 230, 253),
+                      DT_LEFT | DT_SINGLELINE);
+      RECT clk_r{pill.left + px(58), pill.top + px(28), pill.right - px(14), pill.bottom - px(8)};
+      DrawPrivacyText(dc, clock_w, clk_r, px(25), FW_BOLD, RGB(255, 255, 255),
+                      DT_LEFT | DT_SINGLELINE);
+    }
+
+    const int mid_y = rect.top + static_cast<int>(height * 0.45);
+    DrawShieldLockWin(dc, cx, mid_y - px(76), px(74), RGB(14, 165, 233), RGB(186, 230, 253));
+
+    if (show_text) {
+      RECT tr{rect.left + margin, mid_y - px(20), rect.right - margin, mid_y + px(30)};
+      DrawPrivacyText(dc, custom_text_w, tr, px(38), FW_BOLD, RGB(255, 255, 255), DT_CENTER | DT_SINGLELINE);
+      RECT sr{rect.left + margin, mid_y + px(32), rect.right - margin, mid_y + px(72)};
+      DrawPrivacyText(dc, subtitle_w, sr, px(17), FW_MEDIUM, RGB(226, 232, 240), DT_CENTER | DT_WORDBREAK);
+    }
+
+    if (allow_local_unlock) {
+      draw_shortcut_box(mid_y + px(84), (std::min)(width - margin * 2, px(510)),
+                        RGB(7, 23, 52), RGB(56, 189, 248), RGB(10, 28, 62), RGB(125, 211, 252));
+    }
+
+    draw_bottom_pill(L"Sesión segura", RGB(6, 28, 36), RGB(16, 185, 129), RGB(52, 211, 153));
   }
+
+  RestoreDC(dc, saved);
   return true;
 }
 

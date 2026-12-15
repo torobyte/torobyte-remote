@@ -119,7 +119,10 @@ void GuiRuntime::SyncPrivacyScreenSettings() {
                     config_center_->GetPrivacyCustomImage(),
                     config_center_->IsPrivacyShowText(),
                     config_center_->IsPrivacyShowImage(),
-                    config_center_->IsPrivacyShowTimer()});
+                    config_center_->IsPrivacyShowTimer(),
+                    config_center_->GetPrivacyTheme(),
+                    config_center_->IsPrivacyShowTechnician(),
+                    config_center_->GetPrivacyTechnicianName()});
 }
 
 void GuiRuntime::HandlePrivacy() {

@@ -2204,8 +2204,8 @@ void GuiApplication::ShowMainWindow(const std::string& activation_token) {
     return;
   }
   ui_->login_launch_tray.Cancel();
-  ui_->main->show();
   ui_->main->window().set_minimized(false);
+  ui_->main->show();
 #if _WIN32
   const HWND window = ui_->main->window().win32_hwnd();
   ConfigureWindowsWindowIcons(window);
@@ -2232,31 +2232,39 @@ void GuiApplication::InitializeSystemTray() {
   if (!ui_) {
     return;
   }
-  auto show_window = [this] { ShowMainWindow(); };
-  auto hide_window = [this] {
-    if (ui_) {
-      ui_->main->hide();
-    }
+  auto show_window = [this] {
+    slint::invoke_from_event_loop([this] { ShowMainWindow(); });
   };
-  auto open_settings = [this, show_window] {
-    if (!ui_) {
-      return;
-    }
-    show_window();
-    ui_->main->set_settings_open(true);
+  auto hide_window = [this] {
+    slint::invoke_from_event_loop([this] {
+      if (ui_) {
+        ui_->main->hide();
+      }
+    });
+  };
+  auto open_settings = [this] {
+    slint::invoke_from_event_loop([this] {
+      if (!ui_) {
+        return;
+      }
+      ShowMainWindow();
+      ui_->main->set_settings_open(true);
+    });
   };
   auto exit_app = [this] {
-    if (config_center_ && config_center_->IsExitLockEnabled()) {
-      ShowMainWindow();
-      if (ui_) {
-        ui_->main->set_exit_lock_prompt_input("");
-        ui_->main->set_exit_lock_prompt_error("");
-        ui_->main->set_exit_lock_prompt_open(true);
+    slint::invoke_from_event_loop([this] {
+      if (config_center_ && config_center_->IsExitLockEnabled()) {
+        ShowMainWindow();
+        if (ui_) {
+          ui_->main->set_exit_lock_prompt_input("");
+          ui_->main->set_exit_lock_prompt_error("");
+          ui_->main->set_exit_lock_prompt_open(true);
+        }
+        return;
       }
-      return;
-    }
-    exit_lock::MarkAuthorizedExit();
-    exit_ = true;
+      exit_lock::MarkAuthorizedExit();
+      exit_ = true;
+    });
   };
   if (config_center_ && config_center_->IsExitLockEnabled()) {
     exit_lock::EnsureWatchdogSpawned();
@@ -2468,6 +2476,8 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_privacy_show_text(config_center_->IsPrivacyShowText());
   main->set_privacy_show_image(config_center_->IsPrivacyShowImage());
   main->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
+  main->set_privacy_theme_index(config_center_->GetPrivacyTheme());
+  main->set_privacy_show_technician(config_center_->IsPrivacyShowTechnician());
   main->set_notify_device_status_enabled(config_center_->IsNotifyDeviceStatus());
   {
     const std::string img = config_center_->GetPrivacyCustomImage();
@@ -2971,11 +2981,19 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
   auto push_privacy_to_session = [this](const std::shared_ptr<RemoteSession>& sess, bool include_image) {
     if (!sess || !config_center_) return;
     const auto pmode = config_center_->GetPrivacyScreenMode();
+    std::string tech_name;
+    if (ui_ && ui_->account_session) {
+      const auto& u = ui_->account_session->user;
+      tech_name = u.display_name.empty() ? u.username : u.display_name;
+    }
     nlohmann::json cfg_msg = {
         {"type", "torobyte_privacy_config"},
         {"show_text", config_center_->IsPrivacyShowText()},
         {"show_image", config_center_->IsPrivacyShowImage()},
         {"show_timer", config_center_->IsPrivacyShowTimer()},
+        {"theme", config_center_->GetPrivacyTheme()},
+        {"show_technician", config_center_->IsPrivacyShowTechnician()},
+        {"technician_name", tech_name},
         {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
         {"custom_text", config_center_->GetPrivacyCustomText()},
         {"black_screen", pmode == PrivacyScreenMode::black},
@@ -3078,6 +3096,8 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     config_center_->SetPrivacyShowText(main->get_privacy_show_text());
     config_center_->SetPrivacyShowImage(main->get_privacy_show_image());
     config_center_->SetPrivacyShowTimer(main->get_privacy_show_timer());
+    config_center_->SetPrivacyTheme(main->get_privacy_theme_index());
+    config_center_->SetPrivacyShowTechnician(main->get_privacy_show_technician());
     config_center_->SetPrivacyCustomText(std::string(main->get_privacy_custom_text()));
     config_center_->SetLockOnDisconnect(main->get_lock_on_disconnect_enabled());
 #if defined(_WIN32) || defined(__APPLE__)
@@ -3099,9 +3119,11 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       const nlohmann::json prefs_payload = {
           {"privacy_on_connect", config_center_->IsEnablePrivacyScreen()},
           {"privacy_mode", static_cast<int>(config_center_->GetPrivacyScreenMode())},
+          {"privacy_theme", config_center_->GetPrivacyTheme()},
           {"privacy_show_text", config_center_->IsPrivacyShowText()},
           {"privacy_show_image", config_center_->IsPrivacyShowImage()},
           {"privacy_show_timer", config_center_->IsPrivacyShowTimer()},
+          {"privacy_show_technician", config_center_->IsPrivacyShowTechnician()},
           {"privacy_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
           {"lock_on_disconnect", config_center_->IsLockOnDisconnect()},
           {"privacy_custom_text", config_center_->GetPrivacyCustomText()},
@@ -4469,11 +4491,19 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     // Always push the technician's latest privacy preferences (including custom image) right before enabling.
     if (config_center_ && action.pc.flag != PrivacyCommandFlag::disable) {
       const auto pmode = config_center_->GetPrivacyScreenMode();
+      std::string tech_name;
+      if (ui_ && ui_->account_session) {
+        const auto& u = ui_->account_session->user;
+        tech_name = u.display_name.empty() ? u.username : u.display_name;
+      }
       SendSessionControlJson(props, {
           {"type", "torobyte_privacy_config"},
           {"show_text", config_center_->IsPrivacyShowText()},
           {"show_image", config_center_->IsPrivacyShowImage()},
           {"show_timer", config_center_->IsPrivacyShowTimer()},
+          {"theme", config_center_->GetPrivacyTheme()},
+          {"show_technician", config_center_->IsPrivacyShowTechnician()},
+          {"technician_name", tech_name},
           {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
           {"custom_text", config_center_->GetPrivacyCustomText()},
           {"black_screen", pmode == PrivacyScreenMode::black},
@@ -4545,6 +4575,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     } else if (key == "show_timer") {
       config_center_->SetPrivacyShowTimer(val);
       ui_->main->set_privacy_show_timer(val);
+    } else if (key == "show_technician") {
+      config_center_->SetPrivacyShowTechnician(val);
+      ui_->main->set_privacy_show_technician(val);
     } else if (key == "local_unlock") {
       config_center_->SetPrivacyLocalUnlock(val);
       ui_->main->set_privacy_local_unlock_allowed(val);
@@ -4598,6 +4631,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         } catch (...) {}
       }
     }
+  });
+  stream->on_select_privacy_theme([this](int theme_idx) {
+    if (!config_center_ || !ui_) return;
+    config_center_->SetPrivacyTheme(theme_idx);
+    ui_->main->set_privacy_theme_index(theme_idx);
+    ui_->main->invoke_apply_privacy_settings();
   });
   stream->on_pick_privacy_image([this] {
     if (ui_) ui_->main->invoke_pick_privacy_custom_image();
@@ -7393,9 +7432,11 @@ void GuiApplication::SyncMainWindow() {
             std::to_string(prefs.has_privacy_flags ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_on_connect ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_mode) + "|" +
+            std::to_string(prefs.privacy_theme) + "|" +
             std::to_string(prefs.privacy_show_text ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_show_image ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_show_timer ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_show_technician ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_local_unlock ? 1 : 0) + "|" +
             std::to_string(prefs.lock_on_disconnect ? 1 : 0) + "|" +
             prefs.privacy_custom_text + "|" + img_sig + "|" +
@@ -7456,12 +7497,16 @@ void GuiApplication::SyncMainWindow() {
             config_center_->SetPrivacyShowText(prefs.privacy_show_text);
             config_center_->SetPrivacyShowImage(prefs.privacy_show_image);
             config_center_->SetPrivacyShowTimer(prefs.privacy_show_timer);
+            config_center_->SetPrivacyTheme(prefs.privacy_theme);
+            config_center_->SetPrivacyShowTechnician(prefs.privacy_show_technician);
             config_center_->SetPrivacyLocalUnlock(prefs.privacy_local_unlock);
             config_center_->SetLockOnDisconnect(prefs.lock_on_disconnect);
             ui_->main->set_privacy_on_connect_enabled(prefs.privacy_on_connect);
             ui_->main->set_privacy_show_text(prefs.privacy_show_text);
             ui_->main->set_privacy_show_image(prefs.privacy_show_image);
             ui_->main->set_privacy_show_timer(prefs.privacy_show_timer);
+            ui_->main->set_privacy_theme_index(prefs.privacy_theme);
+            ui_->main->set_privacy_show_technician(prefs.privacy_show_technician);
             ui_->main->set_privacy_local_unlock_allowed(prefs.privacy_local_unlock);
             ui_->main->set_lock_on_disconnect_enabled(prefs.lock_on_disconnect);
 #if defined(_WIN32) || defined(__APPLE__)
@@ -7496,11 +7541,19 @@ void GuiApplication::SyncMainWindow() {
           PublishSharedIdentity(true);
           // Push updated privacy config (+ image if changed) to ALL active remote sessions in real time!
           const auto pmode = config_center_->GetPrivacyScreenMode();
+          std::string tech_name;
+          if (ui_->account_session) {
+            const auto& u = ui_->account_session->user;
+            tech_name = u.display_name.empty() ? u.username : u.display_name;
+          }
           nlohmann::json cfg_msg = {
               {"type", "torobyte_privacy_config"},
               {"show_text", config_center_->IsPrivacyShowText()},
               {"show_image", config_center_->IsPrivacyShowImage()},
               {"show_timer", config_center_->IsPrivacyShowTimer()},
+              {"theme", config_center_->GetPrivacyTheme()},
+              {"show_technician", config_center_->IsPrivacyShowTechnician()},
+              {"technician_name", tech_name},
               {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
               {"custom_text", config_center_->GetPrivacyCustomText()},
               {"black_screen", pmode == PrivacyScreenMode::black},
@@ -8501,6 +8554,23 @@ void GuiApplication::SyncConnectionDialog() {
     for (const auto& window : {ui_->main, ui_->wall}) {
       window->set_connection_pending(false);
       window->set_connection_dialog_open(false);
+    }
+    if (ui_->access_request_state == 1 && !ui_->access_request_sent_target.empty()) {
+      MiniRtcPeerPtr* cancel_peer = (peer_ && signal_connected_) ? peer_ : nullptr;
+      if (!cancel_peer) {
+        std::shared_lock lock(remote_sessions_mutex_);
+        if (auto it = remote_sessions_.find(ui_->access_request_sent_target);
+            it != remote_sessions_.end() && it->second && it->second->peer_) {
+          cancel_peer = it->second->peer_;
+        }
+      }
+      if (cancel_peer) {
+        const std::string cancel_payload = nlohmann::json{
+            {"type", "access_request_cancel"},
+            {"target_id", ui_->access_request_sent_target},
+            {"request_id", ui_->access_request_id}}.dump();
+        PeerSendSignalMessage(cancel_peer, cancel_payload.data(), cancel_payload.size());
+      }
     }
     ui_->connection_password_initialized = false;
     ui_->access_request_sent_target.clear();
@@ -9957,6 +10027,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       stream->set_privacy_show_text(config_center_->IsPrivacyShowText());
       stream->set_privacy_show_image(config_center_->IsPrivacyShowImage());
       stream->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
+      stream->set_privacy_show_technician(config_center_->IsPrivacyShowTechnician());
+      stream->set_privacy_theme_index(config_center_->GetPrivacyTheme());
       stream->set_privacy_local_unlock(config_center_->IsPrivacyLocalUnlockAllowed());
       stream->set_privacy_black_mode(
           config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::black);
@@ -9968,11 +10040,19 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   }
   if (need_auto_privacy_sync && config_center_) {
     const auto pmode = config_center_->GetPrivacyScreenMode();
+    std::string tech_name;
+    if (ui_ && ui_->account_session) {
+      const auto& u = ui_->account_session->user;
+      tech_name = u.display_name.empty() ? u.username : u.display_name;
+    }
     SendSessionControlJson(props, {
         {"type", "torobyte_privacy_config"},
         {"show_text", config_center_->IsPrivacyShowText()},
         {"show_image", config_center_->IsPrivacyShowImage()},
         {"show_timer", config_center_->IsPrivacyShowTimer()},
+        {"theme", config_center_->GetPrivacyTheme()},
+        {"show_technician", config_center_->IsPrivacyShowTechnician()},
+        {"technician_name", tech_name},
         {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
         {"custom_text", config_center_->GetPrivacyCustomText()},
         {"black_screen", pmode == PrivacyScreenMode::black},
