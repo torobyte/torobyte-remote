@@ -109,6 +109,7 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 @property(nonatomic, strong) NSImage* logo;
 @property(nonatomic, strong) NSImage* customBackground;
 @property(nonatomic, copy) NSString* customBackgroundPath;
+@property(nonatomic, strong) NSDate* customBackgroundMtime;
 @property(nonatomic, copy) NSString* customText;
 @property(nonatomic, copy) NSString* unlockHint;
 @property(nonatomic) BOOL allowLocalUnlock;
@@ -256,8 +257,16 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
   cover.showTimer = show_timer;
   cover.customText = custom_text ?: @"";
   NSString* img_path = custom_image_path ?: @"";
-  if (![img_path isEqualToString:(cover.customBackgroundPath ?: @"")]) {
+  NSDate* file_mtime = nil;
+  if (img_path.length > 0) {
+    NSDictionary* attrs = [NSFileManager.defaultManager attributesOfItemAtPath:img_path error:nil];
+    file_mtime = attrs[NSFileModificationDate];
+  }
+  const BOOL path_changed = ![img_path isEqualToString:(cover.customBackgroundPath ?: @"")];
+  const BOOL mtime_changed = (file_mtime && (!cover.customBackgroundMtime || ![file_mtime isEqualToDate:cover.customBackgroundMtime]));
+  if (path_changed || mtime_changed) {
     cover.customBackgroundPath = img_path;
+    cover.customBackgroundMtime = file_mtime;
     if (img_path.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:img_path]) {
       NSImage* img = [[NSImage alloc] initWithContentsOfFile:img_path];
       cover.customBackground = (img && img.valid) ? img : nil;
@@ -266,6 +275,7 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
     }
   }
   cover.needsDisplay = YES;
+  [cover displayIfNeeded];
   return true;
 }
 NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,

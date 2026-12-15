@@ -207,7 +207,8 @@ class Windows {
     }
     if (message == WM_CLOSE) return 0;
     if (message == kPrivacyTextChanged) {
-      InvalidateRect(hwnd, nullptr, TRUE);
+      InvalidateRect(hwnd, nullptr, FALSE);
+      UpdateWindow(hwnd);
       return 0;
     }
     if ((message == WM_DISPLAYCHANGE || message == WM_DPICHANGED) && self) {

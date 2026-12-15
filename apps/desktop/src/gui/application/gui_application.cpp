@@ -1535,6 +1535,11 @@ struct GuiApplication::SlintUi {
   std::set<int64_t> ab_collapsed_folders;
   std::map<std::string, bool> ab_prev_online_map;
   bool ab_prefs_synced = false;
+  bool prefs_poll_in_flight = false;
+  std::chrono::steady_clock::time_point last_prefs_poll{};
+  std::chrono::steady_clock::time_point local_prefs_saved_at{};
+  std::string last_synced_prefs_sig;
+  std::string last_synced_priv_img_sig;
   std::string ab_files_parent_path;
   std::map<std::string, std::string> ab_files_shortcuts;
   int64_t ab_selected_folder_id = 0;
@@ -3087,6 +3092,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     // Broadcast updated privacy config in real time to ALL active remote sessions!
     broadcast_privacy_to_all(false);
     // Sync all privacy preferences to technician's online account
+    if (ui_) ui_->local_prefs_saved_at = std::chrono::steady_clock::now();
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -3118,6 +3124,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_settings_save_status(
         UiText(localization_language_index_ == 1 ? "✓ Privacy text saved"
                                                  : "✓ Texto aplicado"));
+    if (ui_) ui_->local_prefs_saved_at = std::chrono::steady_clock::now();
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -3139,6 +3146,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           SyncPrivacyScreenSettings();
           PublishSharedIdentity(true);
           broadcast_privacy_to_all(true);
+          if (ui_) ui_->local_prefs_saved_at = std::chrono::steady_clock::now();
           if (ui_ && ui_->account_session) {
             const auto [host, port] = ActiveAccountServer();
             const std::string token = ui_->account_session->token;
@@ -3181,6 +3189,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     SyncPrivacyScreenSettings();
     PublishSharedIdentity(true);
     broadcast_privacy_to_all(true);
+    if (ui_) ui_->local_prefs_saved_at = std::chrono::steady_clock::now();
     if (ui_ && ui_->account_session) {
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
@@ -4525,12 +4534,14 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_update_privacy_option([this, &view](slint::SharedString key_s, bool val) {
     if (!config_center_ || !ui_) return;
     const std::string key(key_s);
+    bool push_image = false;
     if (key == "show_text") {
       config_center_->SetPrivacyShowText(val);
       ui_->main->set_privacy_show_text(val);
     } else if (key == "show_image") {
       config_center_->SetPrivacyShowImage(val);
       ui_->main->set_privacy_show_image(val);
+      push_image = val;
     } else if (key == "show_timer") {
       config_center_->SetPrivacyShowTimer(val);
       ui_->main->set_privacy_show_timer(val);
@@ -4541,9 +4552,52 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #if defined(_WIN32) || defined(__APPLE__)
       config_center_->SetPrivacyScreenMode(val ? PrivacyScreenMode::black : PrivacyScreenMode::cover);
       ui_->main->set_privacy_mode_index(val ? 1 : 0);
+      push_image = !val;
 #endif
     }
     ui_->main->invoke_apply_privacy_settings();
+    if (push_image && view.session && !view.session->closing_ && view.session->connection_established_) {
+      const std::string img_path = config_center_->GetPrivacyCustomImage();
+      if (!img_path.empty()) {
+        try {
+          std::ifstream in(std::filesystem::path(img_path), std::ios::binary);
+          std::string bytes((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+          if (!bytes.empty() && bytes.size() <= 3 * 1024 * 1024) {
+            static constexpr char kB64[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string b64;
+            b64.reserve(((bytes.size() + 2) / 3) * 4);
+            size_t i = 0;
+            while (i < bytes.size()) {
+              uint32_t v = static_cast<unsigned char>(bytes[i++]) << 16;
+              bool h2 = i < bytes.size();
+              if (h2) v |= static_cast<unsigned char>(bytes[i++]) << 8;
+              bool h3 = i < bytes.size();
+              if (h3) v |= static_cast<unsigned char>(bytes[i++]);
+              b64.push_back(kB64[(v >> 18) & 63]);
+              b64.push_back(kB64[(v >> 12) & 63]);
+              b64.push_back(h2 ? kB64[(v >> 6) & 63] : '=');
+              b64.push_back(h3 ? kB64[v & 63] : '=');
+            }
+            const std::string fname = std::filesystem::path(img_path).filename().string();
+            constexpr size_t kChunk = 32768;
+            const int total = static_cast<int>((b64.size() + kChunk - 1) / kChunk);
+            for (int idx = 0; idx < total; ++idx) {
+              const size_t off = static_cast<size_t>(idx) * kChunk;
+              const size_t len = std::min(kChunk, b64.size() - off);
+              SendSessionControlJson(view.session, {
+                  {"type", "torobyte_privacy_image_chunk"},
+                  {"name", fname},
+                  {"idx", idx},
+                  {"total", total},
+                  {"data", b64.substr(off, len)},
+              });
+            }
+          }
+        } catch (...) {}
+      }
+    }
   });
   stream->on_pick_privacy_image([this] {
     if (ui_) ui_->main->invoke_pick_privacy_custom_image();
@@ -7235,13 +7289,21 @@ void GuiApplication::SyncMainWindow() {
       ui_->main->set_access_request_name(UiText(ar_name));
       ui_->main->set_access_request_id(UiText(FormatPeerId(ar_id)));
       if (bring_front) {
-        const bool main_visible = ui_->main->window().is_visible();
-        if (!main_visible) {
-          // App is minimized/hidden: show ONLY our standalone Torobyte-branded floating popup
-          // without bringing the full main window to the screen.
+        bool main_on_screen = ui_->main->window().is_visible() && !ui_->main->window().is_minimized();
+#ifdef _WIN32
+        if (main_on_screen) {
+          if (const HWND mhwnd = ui_->main->window().win32_hwnd()) {
+            if (IsIconic(mhwnd) || !IsWindowVisible(mhwnd)) main_on_screen = false;
+          }
+        }
+#endif
+        if (!main_on_screen) {
+          // App is minimized or hidden to tray: show ONLY our standalone Torobyte-branded
+          // floating popup without bringing the full main window to the screen.
           if (!ui_->access_request_popup) {
             ui_->access_request_popup.emplace(ui::AccessRequestPopupWindow::create());
             auto& pop = *ui_->access_request_popup;
+            pop->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
             pop->on_approve_requested([this] {
               if (ui_) {
                 if (ui_->access_request_popup) (*ui_->access_request_popup)->window().hide();
@@ -7256,6 +7318,7 @@ void GuiApplication::SyncMainWindow() {
             });
           }
           auto& pop = *ui_->access_request_popup;
+          pop->global<ui::UiSurface>().invoke_apply_dark_mode(ui_->current_dark_mode);
           const bool en = (localization_language_index_ == 1);
           pop->set_heading(UiText(en ? "Incoming connection request" : "Solicitud de conexión entrante"));
           pop->set_requester_name(UiText(ar_name.empty() ? FormatPeerId(ar_id) : ar_name));
@@ -7278,18 +7341,16 @@ void GuiApplication::SyncMainWindow() {
                   {bounds.x + bounds.w - pw - margin, bounds.y + bounds.h - ph - margin}));
             }
           }
+          pop->show();
 #if defined(__APPLE__)
           ShowFileTransferNotification(win.appkit_view(), [&win] { win.show(); });
-#else
-          pop->show();
-#ifdef _WIN32
+#elif defined(_WIN32)
           if (const HWND hwnd = win.win32_hwnd()) {
             SetWindowLongPtr(hwnd, GWL_EXSTYLE,
                 (GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
           }
-#endif
 #endif
         }
       }
@@ -7301,6 +7362,182 @@ void GuiApplication::SyncMainWindow() {
     ui_->main->set_deskhub_enabled(dh);
     if (!dh && ui_->main->get_settings_tab() == 1) {
       ui_->main->set_settings_tab(0);
+    }
+    // Live real-time sync of technician account preferences (privacy switches, text & background image) every 4s
+    const auto now_prefs = std::chrono::steady_clock::now();
+    if (ui_->account_session && !ui_->prefs_poll_in_flight &&
+        now_prefs - ui_->last_prefs_poll >= std::chrono::seconds(4) &&
+        now_prefs - ui_->local_prefs_saved_at >= std::chrono::seconds(5)) {
+      ui_->last_prefs_poll = now_prefs;
+      ui_->prefs_poll_in_flight = true;
+      const auto [phost, pport] = ActiveAccountServer();
+      const std::string ptok = ui_->account_session->token;
+      const std::string prev_sig = ui_->last_synced_prefs_sig;
+      const std::string prev_img_sig = ui_->last_synced_priv_img_sig;
+      auto palive = ui_->account_alive;
+      std::thread([this, palive, phost, pport, ptok, prev_sig, prev_img_sig] {
+        auto prefs = account::FetchUserPreferences(phost, pport, ptok);
+        if (!prefs.ok) {
+          slint::invoke_from_event_loop([this, palive] {
+            if (palive->load() && ui_) ui_->prefs_poll_in_flight = false;
+          });
+          return;
+        }
+        const std::string img_sig = prefs.privacy_custom_image_name + "#" +
+            std::to_string(prefs.privacy_custom_image_b64.size()) + "#" +
+            (prefs.privacy_custom_image_b64.size() > 32
+                 ? prefs.privacy_custom_image_b64.substr(0, 32)
+                 : prefs.privacy_custom_image_b64);
+        const std::string sig =
+            std::to_string(prefs.show_wol ? 1 : 0) + "|" +
+            std::to_string(prefs.has_privacy_flags ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_on_connect ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_mode) + "|" +
+            std::to_string(prefs.privacy_show_text ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_show_image ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_show_timer ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_local_unlock ? 1 : 0) + "|" +
+            std::to_string(prefs.lock_on_disconnect ? 1 : 0) + "|" +
+            prefs.privacy_custom_text + "|" + img_sig + "|" +
+            std::to_string(prefs.call_bg_mode) + "|" + prefs.call_bg_image_name;
+        if (sig == prev_sig) {
+          slint::invoke_from_event_loop([this, palive] {
+            if (palive->load() && ui_) ui_->prefs_poll_in_flight = false;
+          });
+          return;
+        }
+        auto decode_b64_to_file = [&](const std::string& b64, const std::string& fname) -> std::string {
+          if (b64.empty() || fname.empty()) return "";
+          static const int kDec[256] = {
+              -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+              -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+              -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+              -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1};
+          std::string raw;
+          raw.reserve((b64.size() * 3) / 4);
+          int val = 0, valb = -8;
+          for (unsigned char c : b64) {
+            if (c >= 128 || kDec[c] == -1) continue;
+            val = (val << 6) + kDec[c];
+            valb += 6;
+            if (valb >= 0) {
+              raw.push_back(static_cast<char>((val >> valb) & 0xFF));
+              valb -= 8;
+            }
+          }
+          if (raw.empty()) return "";
+          try {
+            std::filesystem::path dir = std::filesystem::path(cache_path_).parent_path() / "cloud_assets";
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            std::filesystem::path dst = dir / fname;
+            std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+            out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+            return dst.string();
+          } catch (...) { return ""; }
+        };
+        const bool img_changed = (img_sig != prev_img_sig);
+        const std::string priv_path = img_changed
+            ? decode_b64_to_file(prefs.privacy_custom_image_b64, prefs.privacy_custom_image_name)
+            : std::string{};
+        const std::string call_path = decode_b64_to_file(
+            prefs.call_bg_image_b64, prefs.call_bg_image_name);
+        slint::invoke_from_event_loop([this, palive, prefs, sig, img_sig, img_changed, priv_path, call_path] {
+          if (!palive->load() || !ui_) return;
+          ui_->prefs_poll_in_flight = false;
+          if (!config_center_) return;
+          // Ignore stale poll if user saved locally while poll was in flight
+          if (std::chrono::steady_clock::now() - ui_->local_prefs_saved_at < std::chrono::seconds(5)) return;
+          ui_->last_synced_prefs_sig = sig;
+          ui_->last_synced_priv_img_sig = img_sig;
+          ui_->main->set_ab_show_wol(prefs.show_wol);
+          if (prefs.has_privacy_flags) {
+            config_center_->SetPrivacyScreen(prefs.privacy_on_connect);
+            config_center_->SetPrivacyShowText(prefs.privacy_show_text);
+            config_center_->SetPrivacyShowImage(prefs.privacy_show_image);
+            config_center_->SetPrivacyShowTimer(prefs.privacy_show_timer);
+            config_center_->SetPrivacyLocalUnlock(prefs.privacy_local_unlock);
+            config_center_->SetLockOnDisconnect(prefs.lock_on_disconnect);
+            ui_->main->set_privacy_on_connect_enabled(prefs.privacy_on_connect);
+            ui_->main->set_privacy_show_text(prefs.privacy_show_text);
+            ui_->main->set_privacy_show_image(prefs.privacy_show_image);
+            ui_->main->set_privacy_show_timer(prefs.privacy_show_timer);
+            ui_->main->set_privacy_local_unlock_allowed(prefs.privacy_local_unlock);
+            ui_->main->set_lock_on_disconnect_enabled(prefs.lock_on_disconnect);
+#if defined(_WIN32) || defined(__APPLE__)
+            const auto& modes = kPrivacyScreenModes;
+            if (prefs.privacy_mode >= 0 &&
+                prefs.privacy_mode < static_cast<int>(std::size(modes))) {
+              config_center_->SetPrivacyScreenMode(modes[prefs.privacy_mode]);
+              ui_->main->set_privacy_mode_index(prefs.privacy_mode);
+            }
+#endif
+          }
+          if (!prefs.privacy_custom_text.empty()) {
+            config_center_->SetPrivacyCustomText(prefs.privacy_custom_text);
+            ui_->main->set_privacy_custom_text(UiText(prefs.privacy_custom_text));
+          }
+          if (img_changed) {
+            if (!priv_path.empty()) {
+              config_center_->SetPrivacyCustomImage(priv_path);
+              ui_->main->set_privacy_custom_image_name(UiText(prefs.privacy_custom_image_name));
+            } else if (prefs.privacy_custom_image_name.empty()) {
+              config_center_->SetPrivacyCustomImage("");
+              ui_->main->set_privacy_custom_image_name("");
+            }
+          }
+          if (!call_path.empty()) {
+            config_center_->SetCallBgImagePath(call_path);
+            config_center_->SetCallBgMode(prefs.call_bg_mode);
+            ui_->main->set_call_bg_mode(prefs.call_bg_mode);
+            ui_->main->set_call_bg_image_name(UiText(prefs.call_bg_image_name));
+          }
+          SyncPrivacyScreenSettings();
+          PublishSharedIdentity(true);
+          // Push updated privacy config (+ image if changed) to ALL active remote sessions in real time!
+          const auto pmode = config_center_->GetPrivacyScreenMode();
+          nlohmann::json cfg_msg = {
+              {"type", "torobyte_privacy_config"},
+              {"show_text", config_center_->IsPrivacyShowText()},
+              {"show_image", config_center_->IsPrivacyShowImage()},
+              {"show_timer", config_center_->IsPrivacyShowTimer()},
+              {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+              {"custom_text", config_center_->GetPrivacyCustomText()},
+              {"black_screen", pmode == PrivacyScreenMode::black},
+              {"display_off", pmode == PrivacyScreenMode::display_off},
+          };
+          if (img_changed && prefs.privacy_custom_image_name.empty()) {
+            cfg_msg["image_clear"] = true;
+          }
+          std::vector<std::shared_ptr<RemoteSession>> active_sessions;
+          {
+            std::shared_lock lock(remote_sessions_mutex_);
+            for (const auto& [_, sess] : remote_sessions_) {
+              if (sess && !sess->closing_ && sess->connection_established_) {
+                active_sessions.push_back(sess);
+              }
+            }
+          }
+          for (const auto& sess : active_sessions) {
+            SendSessionControlJson(sess, cfg_msg);
+            if (img_changed && !prefs.privacy_custom_image_b64.empty()) {
+              constexpr size_t kChunk = 32768;
+              const int total = static_cast<int>((prefs.privacy_custom_image_b64.size() + kChunk - 1) / kChunk);
+              for (int idx = 0; idx < total; ++idx) {
+                const size_t off = static_cast<size_t>(idx) * kChunk;
+                const size_t len = std::min(kChunk, prefs.privacy_custom_image_b64.size() - off);
+                SendSessionControlJson(sess, {
+                    {"type", "torobyte_privacy_image_chunk"},
+                    {"name", prefs.privacy_custom_image_name},
+                    {"idx", idx},
+                    {"total", total},
+                    {"data", prefs.privacy_custom_image_b64.substr(off, len)},
+                });
+              }
+            }
+          }
+        });
+      }).detach();
     }
     // Poll OS dark/light theme every 2.5s when set to Automatic (0).
     const auto now_tp = std::chrono::steady_clock::now();

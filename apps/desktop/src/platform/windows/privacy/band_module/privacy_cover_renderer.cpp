@@ -56,13 +56,22 @@ void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& im
   if (w <= 0 || h <= 0) return;
 
   // Cache the decoded + aspect-fill scaled wallpaper in an HBITMAP so 1s timer repaints
-  // NEVER reload from disk or flicker.
+  // NEVER reload from disk or flicker, while file overwrites refresh immediately.
   static std::wstring s_cached_path;
   static int s_cached_w = 0;
   static int s_cached_h = 0;
+  static ULONGLONG s_cached_mtime = 0;
   static HBITMAP s_cached_bmp = nullptr;
 
-  if (!s_cached_bmp || s_cached_path != image_path || s_cached_w != w || s_cached_h != h) {
+  ULONGLONG cur_mtime = 0;
+  WIN32_FILE_ATTRIBUTE_DATA fad{};
+  if (GetFileAttributesExW(image_path.c_str(), GetFileExInfoStandard, &fad)) {
+    cur_mtime = (static_cast<ULONGLONG>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+                fad.ftLastWriteTime.dwLowDateTime;
+  }
+
+  if (!s_cached_bmp || s_cached_path != image_path || s_cached_w != w || s_cached_h != h ||
+      s_cached_mtime != cur_mtime) {
     if (s_cached_bmp) {
       DeleteObject(s_cached_bmp);
       s_cached_bmp = nullptr;
@@ -70,6 +79,7 @@ void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& im
     s_cached_path = image_path;
     s_cached_w = w;
     s_cached_h = h;
+    s_cached_mtime = cur_mtime;
 
     HMODULE gdiplus = LoadLibraryW(L"gdiplus.dll");
     if (gdiplus) {

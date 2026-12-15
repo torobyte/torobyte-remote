@@ -11,6 +11,8 @@
 #include <wtsapi32.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "../windows_thread_dpi.h"
@@ -124,6 +126,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       }
     }
     if (text.display_off) return display_off_.Start(error);
+    WritePrivacyCoverFile(text);
     fallback_cover_active_ = false;
     if (!band_guard_.Start(text, error)) {
       // Universal fallback for Windows Server VPS / virtual displays / unsigned builds:
@@ -149,8 +152,35 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     return true;
   }
 
+  void WritePrivacyCoverFile(const PrivacyScreenText& text) {
+    try {
+      std::filesystem::path dir("C:\\ProgramData\\TorobyteRemote");
+      std::error_code ec;
+      std::filesystem::create_directories(dir, ec);
+      std::string txt = text.custom_text;
+      for (char& c : txt) { if (c == '\r' || c == '\n') c = ' '; }
+      std::string img = text.custom_image_path;
+      for (char& c : img) { if (c == '\r' || c == '\n') c = ' '; }
+      const auto tmp = dir / "privacy_cover.tmp";
+      const auto dst = dir / "privacy_cover.txt";
+      {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (out) {
+          out << txt << "\n"
+              << img << "\n"
+              << (text.show_text ? "1" : "0") << "\n"
+              << (text.show_image ? "1" : "0") << "\n"
+              << (text.show_timer ? "1" : "0") << "\n";
+          out.flush();
+        }
+      }
+      MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    } catch (...) {}
+  }
+
   void UpdateText(const PrivacyScreenText& text) override {
     allow_local_unlock_ = text.allow_local_unlock;
+    WritePrivacyCoverFile(text);
     if (fallback_cover_active_) {
       if (fallback_text_.custom_image_path != text.custom_image_path) {
         fallback_bg_path_.clear();
