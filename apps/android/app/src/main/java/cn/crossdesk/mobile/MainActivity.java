@@ -395,7 +395,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         toolbar.setClipToPadding(false);
 
         ImageView brandLogo = new ImageView(this);
-        brandLogo.setImageResource(R.drawable.torobyte_logo_light);
+        BrandingCache.applyLogo(this, brandLogo, R.drawable.torobyte_logo_light);
+        BrandingCache.refreshAsync(this, () -> BrandingCache.applyLogo(this, brandLogo, R.drawable.torobyte_logo_light));
         brandLogo.setScaleType(ImageView.ScaleType.FIT_START);
         brandLogo.setAdjustViewBounds(true);
         toolbar.addView(brandLogo, ui.size(164, 38));
@@ -800,7 +801,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                     LinearLayout r = row();
                     r.setPadding(dp(16), dp(13), dp(14), dp(13));
                     ImageView av = new ImageView(this);
-                    av.setImageResource(R.drawable.torobyte_mascot);
+                    BrandingCache.applyMascot(this, av, R.drawable.torobyte_mascot);
                     av.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     r.addView(av, ui.size(40, 40));
                     r.addView(new View(this), ui.size(12, 1));
@@ -938,7 +939,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
 
         LinearLayout profRow = row();
         ImageView mascot = new ImageView(this);
-        mascot.setImageResource(R.drawable.torobyte_mascot);
+        BrandingCache.applyMascot(this, mascot, R.drawable.torobyte_mascot);
         mascot.setScaleType(ImageView.ScaleType.CENTER_CROP);
         profRow.addView(mascot, ui.size(54, 54));
         profRow.addView(new View(this), ui.size(14, 1));

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 struct TorobyteUser: Codable, Equatable {
     let id: Int64
@@ -234,6 +235,10 @@ final class TorobyteAccountStore: ObservableObject {
     @Published var isBusy = false
     @Published var errorMessage: String?
     @Published var requires2FA = false
+    @Published var brandLogoImage: UIImage?
+    @Published var brandMascotImage: UIImage?
+    @Published var brandPrimaryHex: String = "#0284c7"
+    @Published var brandAccentHex: String = "#0b224b"
 
     private let roleBox = RoleBox()
 
@@ -245,6 +250,75 @@ final class TorobyteAccountStore: ObservableObject {
 
     init() {
         loadSavedSession()
+        loadCachedBranding()
+        Task { await refreshBrandingFromServer() }
+    }
+
+    private var brandingDirURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("branding", isDirectory: true)
+    }
+
+    private func loadCachedBranding() {
+        if let p = UserDefaults.standard.string(forKey: "torobyte_brand_primary"), !p.isEmpty {
+            brandPrimaryHex = p
+        }
+        if let a = UserDefaults.standard.string(forKey: "torobyte_brand_accent"), !a.isEmpty {
+            brandAccentHex = a
+        }
+        if let dir = brandingDirURL {
+            if let data = try? Data(contentsOf: dir.appendingPathComponent("brand_logo.png")),
+               let img = UIImage(data: data) {
+                brandLogoImage = img
+            }
+            if let data = try? Data(contentsOf: dir.appendingPathComponent("brand_mascot.png")),
+               let img = UIImage(data: data) {
+                brandMascotImage = img
+            }
+        }
+    }
+
+    func refreshBrandingFromServer() async {
+        guard let url = URL(string: baseURL + "/api/account/branding") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+        if let primary = json["primary_color"] as? String, !primary.isEmpty {
+            UserDefaults.standard.set(primary, forKey: "torobyte_brand_primary")
+            brandPrimaryHex = primary
+        }
+        if let accent = json["accent_color"] as? String, !accent.isEmpty {
+            UserDefaults.standard.set(accent, forKey: "torobyte_brand_accent")
+            brandAccentHex = accent
+        }
+        let decodeDataUri: (String?) -> Data? = { raw in
+            guard let raw, raw.hasPrefix("data:image/"),
+                  let range = raw.range(of: ";base64,") else { return nil }
+            return Data(base64Encoded: String(raw[range.upperBound...]), options: .ignoreUnknownCharacters)
+        }
+        if let dir = brandingDirURL {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let logoUrl = dir.appendingPathComponent("brand_logo.png")
+            if let logoData = decodeDataUri(json["logo_url"] as? String), let img = UIImage(data: logoData) {
+                try? logoData.write(to: logoUrl)
+                brandLogoImage = img
+            } else {
+                try? FileManager.default.removeItem(at: logoUrl)
+                brandLogoImage = nil
+            }
+            let mascotUrl = dir.appendingPathComponent("brand_mascot.png")
+            if let mascotData = decodeDataUri(json["mascot_url"] as? String), let img = UIImage(data: mascotData) {
+                try? mascotData.write(to: mascotUrl)
+                brandMascotImage = img
+            } else {
+                try? FileManager.default.removeItem(at: mascotUrl)
+                brandMascotImage = nil
+            }
+        }
     }
 
     private func loadSavedSession() {

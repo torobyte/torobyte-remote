@@ -125,7 +125,7 @@ final class AddressBookPage {
         wrap.addView(ui.shadowCard(card, 18));
 
         ImageView logo = new ImageView(activity);
-        logo.setImageResource(R.drawable.torobyte_logo_light);
+        BrandingCache.applyLogo(ctx, logo, R.drawable.torobyte_logo_light);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         LinearLayout.LayoutParams lp = ui.size(190, 52);
         lp.gravity = Gravity.CENTER_HORIZONTAL;

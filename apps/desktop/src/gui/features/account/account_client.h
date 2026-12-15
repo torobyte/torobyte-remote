@@ -23,6 +23,14 @@ struct UserInfo {
 
 struct PublicBranding {
   std::string brand_name = "Torobyte Remoto";
+  std::string tagline;
+  std::string primary_color = "#0284c7";
+  std::string accent_color = "#0b224b";
+  std::string logo_url;
+  std::string mascot_url;
+  std::string local_logo_path;
+  std::string local_mascot_path;
+  int64_t updated_at = 0;
   int guest_session_limit_seconds = 60;  // 0 = ilimitado
 };
 
@@ -146,6 +154,9 @@ struct UserPreferences {
   int call_bg_mode = 0;
   std::string call_bg_image_name;
   std::string call_bg_image_b64;
+  int wallpaper_mode = 0;  // 0 = normal, 1 = solid black, 2 = custom image
+  std::string wallpaper_custom_image_name;
+  std::string wallpaper_custom_image_b64;
 };
 
 struct TechniciansResponse {
@@ -200,6 +211,8 @@ LoginResponse Login(const std::string& host, int port,
                     const std::string& totp_code = "");
 void Logout(const std::string& host, int port, const std::string& token);
 std::optional<PublicBranding> FetchPublicBranding(const std::string& host, int port);
+std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir);
+void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b);
 
 AddressBookResponse FetchAddressBook(const std::string& host, int port,
                                      const std::string& token);
@@ -307,6 +320,8 @@ struct SoporteRapidoRuntimeConfig {
 };
 
 SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path);
+bool LoadSavedSrLink(const std::string& cache_dir, SoporteRapidoRuntimeConfig* out);
+void SaveSrLink(const std::string& cache_dir, const SoporteRapidoRuntimeConfig& cfg);
 bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
                                      const std::string& slug,
                                      SoporteRapidoRuntimeConfig* out);

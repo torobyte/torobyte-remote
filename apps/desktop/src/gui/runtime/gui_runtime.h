@@ -266,6 +266,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   void PollRemotePrintSpool();
   void SyncHostWallpaperState();
   void SetHostWallpaperOverride(const std::string& remote_id, bool hidden);
+  void SetHostWallpaperMode(const std::string& remote_id, int mode);
+  void SetRemoteSupportWallpaperPath(const std::string& path);
   void SetHostInputBlocked(const std::string& remote_id, bool blocked);
   void SyncHostInputBlockState();
   void HandleIncomingChat(const std::string& remote_id, bool is_controller_side,
@@ -321,6 +323,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string host_call_peer_id_;
   std::string host_call_room_;
   std::mutex host_wallpaper_mutex_;
+  std::unordered_map<std::string, int> wallpaper_override_mode_controllers_;
+  std::string remote_support_wallpaper_path_;
+  int synced_wallpaper_mode_ = 0;  // 0=normal, 1=black, 2=custom image
+  std::string synced_wallpaper_name_;
+  std::string synced_wallpaper_b64_;
   std::unordered_map<std::string, bool> wallpaper_override_controllers_;
   std::unordered_set<std::string> input_blocked_controllers_;
   std::atomic<bool> host_input_currently_blocked_{false};

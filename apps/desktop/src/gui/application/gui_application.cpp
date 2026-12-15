@@ -3255,13 +3255,29 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (!target.empty()) CloseServerController(target);
     if (ui_) ui_->main->set_sr_approval_open(false);
   });
+  main->on_sr_link_code_edited([this](slint::SharedString raw) {
+    std::string cleaned;
+    for (unsigned char ch : std::string(raw)) {
+      if (std::isalnum(ch)) {
+        cleaned.push_back(static_cast<char>(std::toupper(ch)));
+        if (cleaned.size() == 6) break;
+      }
+    }
+    if (ui_ && std::string(raw) != cleaned) {
+      ui_->main->set_sr_link_code_input(UiText(cleaned));
+    }
+  });
   main->on_sr_link_with_code([this](slint::SharedString code) {
-    std::string tok(code);
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) tok.erase(tok.begin());
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) tok.pop_back();
-    if (tok.size() < 16) {
+    std::string tok;
+    for (unsigned char ch : std::string(code)) {
+      if (std::isalnum(ch)) {
+        tok.push_back(static_cast<char>(std::toupper(ch)));
+        if (tok.size() == 6) break;
+      }
+    }
+    if (tok.size() < 4) {
       std::lock_guard lock(sr_mutex_);
-      sr_status_text_ = "Código inválido. Copia el código completo desde el enlace de Soporte Rápido.";
+      sr_status_text_ = "Ingresa un código válido de 4 a 6 caracteres (ej: TOROBY).";
       return;
     }
     {
@@ -3269,9 +3285,14 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       sr_config_.active = true;
       sr_config_.token = tok;
       sr_last_checkin_pw_.clear();
-      sr_status_text_ = "Vinculando equipo con Soporte Rápido…";
+      sr_force_recheckin_ = true;
+      sr_status_text_ = "Vinculando equipo con código " + tok + "…";
+      account::SaveSrLink(cache_path_, sr_config_);
     }
-    if (ui_) ui_->main->set_sr_link_code_input("");
+    if (ui_) {
+      ui_->main->set_sr_link_code_input("");
+      ui_->main->set_sr_link_modal_open(false);
+    }
   });
   main->on_sr_client_info_changed([this](slint::SharedString name,
                                          slint::SharedString desc) {
@@ -6193,37 +6214,48 @@ void GuiRuntime::SyncHostWallpaperState() {
     }
     return;
   }
-  bool want_hidden = config_center_->IsHideWallpaperOnConnect();
+  int want_mode = config_center_->IsHideWallpaperOnConnect() ? 1 : 0;
+  std::string custom_img_path;
   {
     std::lock_guard lock(host_wallpaper_mutex_);
-    for (auto it = wallpaper_override_controllers_.begin();
-         it != wallpaper_override_controllers_.end();) {
+    custom_img_path = remote_support_wallpaper_path_;
+    for (auto it = wallpaper_override_mode_controllers_.begin();
+         it != wallpaper_override_mode_controllers_.end();) {
       if (std::find(controllers.begin(), controllers.end(), it->first) == controllers.end()) {
-        it = wallpaper_override_controllers_.erase(it);
+        it = wallpaper_override_mode_controllers_.erase(it);
       } else {
         ++it;
       }
     }
-    if (!wallpaper_override_controllers_.empty()) {
-      bool any_explicit_true = false;
-      bool any_explicit_false = false;
-      for (const auto& [_, ov] : wallpaper_override_controllers_) {
-        if (ov) any_explicit_true = true;
-        else any_explicit_false = true;
+    if (!wallpaper_override_mode_controllers_.empty()) {
+      int highest = -1;
+      for (const auto& [_, ov] : wallpaper_override_mode_controllers_) {
+        if (ov > highest) highest = ov;
       }
-      if (any_explicit_true) want_hidden = true;
-      else if (any_explicit_false) want_hidden = false;
+      if (highest >= 0) want_mode = highest;
     }
   }
-  wallpaper_.SetHidden(want_hidden, std::filesystem::path(cache_path_));
+  wallpaper_.SetMode(want_mode, std::filesystem::path(cache_path_),
+                     std::filesystem::path(custom_img_path));
 }
 
 void GuiRuntime::SetHostWallpaperOverride(const std::string& remote_id, bool hidden) {
+  SetHostWallpaperMode(remote_id, hidden ? 1 : 0);
+}
+
+void GuiRuntime::SetHostWallpaperMode(const std::string& remote_id, int mode) {
   {
     std::lock_guard lock(host_wallpaper_mutex_);
-    wallpaper_override_controllers_[remote_id] = hidden;
+    wallpaper_override_mode_controllers_[remote_id] = std::clamp(mode, 0, 2);
   }
   SyncHostWallpaperState();
+}
+
+void GuiRuntime::SetRemoteSupportWallpaperPath(const std::string& path) {
+  {
+    std::lock_guard lock(host_wallpaper_mutex_);
+    remote_support_wallpaper_path_ = path;
+  }
 }
 
 void GuiRuntime::SetHostInputBlocked(const std::string& remote_id, bool blocked) {
@@ -7470,7 +7502,9 @@ void GuiApplication::SyncMainWindow() {
             std::to_string(prefs.privacy_local_unlock ? 1 : 0) + "|" +
             std::to_string(prefs.lock_on_disconnect ? 1 : 0) + "|" +
             prefs.privacy_custom_text + "|" + img_sig + "|" +
-            std::to_string(prefs.call_bg_mode) + "|" + prefs.call_bg_image_name;
+            std::to_string(prefs.call_bg_mode) + "|" + prefs.call_bg_image_name + "|" +
+            std::to_string(prefs.wallpaper_mode) + "|" + prefs.wallpaper_custom_image_name + "|" +
+            std::to_string(prefs.wallpaper_custom_image_b64.size());
         if (sig == prev_sig) {
           slint::invoke_from_event_loop([this, palive] {
             if (palive->load() && ui_) ui_->prefs_poll_in_flight = false;
@@ -7603,6 +7637,23 @@ void GuiApplication::SyncMainWindow() {
               }
             }
           }
+          // Sync online desktop wallpaper mode (0=normal, 1=solid black, 2=custom support image)
+          int prev_wp_mode = 0;
+          std::string prev_wp_b64;
+          {
+            std::lock_guard lock(host_wallpaper_mutex_);
+            prev_wp_mode = synced_wallpaper_mode_;
+            prev_wp_b64 = synced_wallpaper_b64_;
+            synced_wallpaper_mode_ = std::clamp(prefs.wallpaper_mode, 0, 2);
+            synced_wallpaper_name_ = prefs.wallpaper_custom_image_name;
+            synced_wallpaper_b64_ = prefs.wallpaper_custom_image_b64;
+          }
+          config_center_->SetHideWallpaperOnConnect(prefs.wallpaper_mode != 0);
+          if (ui_) {
+            ui_->main->set_hide_wallpaper_on_connect(prefs.wallpaper_mode != 0);
+          }
+          const bool wp_changed = (prev_wp_mode != prefs.wallpaper_mode) ||
+                                  (prev_wp_b64 != prefs.wallpaper_custom_image_b64);
           for (const auto& sess : active_sessions) {
             SendSessionControlJson(sess, cfg_msg);
             if (img_changed && !prefs.privacy_custom_image_b64.empty()) {
@@ -7619,6 +7670,28 @@ void GuiApplication::SyncMainWindow() {
                     {"data", prefs.privacy_custom_image_b64.substr(off, len)},
                 });
               }
+            }
+            if (wp_changed) {
+              if (prefs.wallpaper_mode == 2 && !prefs.wallpaper_custom_image_b64.empty()) {
+                constexpr size_t kChunk = 32768;
+                const int total = static_cast<int>((prefs.wallpaper_custom_image_b64.size() + kChunk - 1) / kChunk);
+                for (int idx = 0; idx < total; ++idx) {
+                  const size_t off = static_cast<size_t>(idx) * kChunk;
+                  const size_t len = std::min(kChunk, prefs.wallpaper_custom_image_b64.size() - off);
+                  SendSessionControlJson(sess, {
+                      {"type", "torobyte_wallpaper_image_chunk"},
+                      {"name", prefs.wallpaper_custom_image_name},
+                      {"idx", idx},
+                      {"total", total},
+                      {"data", prefs.wallpaper_custom_image_b64.substr(off, len)},
+                  });
+                }
+              }
+              SendSessionControlJson(sess, {
+                  {"type", "torobyte_wallpaper"},
+                  {"hidden", prefs.wallpaper_mode != 0},
+                  {"mode", prefs.wallpaper_mode},
+              });
             }
           }
         });
@@ -10162,6 +10235,42 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (need_auto_privacy_enable) {
       stream->invoke_toggle_privacy();
     }
+    // Auto-apply synced desktop wallpaper mode on connect (0=normal, 1=black, 2=custom support image)
+    int wp_mode = config_center_->IsHideWallpaperOnConnect() ? 1 : 0;
+    std::string wp_name;
+    std::string wp_b64;
+    {
+      std::lock_guard lock(host_wallpaper_mutex_);
+      if (synced_wallpaper_mode_ > 0) wp_mode = synced_wallpaper_mode_;
+      wp_name = synced_wallpaper_name_;
+      wp_b64 = synced_wallpaper_b64_;
+    }
+    if (wp_mode == 2 && !wp_b64.empty()) {
+      constexpr size_t kChunk = 32768;
+      const int total = static_cast<int>((wp_b64.size() + kChunk - 1) / kChunk);
+      for (int idx = 0; idx < total; ++idx) {
+        const size_t off = static_cast<size_t>(idx) * kChunk;
+        const size_t len = std::min(kChunk, wp_b64.size() - off);
+        SendSessionControlJson(props, {
+            {"type", "torobyte_wallpaper_image_chunk"},
+            {"name", wp_name.empty() ? "support_wallpaper.jpg" : wp_name},
+            {"idx", idx},
+            {"total", total},
+            {"data", wp_b64.substr(off, len)},
+        });
+      }
+      SendSessionControlJson(props, {
+          {"type", "torobyte_wallpaper"},
+          {"hidden", true},
+          {"mode", 2},
+      });
+    } else if (wp_mode == 1) {
+      SendSessionControlJson(props, {
+          {"type", "torobyte_wallpaper"},
+          {"hidden", true},
+          {"mode", 1},
+      });
+    }
   }
   std::optional<VideoPoint> game_cursor;
   if (stream->get_game_mouse_active()) {
@@ -11795,6 +11904,54 @@ void GuiApplication::SyncAccountMainBadge() {
 
 void GuiApplication::RefreshPublicBranding(bool force) {
   if (!ui_) return;
+  auto apply_branding = [this](const account::PublicBranding& b) {
+    if (!ui_) return;
+    ui_->guest_session_limit_seconds = b.guest_session_limit_seconds;
+    auto parse_hex = [](const std::string& hex, uint8_t dr, uint8_t dg, uint8_t db) {
+      if (hex.size() == 7 && hex[0] == '#') {
+        auto hv = [](char c) -> int {
+          if (c >= '0' && c <= '9') return c - '0';
+          if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+          if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+          return -1;
+        };
+        int r1 = hv(hex[1]), r2 = hv(hex[2]), g1 = hv(hex[3]), g2 = hv(hex[4]), b1 = hv(hex[5]), b2 = hv(hex[6]);
+        if (r1 >= 0 && r2 >= 0 && g1 >= 0 && g2 >= 0 && b1 >= 0 && b2 >= 0) {
+          return slint::Color::from_rgb_uint8(
+              static_cast<uint8_t>((r1 << 4) | r2),
+              static_cast<uint8_t>((g1 << 4) | g2),
+              static_cast<uint8_t>((b1 << 4) | b2));
+        }
+      }
+      return slint::Color::from_rgb_uint8(dr, dg, db);
+    };
+    ui_->main->set_brand_primary_color(parse_hex(b.primary_color, 2, 132, 199));
+    ui_->main->set_brand_sidebar_color(parse_hex(b.accent_color, 11, 34, 75));
+    if (!b.local_logo_path.empty()) {
+      auto img = slint::Image::load_from_path(slint::SharedString(b.local_logo_path));
+      if (img.size().width > 0 && img.size().height > 0) {
+        ui_->main->set_brand_logo_image(img);
+        ui_->main->set_brand_has_custom_logo(true);
+      }
+    } else {
+      ui_->main->set_brand_has_custom_logo(false);
+    }
+    if (!b.local_mascot_path.empty()) {
+      auto img = slint::Image::load_from_path(slint::SharedString(b.local_mascot_path));
+      if (img.size().width > 0 && img.size().height > 0) {
+        ui_->main->set_brand_mascot_image(img);
+        ui_->main->set_brand_has_custom_mascot(true);
+      }
+    } else {
+      ui_->main->set_brand_has_custom_mascot(false);
+    }
+  };
+
+  if (force) {
+    if (auto cached = account::LoadCachedBranding(cache_path_)) {
+      apply_branding(*cached);
+    }
+  }
   const auto now = std::chrono::steady_clock::now();
   if (!force && ui_->last_branding_poll != std::chrono::steady_clock::time_point{} &&
       now - ui_->last_branding_poll < std::chrono::minutes(5)) {
@@ -11803,14 +11960,18 @@ void GuiApplication::RefreshPublicBranding(bool force) {
   if (ui_->branding_poll_in_flight.exchange(true)) return;
   ui_->last_branding_poll = now;
   const auto [host, port] = ActiveAccountServer();
+  const std::string cdir = cache_path_;
   auto alive = ui_->account_alive;
-  std::thread([this, alive, host, port] {
+  std::thread([this, alive, host, port, cdir, apply_branding] {
     auto b = account::FetchPublicBranding(host, port);
-    slint::invoke_from_event_loop([this, alive, b = std::move(b)] {
+    if (b.has_value()) {
+      account::SaveCachedBranding(cdir, &(*b));
+    }
+    slint::invoke_from_event_loop([this, alive, b = std::move(b), apply_branding] {
       if (!alive->load() || !ui_) return;
       ui_->branding_poll_in_flight.store(false);
       if (b.has_value()) {
-        ui_->guest_session_limit_seconds = b->guest_session_limit_seconds;
+        apply_branding(*b);
       }
     });
   }).detach();
@@ -11824,15 +11985,28 @@ void GuiApplication::InitAccountSession() {
     try { exe_p = updater::ExecutablePath().string(); } catch (...) {}
 #endif
     auto sr = account::LoadSoporteRapidoConfig(exe_p);
+    account::SoporteRapidoRuntimeConfig saved_sr;
+    const bool has_saved_sr = account::LoadSavedSrLink(cache_path_, &saved_sr);
+    const bool is_first_run_qs = sr.active && !has_saved_sr;
+    if (!sr.active && has_saved_sr) {
+      sr = std::move(saved_sr);
+    }
     if (sr.active) {
       const std::string sr_slug = sr.slug;
+      const std::string sr_tok = sr.token;
       {
         std::lock_guard lock(sr_mutex_);
         sr_config_ = std::move(sr);
-        sr_status_text_ = "Conectando al servidor seguro…";
+        sr_status_text_ = is_first_run_qs
+                              ? "Primera vez: confirma o ingresa el código de 6 caracteres de tu técnico."
+                              : "Conectando al servidor seguro…";
       }
       if (ui_) {
         ui_->main->window().set_size(slint::LogicalSize({390.0f, 580.0f}));
+        if (is_first_run_qs) {
+          ui_->main->set_sr_link_code_input(UiText(sr_tok.substr(0, 6)));
+          ui_->main->set_sr_link_modal_open(true);
+        }
       }
       if (!sr_slug.empty()) {
         const auto [host, port] = ActiveAccountServer();
@@ -11912,11 +12086,12 @@ void GuiApplication::InitAccountSession() {
       });
     };
   }
+  // Always fetch & cache server branding on launch (Full, Host, and QuickSupport!)
+  RefreshPublicBranding(true);
 #if !TOROBYTE_HOST_ONLY
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
   SyncAccountMainBadge();
-  RefreshPublicBranding(true);
   // Bind models & callbacks directly to ui_->main (integrated inside MainWindow).
   if (!ui_->ab_callbacks_bound) {
     ui_->ab_callbacks_bound = true;

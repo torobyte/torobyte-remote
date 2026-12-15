@@ -597,6 +597,12 @@ export component MainWindow inherits Window {
     callback ab-search-changed(string);
     callback ab-connect-device(int);
     callback open-peer-chat(string, string);
+    in property <image> brand-logo-image;
+    in property <bool> brand-has-custom-logo: false;
+    in property <image> brand-mascot-image;
+    in property <bool> brand-has-custom-mascot: false;
+    in property <color> brand-primary-color: #0284c7;
+    in property <color> brand-sidebar-color: #0b224b;
     in property <bool> sr-mode-active: false;
     in property <string> sr-technician-name: "";
     in property <string> sr-status-text: "";
@@ -620,6 +626,7 @@ export component MainWindow inherits Window {
     callback sr-approve-connection();
     callback sr-reject-connection();
     callback sr-link-with-code(string);
+    callback sr-link-code-edited(string);
     callback sr-client-info-changed(string, string);
     callback sr-cancel-clicked();
     // Direct passwordless access approval popup (Permitir / Rechazar before entering password)
@@ -1733,7 +1740,9 @@ export component MainWindow inherits Window {
                     Image {
                         x: 2px; y: 2px;
                         width: parent.width - 4px; height: parent.height - 4px;
-                        source: @image-url("../../../resources/branding/torobyte-logo-white.png");
+                        source: root.brand-has-custom-logo
+                            ? root.brand-logo-image
+                            : @image-url("../../../resources/branding/torobyte-logo-white.png");
                         image-fit: contain;
                         image-rendering: smooth;
                         accessible-role: none;
@@ -1977,7 +1986,9 @@ export component MainWindow inherits Window {
 
                 Image {
                     height: 176px;
-                    source: @image-url("../../../resources/branding/torobyte-mascot.png");
+                    source: root.brand-has-custom-mascot
+                        ? root.brand-mascot-image
+                        : @image-url("../../../resources/branding/torobyte-mascot.png");
                     image-fit: contain;
                     image-rendering: smooth;
                     accessible-role: none;
@@ -6915,26 +6926,30 @@ export component MainWindow inherits Window {
                 }
                 Text {
                     text: root.sr-status-text != "" ? root.sr-status-text
-                        : "Pega el código de vinculación que te entregó tu técnico para aparecer automáticamente en su carpeta Soporte Rápido y aprobar su conexión con 1 clic.";
+                        : "Ingresa el código de 6 caracteres (en mayúsculas) que te entregó tu técnico para vincular este equipo. Solo se solicita la primera vez.";
                     font-size: 12px;
                     color: root.sr-mode-active ? #059669 : WorkbenchStyle.muted-text;
                     wrap: word-wrap;
                 }
                 FlatSurface {
-                    height: 38px;
+                    height: 44px;
                     border-radius: 8px;
                     background: ControlStyle.input-surface;
                     outline-color: sr-in.has-focus ? UiSurface.focus : UiSurface.edge;
                     if root.sr-link-code-input == "": Text {
-                        x: 10px; width: parent.width - 20px; height: parent.height;
-                        text: "Código de vinculación del técnico...";
+                        x: 12px; width: parent.width - 24px; height: parent.height;
+                        text: "Ej: TOROBY (máx. 6 caracteres)";
                         color: ControlStyle.input-placeholder; font-size: 13px; vertical-alignment: center;
                     }
                     sr-in := TextInput {
-                        x: 10px; width: parent.width - 20px; height: parent.height;
+                        x: 12px; width: parent.width - 24px; height: parent.height;
                         text <=> root.sr-link-code-input;
-                        font-size: 13px; color: WorkbenchStyle.text;
+                        font-size: 18px; font-weight: 800; letter-spacing: 3px;
+                        color: WorkbenchStyle.text;
                         vertical-alignment: center;
+                        edited => {
+                            root.sr-link-code-edited(self.text);
+                        }
                         accepted => {
                             if root.sr-link-code-input != "" {
                                 root.sr-link-with-code(root.sr-link-code-input);

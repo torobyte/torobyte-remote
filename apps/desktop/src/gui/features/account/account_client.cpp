@@ -253,6 +253,56 @@ void Logout(const std::string& host, int port, const std::string& token) {
                  "application/json; charset=utf-8");
 }
 
+namespace {
+std::string DecodeDataUriToFile(const std::string& uri,
+                                const std::filesystem::path& dir,
+                                const std::string& stem) {
+  if (uri.rfind("data:image/", 0) != 0) return "";
+  std::string ext = ".png";
+  if (uri.rfind("data:image/svg+xml", 0) == 0) ext = ".svg";
+  else if (uri.rfind("data:image/jpeg", 0) == 0 || uri.rfind("data:image/jpg", 0) == 0) ext = ".jpg";
+  else if (uri.rfind("data:image/webp", 0) == 0) ext = ".webp";
+  const auto b64_pos = uri.find(";base64,");
+  std::string bytes;
+  if (b64_pos != std::string::npos) {
+    const std::string b64 = uri.substr(b64_pos + 8);
+    static constexpr int kDec[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+    bytes.reserve((b64.size() * 3) / 4);
+    int val = 0, valb = -8;
+    for (unsigned char c : b64) {
+      int d = kDec[c];
+      if (d == -1) continue;
+      val = (val << 6) + d;
+      valb += 6;
+      if (valb >= 0) {
+        bytes.push_back(static_cast<char>((val >> valb) & 0xFF));
+        valb -= 8;
+      }
+    }
+  } else {
+    const auto comma = uri.find(',');
+    if (comma != std::string::npos) bytes = uri.substr(comma + 1);
+  }
+  if (bytes.size() < 24) return "";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const auto dst = dir / (stem + ext);
+  std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+  if (!out) return "";
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  out.close();
+  return dst.string();
+}
+}  // namespace
+
 std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
                                                   int port) {
   auto cli = MakeClient(host, port);
@@ -262,11 +312,72 @@ std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
   if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
   PublicBranding b;
   b.brand_name = parsed.value("brand_name", std::string("Torobyte Remoto"));
+  b.tagline = parsed.value("tagline", std::string{});
+  b.primary_color = parsed.value("primary_color", std::string("#0284c7"));
+  b.accent_color = parsed.value("accent_color", std::string("#0b224b"));
+  b.logo_url = parsed.value("logo_url", std::string{});
+  b.mascot_url = parsed.value("mascot_url", std::string{});
+  b.updated_at = parsed.value("updated_at", int64_t{0});
   int limit = parsed.value("guest_session_limit_seconds", 60);
   if (limit < 0) limit = 0;
   if (limit > 86400) limit = 86400;
   b.guest_session_limit_seconds = limit;
   return b;
+}
+
+std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
+  if (cache_dir.empty()) return std::nullopt;
+  const auto meta = std::filesystem::path(cache_dir) / "branding" / "branding.json";
+  std::ifstream in(meta, std::ios::binary);
+  if (!in) return std::nullopt;
+  auto j = nlohmann::json::parse(in, nullptr, false);
+  if (j.is_discarded() || !j.is_object()) return std::nullopt;
+  PublicBranding b;
+  b.brand_name = j.value("brand_name", std::string("Torobyte Remoto"));
+  b.tagline = j.value("tagline", std::string{});
+  b.primary_color = j.value("primary_color", std::string("#0284c7"));
+  b.accent_color = j.value("accent_color", std::string("#0b224b"));
+  b.local_logo_path = j.value("local_logo_path", std::string{});
+  b.local_mascot_path = j.value("local_mascot_path", std::string{});
+  b.updated_at = j.value("updated_at", int64_t{0});
+  b.guest_session_limit_seconds = j.value("guest_session_limit_seconds", 60);
+  std::error_code ec;
+  if (!b.local_logo_path.empty() && !std::filesystem::exists(b.local_logo_path, ec)) {
+    b.local_logo_path.clear();
+  }
+  if (!b.local_mascot_path.empty() && !std::filesystem::exists(b.local_mascot_path, ec)) {
+    b.local_mascot_path.clear();
+  }
+  return b;
+}
+
+void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
+  if (cache_dir.empty() || !b) return;
+  const auto bdir = std::filesystem::path(cache_dir) / "branding";
+  std::error_code ec;
+  std::filesystem::create_directories(bdir, ec);
+  if (b->logo_url.rfind("data:image/", 0) == 0) {
+    b->local_logo_path = DecodeDataUriToFile(b->logo_url, bdir, "brand_logo");
+  } else {
+    b->local_logo_path.clear();
+  }
+  if (b->mascot_url.rfind("data:image/", 0) == 0) {
+    b->local_mascot_path = DecodeDataUriToFile(b->mascot_url, bdir, "brand_mascot");
+  } else {
+    b->local_mascot_path.clear();
+  }
+  nlohmann::json j = {
+      {"brand_name", b->brand_name},
+      {"tagline", b->tagline},
+      {"primary_color", b->primary_color},
+      {"accent_color", b->accent_color},
+      {"local_logo_path", b->local_logo_path},
+      {"local_mascot_path", b->local_mascot_path},
+      {"updated_at", b->updated_at},
+      {"guest_session_limit_seconds", b->guest_session_limit_seconds},
+  };
+  std::ofstream out(bdir / "branding.json", std::ios::binary | std::ios::trunc);
+  if (out) out << j.dump();
 }
 
 AddressBookResponse FetchAddressBook(const std::string& host, int port,
@@ -458,6 +569,9 @@ UserPreferences FetchUserPreferences(const std::string& host, int port,
   out.call_bg_mode = p.value("call_bg_mode", 0);
   out.call_bg_image_name = p.value("call_bg_image_name", "");
   out.call_bg_image_b64 = p.value("call_bg_image_b64", "");
+  out.wallpaper_mode = std::clamp(p.value("wallpaper_mode", 0), 0, 2);
+  out.wallpaper_custom_image_name = p.value("wallpaper_custom_image_name", "");
+  out.wallpaper_custom_image_b64 = p.value("wallpaper_custom_image_b64", "");
   return out;
 }
 
@@ -842,8 +956,11 @@ namespace {
 bool ParseSrConfigJson(const std::string& json_text, SoporteRapidoRuntimeConfig* out) {
   auto j = nlohmann::json::parse(json_text, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return false;
-  const std::string tok = j.value("token", std::string{});
-  if (tok.size() < 16) return false;
+  std::string tok;
+  for (unsigned char ch : j.value("token", std::string{})) {
+    if (std::isalnum(ch)) tok.push_back(static_cast<char>(std::toupper(ch)));
+  }
+  if (tok.size() < 4) return false;
   out->active = true;
   out->token = tok;
   out->slug = j.value("slug", std::string{});
@@ -869,9 +986,12 @@ bool ParseSrConfigJson(const std::string& json_text, SoporteRapidoRuntimeConfig*
 SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) {
   SoporteRapidoRuntimeConfig cfg;
   if (const char* env_tok = std::getenv("TOROBYTE_SR_TOKEN");
-      env_tok && std::strlen(env_tok) >= 16) {
+      env_tok && std::strlen(env_tok) >= 4) {
     cfg.active = true;
-    cfg.token = env_tok;
+    for (size_t i = 0; env_tok[i]; ++i) {
+      unsigned char ch = static_cast<unsigned char>(env_tok[i]);
+      if (std::isalnum(ch)) cfg.token.push_back(static_cast<char>(std::toupper(ch)));
+    }
     return cfg;
   }
   auto read_overlay = [&](const std::filesystem::path& bin_path) -> bool {
@@ -916,6 +1036,37 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
   }
   read_overlay(exe);
   return cfg;
+}
+
+bool LoadSavedSrLink(const std::string& cache_dir, SoporteRapidoRuntimeConfig* out) {
+  if (cache_dir.empty() || !out) return false;
+  std::ifstream in(std::filesystem::path(cache_dir) / "sr_linked_code.json", std::ios::binary);
+  if (!in) return false;
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  return ParseSrConfigJson(text, out);
+}
+
+void SaveSrLink(const std::string& cache_dir, const SoporteRapidoRuntimeConfig& cfg) {
+  if (cache_dir.empty() || cfg.token.size() < 4) return;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(cache_dir), ec);
+  nlohmann::json j = {
+      {"token", cfg.token},
+      {"slug", cfg.slug},
+      {"technician", cfg.technician},
+      {"window_title", cfg.window_title},
+      {"welcome", cfg.welcome},
+      {"accent", cfg.accent_color},
+      {"bg_color", cfg.bg_color},
+      {"text_color", cfg.text_color},
+      {"website_url", cfg.website_url},
+      {"allow_description", cfg.allow_description},
+      {"disclaimer_enabled", cfg.disclaimer_enabled},
+      {"disclaimer_text", cfg.disclaimer_text},
+  };
+  std::ofstream out(std::filesystem::path(cache_dir) / "sr_linked_code.json",
+                    std::ios::binary | std::ios::trunc);
+  if (out) out << j.dump();
 }
 
 bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
@@ -970,10 +1121,14 @@ bool CheckinSoporteRapido(const std::string& host, int port,
                           const std::string& description,
                           std::string* technician_name_out,
                           std::string* folder_name_out) {
-  if (token.size() < 16) return false;
+  std::string norm_tok;
+  for (unsigned char ch : token) {
+    if (std::isalnum(ch)) norm_tok.push_back(static_cast<char>(std::toupper(ch)));
+  }
+  if (norm_tok.size() < 4) return false;
   auto cli = MakeClient(host, port);
   nlohmann::json body = {
-      {"token", token},
+      {"token", norm_tok},
       {"device_id", NormalizeDigits9(device_id)},
       {"device_name", device_name},
       {"password", password},

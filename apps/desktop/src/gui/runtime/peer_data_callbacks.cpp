@@ -224,7 +224,82 @@ void PeerEventHandler::OnReceiveDataBuffer(
       if (msg_type == "torobyte_wallpaper") {
         if (source_id == runtime->control_data_label_ &&
             runtime->IsAuthorizedController(remote_id)) {
-          runtime->SetHostWallpaperOverride(remote_id, msg.value("hidden", false));
+          int mode = msg.contains("mode")
+                         ? msg.value("mode", 0)
+                         : (msg.value("hidden", false) ? 1 : 0);
+          runtime->SetHostWallpaperMode(remote_id, mode);
+        }
+        return;
+      }
+      if (msg_type == "torobyte_wallpaper_image_chunk") {
+        if (source_id == runtime->control_data_label_ &&
+            runtime->IsAuthorizedController(remote_id)) {
+          static std::mutex s_wp_mu;
+          static std::string s_wp_name;
+          static std::vector<std::string> s_wp_chunks;
+          static int s_wp_total = 0;
+          static int s_wp_recv = 0;
+          const std::string fname = msg.value("name", std::string{"support_wallpaper.jpg"});
+          const int idx = msg.value("idx", -1);
+          const int total = msg.value("total", 0);
+          const std::string data_part = msg.value("data", std::string{});
+          if (idx >= 0 && total > 0 && total <= 256 && idx < total) {
+            std::string full_b64;
+            {
+              std::lock_guard lk(s_wp_mu);
+              if (idx == 0 || s_wp_name != fname || s_wp_total != total) {
+                s_wp_name = fname;
+                s_wp_total = total;
+                s_wp_recv = 0;
+                s_wp_chunks.assign(static_cast<size_t>(total), std::string{});
+              }
+              if (s_wp_chunks[static_cast<size_t>(idx)].empty() && !data_part.empty()) {
+                s_wp_chunks[static_cast<size_t>(idx)] = data_part;
+                ++s_wp_recv;
+              }
+              if (s_wp_recv == s_wp_total) {
+                size_t total_len = 0;
+                for (const auto& c : s_wp_chunks) total_len += c.size();
+                full_b64.reserve(total_len);
+                for (const auto& c : s_wp_chunks) full_b64 += c;
+                s_wp_chunks.clear();
+                s_wp_total = 0;
+                s_wp_recv = 0;
+              }
+            }
+            if (!full_b64.empty()) {
+              static const int kDec[256] = {
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+                  -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+                  -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1};
+              std::string raw;
+              raw.reserve((full_b64.size() * 3) / 4);
+              int val = 0, valb = -8;
+              for (unsigned char c : full_b64) {
+                if (c >= 128 || kDec[c] == -1) continue;
+                val = (val << 6) + kDec[c];
+                valb += 6;
+                if (valb >= 0) {
+                  raw.push_back(static_cast<char>((val >> valb) & 0xFF));
+                  valb -= 8;
+                }
+              }
+              if (raw.size() > 64) {
+                std::error_code ec;
+                const auto dir = std::filesystem::path(runtime->cache_path_);
+                std::filesystem::create_directories(dir, ec);
+                const auto dst = dir / "remote_support_wallpaper.jpg";
+                std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+                if (out) {
+                  out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+                  out.close();
+                  runtime->SetRemoteSupportWallpaperPath(dst.string());
+                  runtime->SetHostWallpaperMode(remote_id, 2);
+                }
+              }
+            }
+          }
         }
         return;
       }

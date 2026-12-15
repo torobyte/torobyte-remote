@@ -53,7 +53,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       type == "torobyte_call_ctrl" ||
       type == "torobyte_call_audio" ||
       type == "torobyte_call_video" ||
-      type == "torobyte_wallpaper");
+      type == "torobyte_wallpaper" || type == "torobyte_wallpaper_image_chunk");
   const bool user_control = type == "file_browser" || torobyte_user_control ||
       (stream == control_data_label_ && type == static_cast<int>(ControlType::microphone_request)) ||
       type == static_cast<int>(ControlType::privacy_command);

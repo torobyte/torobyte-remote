@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <vector>
@@ -13,12 +14,15 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#elif defined(__APPLE__)
-#include <sys/wait.h>
-#include <unistd.h>
 #endif
 
 namespace crossdesk {
+
+#ifdef __APPLE__
+std::string MacGetDesktopWallpaperPath();
+bool MacSetDesktopWallpaperPath(const std::string& file_path);
+#endif
+
 namespace {
 
 constexpr const char* kStateFilename = "torobyte_saved_wallpaper.json";
@@ -43,6 +47,25 @@ std::wstring Utf8ToWide(const std::string& utf8) {
                       out.data(), needed);
   return out;
 }
+
+void WriteSolidBlackBmp(const std::filesystem::path& bmp_path) {
+  // Valid 16x16 24-bit uncompressed BMP (all black pixels).
+  constexpr uint32_t kW = 16, kH = 16;
+  constexpr uint32_t kRowSize = kW * 3;
+  constexpr uint32_t kImgSize = kRowSize * kH;
+  constexpr uint32_t kFileSize = 54 + kImgSize;
+  std::vector<uint8_t> buf(kFileSize, 0);
+  buf[0] = 'B'; buf[1] = 'M';
+  buf[2] = kFileSize & 0xFF; buf[3] = (kFileSize >> 8) & 0xFF;
+  buf[4] = (kFileSize >> 16) & 0xFF; buf[5] = (kFileSize >> 24) & 0xFF;
+  buf[10] = 54;
+  buf[14] = 40;
+  buf[18] = kW; buf[22] = kH;
+  buf[26] = 1; buf[28] = 24;
+  buf[34] = kImgSize & 0xFF; buf[35] = (kImgSize >> 8) & 0xFF;
+  std::ofstream out(bmp_path, std::ios::binary | std::ios::trunc);
+  if (out) out.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+}
 #elif defined(__APPLE__)
 // Minimal valid 1x1 solid black PNG (67 bytes).
 constexpr unsigned char kBlackPng[] = {
@@ -52,38 +75,6 @@ constexpr unsigned char kBlackPng[] = {
     0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0x60, 0x60, 0x60, 0x00,
     0x00, 0x00, 0x04, 0x00, 0x01, 0x27, 0x34, 0x27, 0x0A, 0x00, 0x00, 0x00,
     0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
-
-std::string RunCapture(const char* cmd) {
-  FILE* pipe = popen(cmd, "r");
-  if (!pipe) return {};
-  std::string out;
-  char buf[512]{};
-  while (fgets(buf, sizeof(buf), pipe) != nullptr) out += buf;
-  pclose(pipe);
-  while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-  return out;
-}
-
-void RunOsascript(const std::string& script) {
-  const pid_t pid = fork();
-  if (pid < 0) return;
-  if (pid == 0) {
-    execl("/usr/bin/osascript", "osascript", "-e", script.c_str(), nullptr);
-    _exit(127);
-  }
-  int status = 0;
-  waitpid(pid, &status, 0);
-}
-
-std::string EscapeAppleScript(const std::string& value) {
-  std::string out;
-  out.reserve(value.size());
-  for (char c : value) {
-    if (c == '\\' || c == '"') out.push_back('\\');
-    out.push_back(c);
-  }
-  return out;
-}
 #endif
 
 }  // namespace
@@ -93,70 +84,113 @@ void WallpaperController::RecoverIfNeeded(const std::filesystem::path& state_dir
   std::error_code ec;
   if (std::filesystem::exists(state_dir / kStateFilename, ec)) {
     Restore(state_dir);
-    hidden_ = false;
+    active_mode_ = 0;
+    active_image_path_.clear();
   }
 }
 
 void WallpaperController::SetHidden(bool hidden, const std::filesystem::path& state_dir) {
+  SetMode(hidden ? 1 : 0, state_dir);
+}
+
+void WallpaperController::SetMode(int mode, const std::filesystem::path& state_dir,
+                                  const std::filesystem::path& custom_image_path) {
   std::lock_guard lock(mutex_);
-  if (hidden == hidden_) return;
-  if (hidden) {
-    ApplyBlack(state_dir);
-    hidden_ = true;
-  } else {
+  if (mode < 0 || mode > 2) mode = 0;
+  const std::string img_str = custom_image_path.string();
+  if (mode == active_mode_ && (mode != 2 || img_str == active_image_path_)) {
+    return;
+  }
+  if (mode == 0) {
     Restore(state_dir);
-    hidden_ = false;
+    active_mode_ = 0;
+    active_image_path_.clear();
+  } else if (mode == 2 && !img_str.empty() && std::filesystem::exists(custom_image_path)) {
+    ApplyCustomImage(state_dir, custom_image_path);
+    active_mode_ = 2;
+    active_image_path_ = img_str;
+  } else {
+    ApplyBlack(state_dir);
+    active_mode_ = 1;
+    active_image_path_.clear();
   }
 }
 
 bool WallpaperController::IsHidden() const {
   std::lock_guard lock(mutex_);
-  return hidden_;
+  return active_mode_ != 0;
 }
 
-void WallpaperController::ApplyBlack(const std::filesystem::path& state_dir) {
+int WallpaperController::CurrentMode() const {
+  std::lock_guard lock(mutex_);
+  return active_mode_;
+}
+
+void WallpaperController::SaveOriginalIfNeeded(const std::filesystem::path& state_dir) {
   std::error_code ec;
   std::filesystem::create_directories(state_dir, ec);
   const auto state_path = state_dir / kStateFilename;
+  if (std::filesystem::exists(state_path, ec)) return;
 
 #ifdef _WIN32
-  if (!std::filesystem::exists(state_path, ec)) {
-    wchar_t current[MAX_PATH]{};
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, current, 0);
-    const COLORREF color = GetSysColor(COLOR_DESKTOP);
-    nlohmann::json saved{
-        {"wallpaper", WideToUtf8(current)},
-        {"color", static_cast<uint32_t>(color)},
-    };
-    std::ofstream out(state_path, std::ios::binary | std::ios::trunc);
-    if (out) out << saved.dump();
+  wchar_t current[MAX_PATH]{};
+  SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, current, 0);
+  const COLORREF color = GetSysColor(COLOR_DESKTOP);
+  nlohmann::json saved{
+      {"wallpaper", WideToUtf8(current)},
+      {"color", static_cast<uint32_t>(color)},
+  };
+  std::ofstream out(state_path, std::ios::binary | std::ios::trunc);
+  if (out) out << saved.dump();
+#elif defined(__APPLE__)
+  const std::string current = MacGetDesktopWallpaperPath();
+  nlohmann::json saved{{"wallpaper", current}};
+  std::ofstream out(state_path, std::ios::binary | std::ios::trunc);
+  if (out) out << saved.dump();
+#else
+  (void)state_path;
+#endif
+}
+
+void WallpaperController::ApplyBlack(const std::filesystem::path& state_dir) {
+  SaveOriginalIfNeeded(state_dir);
+  std::error_code ec;
+#ifdef _WIN32
+  const auto black_bmp = state_dir / "torobyte_black.bmp";
+  if (!std::filesystem::exists(black_bmp, ec)) {
+    WriteSolidBlackBmp(black_bmp);
   }
-  wchar_t empty_path[] = L"";
-  SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, empty_path, SPIF_SENDCHANGE);
   int element = COLOR_DESKTOP;
   COLORREF black = RGB(0, 0, 0);
   SetSysColors(1, &element, &black);
-  LOG_INFO("WallpaperController: applied solid black desktop background");
+  std::wstring wpath = Utf8ToWide(black_bmp.string());
+  SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wpath.data(),
+                        SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+  LOG_INFO("WallpaperController: applied solid black Windows desktop wallpaper");
 #elif defined(__APPLE__)
   const auto black_png = state_dir / "torobyte_black.png";
   if (!std::filesystem::exists(black_png, ec)) {
     std::ofstream png(black_png, std::ios::binary | std::ios::trunc);
     if (png) png.write(reinterpret_cast<const char*>(kBlackPng), sizeof(kBlackPng));
   }
-  if (!std::filesystem::exists(state_path, ec)) {
-    const std::string current = RunCapture(
-        "/usr/bin/osascript -e 'tell application \"System Events\" to get picture of desktop 1' 2>/dev/null");
-    nlohmann::json saved{{"wallpaper", current}};
-    std::ofstream out(state_path, std::ios::binary | std::ios::trunc);
-    if (out) out << saved.dump();
-  }
-  const std::string esc = EscapeAppleScript(black_png.string());
-  RunOsascript(
-      "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"" +
-      esc + "\"");
-  LOG_INFO("WallpaperController: applied solid black macOS desktop background");
+  MacSetDesktopWallpaperPath(black_png.string());
+  LOG_INFO("WallpaperController: applied solid black macOS desktop wallpaper");
+#endif
+}
+
+void WallpaperController::ApplyCustomImage(const std::filesystem::path& state_dir,
+                                           const std::filesystem::path& custom_image_path) {
+  SaveOriginalIfNeeded(state_dir);
+#ifdef _WIN32
+  std::wstring wpath = Utf8ToWide(custom_image_path.string());
+  SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wpath.data(),
+                        SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+  LOG_INFO("WallpaperController: applied custom support wallpaper on Windows");
+#elif defined(__APPLE__)
+  MacSetDesktopWallpaperPath(custom_image_path.string());
+  LOG_INFO("WallpaperController: applied custom support wallpaper on macOS");
 #else
-  (void)state_path;
+  (void)custom_image_path;
 #endif
 }
 
@@ -181,15 +215,13 @@ void WallpaperController::Restore(const std::filesystem::path& state_dir) {
   COLORREF color = static_cast<COLORREF>(color_val);
   SetSysColors(1, &element, &color);
   std::wstring wpath = Utf8ToWide(wallpaper);
-  SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wpath.data(), SPIF_SENDCHANGE);
+  SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wpath.data(),
+                        SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
   LOG_INFO("WallpaperController: restored original Windows desktop wallpaper");
 #elif defined(__APPLE__)
   const std::string wallpaper = saved.value("wallpaper", std::string{});
   if (!wallpaper.empty()) {
-    const std::string esc = EscapeAppleScript(wallpaper);
-    RunOsascript(
-        "tell application \"System Events\" to tell every desktop to set picture to POSIX file \"" +
-        esc + "\"");
+    MacSetDesktopWallpaperPath(wallpaper);
     LOG_INFO("WallpaperController: restored original macOS desktop wallpaper");
   }
 #endif
