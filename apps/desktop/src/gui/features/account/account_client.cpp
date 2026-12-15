@@ -322,6 +322,15 @@ std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
   if (limit < 0) limit = 0;
   if (limit > 86400) limit = 86400;
   b.guest_session_limit_seconds = limit;
+  b.video_profile = parsed.value("video_profile", std::string("ultra"));
+  b.video_codec = parsed.value("video_codec", std::string("h265"));
+  b.video_quality = std::clamp(parsed.value("video_quality", 2), 0, 2);
+  b.video_fps = parsed.value("video_fps", 30) >= 50 ? 60 : 30;
+  b.video_degradation = std::clamp(parsed.value("video_degradation", 1), 0, 2);
+  b.video_direct_start_mbps = std::clamp(parsed.value("video_direct_start_mbps", 8), 1, 20);
+  b.video_relay_start_mbps = std::clamp(parsed.value("video_relay_start_mbps", 5), 1, 15);
+  b.video_max_bitrate_mbps = std::clamp(parsed.value("video_max_bitrate_mbps", 18), 0, 30);
+  b.video_encoding_mode = parsed.value("video_encoding_mode", 1) != 0 ? 1 : 0;
   return b;
 }
 
@@ -341,6 +350,15 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   b.local_mascot_path = j.value("local_mascot_path", std::string{});
   b.updated_at = j.value("updated_at", int64_t{0});
   b.guest_session_limit_seconds = j.value("guest_session_limit_seconds", 60);
+  b.video_profile = j.value("video_profile", std::string("ultra"));
+  b.video_codec = j.value("video_codec", std::string("h265"));
+  b.video_quality = std::clamp(j.value("video_quality", 2), 0, 2);
+  b.video_fps = j.value("video_fps", 30) >= 50 ? 60 : 30;
+  b.video_degradation = std::clamp(j.value("video_degradation", 1), 0, 2);
+  b.video_direct_start_mbps = std::clamp(j.value("video_direct_start_mbps", 8), 1, 20);
+  b.video_relay_start_mbps = std::clamp(j.value("video_relay_start_mbps", 5), 1, 15);
+  b.video_max_bitrate_mbps = std::clamp(j.value("video_max_bitrate_mbps", 18), 0, 30);
+  b.video_encoding_mode = j.value("video_encoding_mode", 1) != 0 ? 1 : 0;
   std::error_code ec;
   if (!b.local_logo_path.empty() && !std::filesystem::exists(b.local_logo_path, ec)) {
     b.local_logo_path.clear();
@@ -375,6 +393,15 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
       {"local_mascot_path", b->local_mascot_path},
       {"updated_at", b->updated_at},
       {"guest_session_limit_seconds", b->guest_session_limit_seconds},
+      {"video_profile", b->video_profile},
+      {"video_codec", b->video_codec},
+      {"video_quality", b->video_quality},
+      {"video_fps", b->video_fps},
+      {"video_degradation", b->video_degradation},
+      {"video_direct_start_mbps", b->video_direct_start_mbps},
+      {"video_relay_start_mbps", b->video_relay_start_mbps},
+      {"video_max_bitrate_mbps", b->video_max_bitrate_mbps},
+      {"video_encoding_mode", b->video_encoding_mode},
   };
   std::ofstream out(bdir / "branding.json", std::ios::binary | std::ios::trunc);
   if (out) out << j.dump();

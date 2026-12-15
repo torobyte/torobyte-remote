@@ -328,6 +328,11 @@ class GuiRuntime : protected gui_detail::GuiState {
   int synced_wallpaper_mode_ = 0;  // 0=normal, 1=black, 2=custom image
   std::string synced_wallpaper_name_;
   std::string synced_wallpaper_b64_;
+  // Server-managed global video quality & fluidity policy
+  int server_video_quality_ = 2;          // 0=low, 1=medium, 2=high
+  int server_video_fps_ = 30;             // 30 or 60
+  int server_video_degradation_ = 1;      // 0=framerate, 1=resolution(sharp), 2=balanced
+  int server_video_max_bitrate_mbps_ = 18;
   std::unordered_map<std::string, bool> wallpaper_override_controllers_;
   std::unordered_set<std::string> input_blocked_controllers_;
   std::atomic<bool> host_input_currently_blocked_{false};

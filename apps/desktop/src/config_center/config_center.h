@@ -72,6 +72,8 @@ class ConfigCenter {
   // The Windows transport host stores this even though it has no LAN listener.
   int SetDesktopRealtimeRateControl(bool enabled);
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
+  int ApplyServerVideoPolicy(int direct_bps, int relay_bps,
+                             VIDEO_ENCODE_FORMAT format, bool encoder_default_sharp);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
   int SetServerHost(const std::string& signal_server_host);
@@ -252,11 +254,11 @@ class ConfigCenter {
   CONNECTION_MODE connection_mode_ = CONNECTION_MODE::DEVICE_ID;
   bool enable_ip_direct_ = false;
   std::atomic<bool> ip_direct_only_{false};
-  std::atomic<bool> desktop_realtime_rate_control_{true};
+  std::atomic<bool> desktop_realtime_rate_control_{false};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
-  static constexpr int kDefaultDirectStartBitrateBps = 2'500'000;
-  static constexpr int kDefaultRelayStartBitrateBps = 1'500'000;
+  static constexpr int kDefaultDirectStartBitrateBps = 8'000'000;
+  static constexpr int kDefaultRelayStartBitrateBps = 5'000'000;
   int direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;

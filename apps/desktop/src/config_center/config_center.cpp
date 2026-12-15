@@ -850,6 +850,25 @@ int ConfigCenter::SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT format) {
   return 0;
 }
 
+int ConfigCenter::ApplyServerVideoPolicy(int direct_bps, int relay_bps,
+                                         VIDEO_ENCODE_FORMAT format,
+                                         bool encoder_default_sharp) {
+  direct_bps = std::clamp(direct_bps, 300'000, 20'000'000);
+  relay_bps = std::clamp(relay_bps, 300'000, 15'000'000);
+  const bool low_load = !encoder_default_sharp;
+  if (StoreValues({{"direct_start_bitrate_bps", std::to_string(direct_bps)},
+                   {"relay_start_bitrate_bps", std::to_string(relay_bps)},
+                   {"video_encode_format", std::to_string(static_cast<int>(format))},
+                   {"desktop_realtime_rate_control", low_load ? "true" : "false"}}) != 0) {
+    return -1;
+  }
+  direct_start_bitrate_bps_ = direct_bps;
+  relay_start_bitrate_bps_ = relay_bps;
+  video_encode_format_ = format;
+  desktop_realtime_rate_control_.store(low_load);
+  return 0;
+}
+
 int ConfigCenter::SetTurnMode(TURN_MODE mode) {
   if (!IsValidTurnModeValue(static_cast<long>(mode))) return -1;
   if (StoreValues({{"turn_mode", std::to_string(static_cast<int>(mode))},

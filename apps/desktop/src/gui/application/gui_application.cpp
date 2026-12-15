@@ -10235,6 +10235,34 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (need_auto_privacy_enable) {
       stream->invoke_toggle_privacy();
     }
+    // Auto-apply server-managed Video Quality & Fluidity Policy to the remote host!
+    {
+      int svq = 2, svfps = 30, svdeg = 1;
+      {
+        std::lock_guard lock(host_wallpaper_mutex_);
+        svq = server_video_quality_;
+        svfps = server_video_fps_;
+        svdeg = server_video_degradation_;
+      }
+      RemoteAction vact{};
+      vact.type = ControlType::video_settings;
+      vact.vs = {svq, svfps, svdeg};
+      if (ValidVideoSettings(vact.vs) &&
+          (vact.vs.frame_rate <= 60 || props->high_frame_rate_supported_)) {
+        std::lock_guard lock(props->video_settings_mutex_);
+        if (props->video_settings_supported_) {
+          vact.vs.request_id = props->video_settings_.request_id + 1;
+          const auto msg = vact.to_json();
+          if (MiniRtcSendReliableDataFrame(props->peer_, msg.data(), msg.size(),
+                                           props->control_data_label_.c_str()) == 0) {
+            props->video_settings_ = vact.vs;
+            props->video_settings_pending_ = true;
+            props->video_settings_failed_ = false;
+            props->video_settings_request_tick_ = SDL_GetTicks();
+          }
+        }
+      }
+    }
     // Auto-apply synced desktop wallpaper mode on connect (0=normal, 1=black, 2=custom support image)
     int wp_mode = config_center_->IsHideWallpaperOnConnect() ? 1 : 0;
     std::string wp_name;
@@ -11927,6 +11955,62 @@ void GuiApplication::RefreshPublicBranding(bool force) {
     };
     ui_->main->set_brand_primary_color(parse_hex(b.primary_color, 2, 132, 199));
     ui_->main->set_brand_sidebar_color(parse_hex(b.accent_color, 11, 34, 75));
+    // Apply server-managed Video Quality & Fluidity Policy locally + to active sessions
+    {
+      bool policy_changed = false;
+      {
+        std::lock_guard lock(host_wallpaper_mutex_);
+        if (server_video_quality_ != b.video_quality ||
+            server_video_fps_ != b.video_fps ||
+            server_video_degradation_ != b.video_degradation ||
+            server_video_max_bitrate_mbps_ != b.video_max_bitrate_mbps) {
+          policy_changed = true;
+        }
+        server_video_quality_ = std::clamp(b.video_quality, 0, 2);
+        server_video_fps_ = b.video_fps >= 50 ? 60 : 30;
+        server_video_degradation_ = std::clamp(b.video_degradation, 0, 2);
+        server_video_max_bitrate_mbps_ = std::clamp(b.video_max_bitrate_mbps, 0, 30);
+      }
+      if (config_center_) {
+        auto fmt = ConfigCenter::VIDEO_ENCODE_FORMAT::H265;
+        if (b.video_codec == "av1") fmt = ConfigCenter::VIDEO_ENCODE_FORMAT::AV1;
+        else if (b.video_codec == "h264" || b.video_codec == "h264_only") fmt = ConfigCenter::VIDEO_ENCODE_FORMAT::H264;
+        const int direct_bps = std::clamp(b.video_direct_start_mbps, 1, 20) * 1'000'000;
+        const int relay_bps = std::clamp(b.video_relay_start_mbps, 1, 15) * 1'000'000;
+        config_center_->ApplyServerVideoPolicy(direct_bps, relay_bps, fmt, b.video_encoding_mode != 0);
+      }
+      if (policy_changed) {
+        std::vector<std::shared_ptr<RemoteSession>> active_sessions;
+        {
+          std::shared_lock lock(remote_sessions_mutex_);
+          for (const auto& [_, sess] : remote_sessions_) {
+            if (sess && !sess->closing_ && sess->connection_established_) {
+              active_sessions.push_back(sess);
+            }
+          }
+        }
+        for (const auto& sess : active_sessions) {
+          RemoteAction vact{};
+          vact.type = ControlType::video_settings;
+          vact.vs = {std::clamp(b.video_quality, 0, 2), b.video_fps >= 50 ? 60 : 30,
+                     std::clamp(b.video_degradation, 0, 2)};
+          if (ValidVideoSettings(vact.vs)) {
+            std::lock_guard lock(sess->video_settings_mutex_);
+            if (sess->video_settings_supported_) {
+              vact.vs.request_id = sess->video_settings_.request_id + 1;
+              const auto msg = vact.to_json();
+              if (MiniRtcSendReliableDataFrame(sess->peer_, msg.data(), msg.size(),
+                                               sess->control_data_label_.c_str()) == 0) {
+                sess->video_settings_ = vact.vs;
+                sess->video_settings_pending_ = true;
+                sess->video_settings_failed_ = false;
+                sess->video_settings_request_tick_ = SDL_GetTicks();
+              }
+            }
+          }
+        }
+      }
+    }
     if (!b.local_logo_path.empty()) {
       auto img = slint::Image::load_from_path(slint::SharedString(b.local_logo_path));
       if (img.size().width > 0 && img.size().height > 0) {
@@ -11954,7 +12038,7 @@ void GuiApplication::RefreshPublicBranding(bool force) {
   }
   const auto now = std::chrono::steady_clock::now();
   if (!force && ui_->last_branding_poll != std::chrono::steady_clock::time_point{} &&
-      now - ui_->last_branding_poll < std::chrono::minutes(5)) {
+      now - ui_->last_branding_poll < std::chrono::seconds(30)) {
     return;
   }
   if (ui_->branding_poll_in_flight.exchange(true)) return;
