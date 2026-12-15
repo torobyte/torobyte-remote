@@ -847,9 +847,21 @@ bool ParseSrConfigJson(const std::string& json_text, SoporteRapidoRuntimeConfig*
   out->active = true;
   out->token = tok;
   out->slug = j.value("slug", std::string{});
+  out->module_name = j.value("module_name", std::string{});
+  out->window_title = j.value("window_title", std::string{"Mi QuickSupport"});
   out->title = j.value("title", std::string{});
-  out->welcome = j.value("welcome", std::string{});
-  out->technician = j.value("technician", std::string{});
+  out->welcome = j.value("welcome", j.value("welcome_message", std::string{}));
+  out->accent_color = j.value("accent", j.value("accent_color", std::string{"#0284c7"}));
+  out->bg_color = j.value("bg_color", std::string{"#ffffff"});
+  out->text_color = j.value("text_color", std::string{"#1e293b"});
+  out->logo_url = j.value("logo_url", std::string{});
+  out->website_url = j.value("website_url", std::string{"https://remoto.torobyte.com"});
+  out->allow_description = j.value("allow_description", false);
+  out->allow_chat = j.value("allow_chat", true);
+  out->show_csat = j.value("show_csat", false);
+  out->disclaimer_enabled = j.value("disclaimer_enabled", false);
+  out->disclaimer_text = j.value("disclaimer_text", std::string{});
+  out->technician = j.value("technician", j.value("technician_name", std::string{}));
   return true;
 }
 }  // namespace
@@ -868,7 +880,7 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
     const auto total = bin.tellg();
     if (total <= 64) return false;
     const std::streamoff tail_len =
-        std::min<std::streamoff>(static_cast<std::streamoff>(total), 32768);
+        std::min<std::streamoff>(static_cast<std::streamoff>(total), 65536);
     bin.seekg(total - tail_len, std::ios::beg);
     std::string tail(static_cast<size_t>(tail_len), '\0');
     bin.read(tail.data(), tail_len);
@@ -906,13 +918,58 @@ SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path) 
   return cfg;
 }
 
+bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
+                                     const std::string& slug,
+                                     SoporteRapidoRuntimeConfig* out) {
+  if (slug.empty() || !out) return false;
+  auto cli = MakeClient(host, port);
+  auto res = cli.Get(("/api/account/sr/public/" + slug).c_str());
+  if (!res || res->status != 200) return false;
+  try {
+    const auto j = nlohmann::json::parse(res->body);
+    if (!j.contains("profile") || !j["profile"].is_object()) return false;
+    const auto& p = j["profile"];
+    if (p.contains("window_title") && p["window_title"].is_string() && !p["window_title"].get<std::string>().empty())
+      out->window_title = p["window_title"].get<std::string>();
+    if (p.contains("module_name") && p["module_name"].is_string())
+      out->module_name = p["module_name"].get<std::string>();
+    if (p.contains("title") && p["title"].is_string())
+      out->title = p["title"].get<std::string>();
+    if (p.contains("welcome_message") && p["welcome_message"].is_string())
+      out->welcome = p["welcome_message"].get<std::string>();
+    if (p.contains("accent_color") && p["accent_color"].is_string() && !p["accent_color"].get<std::string>().empty())
+      out->accent_color = p["accent_color"].get<std::string>();
+    if (p.contains("bg_color") && p["bg_color"].is_string() && !p["bg_color"].get<std::string>().empty())
+      out->bg_color = p["bg_color"].get<std::string>();
+    if (p.contains("text_color") && p["text_color"].is_string() && !p["text_color"].get<std::string>().empty())
+      out->text_color = p["text_color"].get<std::string>();
+    if (p.contains("logo_url") && p["logo_url"].is_string())
+      out->logo_url = p["logo_url"].get<std::string>();
+    if (p.contains("website_url") && p["website_url"].is_string() && !p["website_url"].get<std::string>().empty())
+      out->website_url = p["website_url"].get<std::string>();
+    out->allow_description = p.value("allow_description", out->allow_description);
+    out->allow_chat = p.value("allow_chat", out->allow_chat);
+    out->show_csat = p.value("show_csat", out->show_csat);
+    out->disclaimer_enabled = p.value("disclaimer_enabled", out->disclaimer_enabled);
+    if (p.contains("disclaimer_text") && p["disclaimer_text"].is_string())
+      out->disclaimer_text = p["disclaimer_text"].get<std::string>();
+    if (p.contains("technician_name") && p["technician_name"].is_string() && !p["technician_name"].get<std::string>().empty())
+      out->technician = p["technician_name"].get<std::string>();
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
 bool CheckinSoporteRapido(const std::string& host, int port,
                           const std::string& token,
                           const std::string& device_id,
                           const std::string& device_name,
                           const std::string& password,
                           const std::string& platform,
-                          std::string* technician_name_out) {
+                          const std::string& description,
+                          std::string* technician_name_out,
+                          std::string* folder_name_out) {
   if (token.size() < 16) return false;
   auto cli = MakeClient(host, port);
   nlohmann::json body = {
@@ -921,6 +978,7 @@ bool CheckinSoporteRapido(const std::string& host, int port,
       {"device_name", device_name},
       {"password", password},
       {"platform", platform},
+      {"description", description},
   };
   auto res = cli.Post("/api/account/sr/checkin", body.dump(), "application/json");
   if (!res || res->status != 200) return false;
@@ -928,6 +986,9 @@ bool CheckinSoporteRapido(const std::string& host, int port,
     const auto j = nlohmann::json::parse(res->body);
     if (technician_name_out) {
       *technician_name_out = j.value("technician_name", std::string{});
+    }
+    if (folder_name_out) {
+      *folder_name_out = j.value("folder_name", std::string{});
     }
     return j.value("ok", false);
   } catch (...) {

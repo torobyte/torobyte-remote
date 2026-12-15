@@ -289,19 +289,36 @@ struct SoporteRapidoRuntimeConfig {
   bool active = false;
   std::string token;
   std::string slug;
+  std::string module_name;
+  std::string window_title = "Mi QuickSupport";
   std::string title;
   std::string welcome;
+  std::string accent_color = "#0284c7";
+  std::string bg_color = "#ffffff";
+  std::string text_color = "#1e293b";
+  std::string logo_url;
+  std::string website_url = "https://remoto.torobyte.com";
+  bool allow_description = false;
+  bool allow_chat = true;
+  bool show_csat = false;
+  bool disclaimer_enabled = false;
+  std::string disclaimer_text;
   std::string technician;
 };
 
 SoporteRapidoRuntimeConfig LoadSoporteRapidoConfig(const std::string& exe_path);
+bool FetchSoporteRapidoPublicProfile(const std::string& host, int port,
+                                     const std::string& slug,
+                                     SoporteRapidoRuntimeConfig* out);
 bool CheckinSoporteRapido(const std::string& host, int port,
                           const std::string& token,
                           const std::string& device_id,
                           const std::string& device_name,
                           const std::string& password,
                           const std::string& platform,
-                          std::string* technician_name_out = nullptr);
+                          const std::string& description = "",
+                          std::string* technician_name_out = nullptr,
+                          std::string* folder_name_out = nullptr);
 
 // Automatic Session Reports (billing & SLA audit)
 std::string ReportSessionStart(const std::string& host, int port,

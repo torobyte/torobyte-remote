@@ -600,6 +600,19 @@ export component MainWindow inherits Window {
     in property <bool> sr-mode-active: false;
     in property <string> sr-technician-name: "";
     in property <string> sr-status-text: "";
+    in property <string> sr-window-title: "Mi QuickSupport";
+    in property <string> sr-welcome-text: "Espere hasta que su asociado se conecte a la sesión.";
+    in property <color> sr-header-color: #0284c7;
+    in property <color> sr-bg-color: #ffffff;
+    in property <color> sr-text-color: #1e293b;
+    in property <image> sr-logo-image;
+    in property <bool> sr-has-logo: false;
+    in property <string> sr-website-url: "remoto.torobyte.com";
+    in property <bool> sr-allow-description: false;
+    in property <string> sr-disclaimer-text: "";
+    in-out property <string> sr-client-name: "";
+    in-out property <string> sr-client-description: "";
+    in property <string> sr-folder-name: "";
     in-out property <bool> sr-approval-open: false;
     in property <string> sr-approval-controller: "";
     in-out property <bool> sr-link-modal-open: false;
@@ -607,6 +620,8 @@ export component MainWindow inherits Window {
     callback sr-approve-connection();
     callback sr-reject-connection();
     callback sr-link-with-code(string);
+    callback sr-client-info-changed(string, string);
+    callback sr-cancel-clicked();
     // Direct passwordless access approval popup (Permitir / Rechazar before entering password)
     in-out property <bool> access-request-open: false;
     in property <string> access-request-name: "";
@@ -6487,6 +6502,331 @@ export component MainWindow inherits Window {
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                         ar-acc-t := TouchArea { mouse-cursor: pointer; clicked => { root.approve-access-request(); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // QuickSupport Portable Mode: compact TeamViewer-style branded interface
+    if root.sr-mode-active: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: root.sr-bg-color;
+        z: 45;
+
+        VerticalLayout {
+            padding: 0;
+            spacing: 0;
+
+            // Branded Header with Custom Logo
+            Rectangle {
+                height: 108px;
+                background: root.sr-header-color;
+                HorizontalLayout {
+                    padding: 14px;
+                    alignment: center;
+                    if root.sr-has-logo: Image {
+                        source: root.sr-logo-image;
+                        image-fit: contain;
+                        max-height: 80px;
+                        max-width: 310px;
+                    }
+                    if !root.sr-has-logo: HorizontalLayout {
+                        spacing: 10px;
+                        alignment: center;
+                        Image {
+                            source: @image-url("../../../resources/branding/torobyte-logo-white.png");
+                            width: 44px;
+                            height: 44px;
+                            image-fit: contain;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: root.sr-window-title != "" ? root.sr-window-title : "Torobyte QuickSupport";
+                                color: white;
+                                font-size: 18px;
+                                font-weight: 800;
+                            }
+                            Text {
+                                text: "Asistencia remota portátil";
+                                color: #ffffffcc;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sub-bar "Permitir el control remoto"
+            Rectangle {
+                height: 36px;
+                background: #e2e8f0;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: space-between;
+                    Text {
+                        text: "Permitir el control remoto";
+                        color: #1e293b;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.sr-folder-name != "" ? "📁 " + root.sr-folder-name : "🔒 Cifrado E2E";
+                        color: #475569;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Body with technician welcome text, session code, name, optional description
+            Rectangle {
+                vertical-stretch: 1;
+                background: root.sr-bg-color;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 11px;
+
+                    Text {
+                        text: root.sr-welcome-text != ""
+                            ? root.sr-welcome-text
+                            : "Espere hasta que su asociado se conecte a la sesión.";
+                        color: root.sr-text-color;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    // Código de sesión (9-digit ID)
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Código de sesión";
+                            color: root.sr-text-color;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                border-radius: 6px;
+                                background: #e2e8f0;
+                                border-width: 1px;
+                                border-color: #cbd5e1;
+                                Text {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    height: parent.height;
+                                    text: root.local-id != "" ? root.local-id : "Conectando...";
+                                    color: #0f172a;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                width: 76px;
+                                height: 36px;
+                                border-radius: 6px;
+                                background: qs-copy-t.pressed ? #0369a1 : qs-copy-t.has-hover ? #0284c7 : #0ea5e9;
+                                Text {
+                                    text: "Copiar";
+                                    color: white;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                qs-copy-t := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.copy-local-id(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Su nombre
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Su nombre";
+                            color: root.sr-text-color;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: #e2e8f0;
+                            border-width: 1px;
+                            border-color: #cbd5e1;
+                            if root.sr-client-name == "": Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text: "Escribe tu nombre...";
+                                color: #64748b;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text <=> root.sr-client-name;
+                                color: #0f172a;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                accepted => {
+                                    root.sr-client-info-changed(root.sr-client-name, root.sr-client-description);
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional Descripción
+                    if root.sr-allow-description: VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "Descripción del problema";
+                            color: root.sr-text-color;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: #e2e8f0;
+                            border-width: 1px;
+                            border-color: #cbd5e1;
+                            if root.sr-client-description == "": Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text: "Ej: No puedo imprimir...";
+                                color: #64748b;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text <=> root.sr-client-description;
+                                color: #0f172a;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                accepted => {
+                                    root.sr-client-info-changed(root.sr-client-name, root.sr-client-description);
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional Disclaimer
+                    if root.sr-disclaimer-text != "": Text {
+                        text: root.sr-disclaimer-text;
+                        color: root.sr-text-color;
+                        opacity: 0.8;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+
+                    // Action buttons
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+                        Text {
+                            text: root.sr-website-url;
+                            color: root.sr-text-color;
+                            opacity: 0.85;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                height: 34px;
+                                min-width: 96px;
+                                border-radius: 6px;
+                                background: qs-upd-t.pressed ? #0369a1 : qs-upd-t.has-hover ? #0284c7 : #0ea5e9;
+                                Text {
+                                    text: "Actualizar";
+                                    color: white;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                qs-upd-t := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.sr-client-info-changed(root.sr-client-name, root.sr-client-description);
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 34px;
+                                min-width: 84px;
+                                border-radius: 6px;
+                                background: qs-can-t.pressed ? #cbd5e1 : qs-can-t.has-hover ? #e2e8f0 : #f1f5f9;
+                                border-width: 1px;
+                                border-color: #cbd5e1;
+                                Text {
+                                    text: "Cancelar";
+                                    color: #0f172a;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                qs-can-t := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.sr-cancel-clicked(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom status bar (green dot + Listo para conectar)
+            Rectangle {
+                height: 36px;
+                background: #f8fafc;
+                border-width: 1px;
+                border-color: #e2e8f0;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 8px;
+                    alignment: start;
+                    Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        y: (parent.height - self.height) / 2;
+                        background: root.signal-connected ? #22c55e : #f59e0b;
+                    }
+                    Text {
+                        text: root.signal-connected
+                            ? (root.sr-status-text != "" ? root.sr-status-text : "Listo para conectar (conexión segura)")
+                            : "Conectando al servidor seguro...";
+                        color: #334155;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }

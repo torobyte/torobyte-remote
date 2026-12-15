@@ -3273,6 +3273,20 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     if (ui_) ui_->main->set_sr_link_code_input("");
   });
+  main->on_sr_client_info_changed([this](slint::SharedString name,
+                                         slint::SharedString desc) {
+    {
+      std::lock_guard lock(sr_mutex_);
+      sr_client_name_ = std::string(name);
+      sr_client_description_ = std::string(desc);
+      sr_force_recheckin_ = true;
+      sr_status_text_ = "Actualizando tus datos con el técnico…";
+    }
+    SyncMainWindow();
+  });
+  main->on_sr_cancel_clicked([] {
+    slint::quit_event_loop();
+  });
   main->on_approve_access_request([this] {
     std::string to_id, req_id;
     {
@@ -7688,18 +7702,30 @@ void GuiApplication::SyncMainWindow() {
   {
     account::SoporteRapidoRuntimeConfig sr_copy;
     std::string sr_status;
+    std::string sr_folder;
+    std::string sr_logo_path;
+    bool sr_logo_dirty = false;
+    std::string sr_client_name_copy;
+    std::string sr_client_desc_copy;
     std::string pending_ctrl;
     bool need_checkin = false;
     {
       std::lock_guard lock(sr_mutex_);
       sr_copy = sr_config_;
       sr_status = sr_status_text_;
+      sr_folder = sr_folder_name_;
+      sr_logo_path = sr_logo_file_path_;
+      sr_logo_dirty = sr_logo_dirty_;
+      sr_logo_dirty_ = false;
+      sr_client_name_copy = sr_client_name_;
+      sr_client_desc_copy = sr_client_description_;
       if (sr_config_.active && signal_connected_ &&
           StripNineDigits(std::string(client_id_)).size() == 9 &&
           password_saved_[0] != '\0' &&
-          sr_last_checkin_pw_ != std::string(password_saved_) &&
+          (sr_last_checkin_pw_ != std::string(password_saved_) || sr_force_recheckin_) &&
           !sr_checkin_in_flight_.load()) {
         need_checkin = true;
+        sr_force_recheckin_ = false;
       }
       if (sr_config_.active) {
         const auto ctrls = ConnectedControllers();
@@ -7721,9 +7747,50 @@ void GuiApplication::SyncMainWindow() {
         pending_ctrl = sr_pending_controller_id_;
       }
     }
+    auto parse_hex_color = [](const std::string& hex, uint8_t dr, uint8_t dg, uint8_t db) {
+      if (hex.size() == 7 && hex[0] == '#') {
+        auto hval = [](char c) -> int {
+          if (c >= '0' && c <= '9') return c - '0';
+          if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+          if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+          return -1;
+        };
+        int r1 = hval(hex[1]), r2 = hval(hex[2]);
+        int g1 = hval(hex[3]), g2 = hval(hex[4]);
+        int b1 = hval(hex[5]), b2 = hval(hex[6]);
+        if (r1 >= 0 && r2 >= 0 && g1 >= 0 && g2 >= 0 && b1 >= 0 && b2 >= 0) {
+          return slint::Color::from_rgb_uint8(
+              static_cast<uint8_t>((r1 << 4) | r2),
+              static_cast<uint8_t>((g1 << 4) | g2),
+              static_cast<uint8_t>((b1 << 4) | b2));
+        }
+      }
+      return slint::Color::from_rgb_uint8(dr, dg, db);
+    };
     ui_->main->set_sr_mode_active(sr_copy.active);
     ui_->main->set_sr_technician_name(UiText(sr_copy.technician));
     ui_->main->set_sr_status_text(UiText(sr_status));
+    if (sr_copy.active) {
+      ui_->main->set_sr_window_title(UiText(sr_copy.window_title.empty() ? "Mi QuickSupport" : sr_copy.window_title));
+      ui_->main->set_sr_welcome_text(UiText(sr_copy.welcome));
+      ui_->main->set_sr_header_color(parse_hex_color(sr_copy.accent_color, 2, 132, 199));
+      ui_->main->set_sr_bg_color(parse_hex_color(sr_copy.bg_color, 255, 255, 255));
+      ui_->main->set_sr_text_color(parse_hex_color(sr_copy.text_color, 30, 41, 59));
+      std::string web_disp = sr_copy.website_url;
+      if (web_disp.rfind("https://", 0) == 0) web_disp = web_disp.substr(8);
+      else if (web_disp.rfind("http://", 0) == 0) web_disp = web_disp.substr(7);
+      ui_->main->set_sr_website_url(UiText(web_disp.empty() ? "remoto.torobyte.com" : web_disp));
+      ui_->main->set_sr_allow_description(sr_copy.allow_description);
+      ui_->main->set_sr_disclaimer_text(UiText(sr_copy.disclaimer_enabled ? sr_copy.disclaimer_text : ""));
+      ui_->main->set_sr_folder_name(UiText(sr_folder));
+      if (sr_logo_dirty && !sr_logo_path.empty()) {
+        auto img = slint::Image::load_from_path(slint::SharedString(sr_logo_path));
+        if (img.size().width > 0 && img.size().height > 0) {
+          ui_->main->set_sr_logo_image(img);
+          ui_->main->set_sr_has_logo(true);
+        }
+      }
+    }
     if (!pending_ctrl.empty()) {
       ui_->main->set_sr_approval_controller(UiText(FormatPeerId(pending_ctrl)));
       if (!ui_->main->get_sr_approval_open()) {
@@ -7750,21 +7817,30 @@ void GuiApplication::SyncMainWindow() {
 #else
       const std::string plat = "Linux";
 #endif
+      std::string display_name = sr_client_name_copy;
+      while (!display_name.empty() && std::isspace(static_cast<unsigned char>(display_name.front()))) display_name.erase(display_name.begin());
+      while (!display_name.empty() && std::isspace(static_cast<unsigned char>(display_name.back()))) display_name.pop_back();
+      if (display_name.empty()) {
+        display_name = host_name;
+      } else if (!host_name.empty() && display_name != host_name) {
+        display_name += " (" + host_name + ")";
+      }
       const std::string tok = sr_copy.token;
-      std::thread([this, host, port, tok, dev_id, host_name, pw, plat]() {
+      const std::string desc = sr_client_desc_copy;
+      std::thread([this, host, port, tok, dev_id, display_name, pw, plat, desc]() {
         std::string tech_name;
+        std::string folder_name;
         const bool ok = account::CheckinSoporteRapido(
-            host, port, tok, dev_id, host_name, pw, plat, &tech_name);
+            host, port, tok, dev_id, display_name, pw, plat, desc, &tech_name, &folder_name);
         {
           std::lock_guard lock(sr_mutex_);
           if (ok) {
             sr_last_checkin_pw_ = pw;
             if (!tech_name.empty()) sr_config_.technician = tech_name;
-            sr_status_text_ = "Vinculado en Soporte Rápido de " +
-                              (sr_config_.technician.empty() ? "tu técnico" : sr_config_.technician) +
-                              " · Esperando conexión.";
+            if (!folder_name.empty()) sr_folder_name_ = folder_name;
+            sr_status_text_ = "Listo para conectar (conexión segura)";
           } else {
-            sr_status_text_ = "No se pudo validar el código de Soporte Rápido. Verifica el enlace.";
+            sr_status_text_ = "No se pudo validar el código de Soporte Rápido.";
           }
         }
         sr_checkin_in_flight_.store(false);
@@ -11749,9 +11825,81 @@ void GuiApplication::InitAccountSession() {
 #endif
     auto sr = account::LoadSoporteRapidoConfig(exe_p);
     if (sr.active) {
-      std::lock_guard lock(sr_mutex_);
-      sr_config_ = std::move(sr);
-      sr_status_text_ = "Modo Soporte Rápido activo · Vinculando automáticamente…";
+      const std::string sr_slug = sr.slug;
+      {
+        std::lock_guard lock(sr_mutex_);
+        sr_config_ = std::move(sr);
+        sr_status_text_ = "Conectando al servidor seguro…";
+      }
+      if (ui_) {
+        ui_->main->window().set_size(slint::LogicalSize({390.0f, 580.0f}));
+      }
+      if (!sr_slug.empty()) {
+        const auto [host, port] = ActiveAccountServer();
+        const auto logo_dst = std::filesystem::path(cache_path_) / "qs_logo.png";
+        auto alive = ui_ ? ui_->account_alive : nullptr;
+        std::thread([this, host, port, sr_slug, logo_dst, alive]() {
+          account::SoporteRapidoRuntimeConfig live;
+          {
+            std::lock_guard lock(sr_mutex_);
+            live = sr_config_;
+          }
+          if (account::FetchSoporteRapidoPublicProfile(host, port, sr_slug, &live)) {
+            std::string saved_logo;
+            const std::string& lu = live.logo_url;
+            const auto comma = lu.find(";base64,");
+            if (lu.rfind("data:image/", 0) == 0 && comma != std::string::npos) {
+              const std::string b64 = lu.substr(comma + 8);
+              static constexpr char kDec[256] = {
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+                  -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+                  -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                  -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+              std::string bin;
+              bin.reserve((b64.size() * 3) / 4);
+              int val = 0, valb = -8;
+              for (unsigned char c : b64) {
+                int d = kDec[c];
+                if (d == -1) continue;
+                val = (val << 6) + d;
+                valb += 6;
+                if (valb >= 0) {
+                  bin.push_back(static_cast<char>((val >> valb) & 0xFF));
+                  valb -= 8;
+                }
+              }
+              if (bin.size() > 32) {
+                std::error_code ec;
+                std::filesystem::create_directories(logo_dst.parent_path(), ec);
+                std::ofstream out(logo_dst, std::ios::binary | std::ios::trunc);
+                if (out) {
+                  out.write(bin.data(), static_cast<std::streamsize>(bin.size()));
+                  out.close();
+                  saved_logo = logo_dst.string();
+                }
+              }
+            }
+            {
+              std::lock_guard lock(sr_mutex_);
+              sr_config_ = std::move(live);
+              if (!saved_logo.empty()) {
+                sr_logo_file_path_ = saved_logo;
+                sr_logo_dirty_ = true;
+              }
+            }
+            if (alive) {
+              slint::invoke_from_event_loop([this, alive]() {
+                if (!alive->load() || !ui_) return;
+                SyncMainWindow();
+              });
+            }
+          }
+        }).detach();
+      }
     }
   }
   // Wake up Slint event loop immediately on incoming access_request / call_invite (critical for macOS App Nap).

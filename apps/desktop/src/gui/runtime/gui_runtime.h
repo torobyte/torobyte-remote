@@ -351,6 +351,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string sr_pending_controller_id_;
   std::string sr_last_checkin_pw_;
   std::string sr_status_text_;
+  std::string sr_client_name_;
+  std::string sr_client_description_;
+  std::string sr_folder_name_;
+  std::string sr_logo_file_path_;
+  bool sr_logo_dirty_ = false;
+  bool sr_force_recheckin_ = false;
   std::atomic<bool> sr_checkin_in_flight_{false};
   bool IsSoporteRapidoControllerApproved(const std::string& remote_id) const;
 

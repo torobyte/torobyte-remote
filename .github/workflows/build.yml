@@ -474,11 +474,33 @@ jobs:
 
           ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "${{ matrix.binary_arch }}" "${{ steps.xcode.outputs.sdk_version }}"
 
+      - name: Package portable macOS QuickSupport (.zip)
+        shell: bash
+        run: |
+          PACKAGE_FILE="${GITHUB_WORKSPACE}/torobyte-remote-host-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg"
+          QS_DIR="$(mktemp -d "${RUNNER_TEMP}/torobyte-qs-macos.XXXXXX")"
+          trap 'rm -rf "${QS_DIR}"' EXIT
+          pkgutil --expand-full "${PACKAGE_FILE}" "${QS_DIR}/expanded"
+          APP_PATH="$(find "${QS_DIR}/expanded" -type d -name 'Torobyte Remoto Host.app' -print -quit)"
+          if [[ -z "${APP_PATH}" ]]; then
+            echo "Torobyte Remoto Host.app is missing from ${PACKAGE_FILE}" >&2
+            exit 1
+          fi
+          cp -R "${APP_PATH}" "${QS_DIR}/Torobyte Soporte Rapido.app"
+          (cd "${QS_DIR}" && zip -qry "${GITHUB_WORKSPACE}/torobyte-soporte-rapido-macos-${{ matrix.arch }}-${VERSION_NUM}.zip" "Torobyte Soporte Rapido.app")
+
       - name: Upload macOS Host artifact
         uses: actions/upload-artifact@v6
         with:
           name: torobyte-remote-host-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}
           path: torobyte-remote-host-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
+          if-no-files-found: error
+
+      - name: Upload macOS Soporte Rapido portable artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: torobyte-soporte-rapido-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}
+          path: torobyte-soporte-rapido-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.zip
           if-no-files-found: error
 
       - name: Publish macOS (${{ matrix.arch }}) directly to GitHub Release
@@ -490,6 +512,7 @@ jobs:
           gh release upload "${GITHUB_REF_NAME}" \
             "torobyte-remote-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg" \
             "torobyte-remote-host-macos-${{ matrix.arch }}-${VERSION_NUM}.pkg" \
+            "torobyte-soporte-rapido-macos-${{ matrix.arch }}-${VERSION_NUM}.zip" \
             --clobber
 
       - name: Remove macOS signing credentials
