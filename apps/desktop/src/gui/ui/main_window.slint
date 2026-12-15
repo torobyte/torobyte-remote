@@ -1,3 +1,4 @@
+import { Slider } from "std-widgets.slint";
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
 import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbRemoteFileRow } from "address_book.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
@@ -1184,6 +1185,7 @@ export component MainWindow inherits Window {
     in-out property <bool> privacy-show-image: true;
     in-out property <bool> privacy-show-timer: true;
     in-out property <bool> privacy-show-technician: true;
+    in-out property <int> privacy-image-opacity: 100;
     in-out property <bool> notify-device-status-enabled: false;
     changed notify-device-status-enabled => { root.set-notify-device-status(root.notify-device-status-enabled); }
     callback save-privacy-custom-text(string);
@@ -2636,6 +2638,32 @@ export component MainWindow inherits Window {
                                             width: 58px; height: 28px;
                                             text: "Quitar";
                                             clicked => { root.clear-privacy-custom-image(); }
+                                        }
+                                    }
+                                }
+                                if root.privacy-show-image: SettingsRow {
+                                    label: root.is-english ? "Background image opacity" : "Opacidad de imagen de fondo";
+                                    divider: true; label-reserve: 200px;
+                                    HorizontalLayout {
+                                        x: parent.width - 330px; y: (parent.height - 28px) / 2; width: 316px; height: 28px; spacing: 8px;
+                                        Slider {
+                                            horizontal-stretch: 1;
+                                            minimum: 10;
+                                            maximum: 100;
+                                            step: 5;
+                                            value: root.privacy-image-opacity;
+                                            changed(v) => { root.privacy-image-opacity = round(v); }
+                                            released(v) => {
+                                                root.privacy-image-opacity = round(v);
+                                                root.apply-privacy-settings();
+                                            }
+                                        }
+                                        Text {
+                                            width: 42px;
+                                            text: root.privacy-image-opacity + "%";
+                                            font-size: 11.5px; font-weight: 700;
+                                            color: UiSurface.text;
+                                            horizontal-alignment: right; vertical-alignment: center;
                                         }
                                     }
                                 }

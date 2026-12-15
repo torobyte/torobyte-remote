@@ -2478,6 +2478,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
   main->set_privacy_theme_index(config_center_->GetPrivacyTheme());
   main->set_privacy_show_technician(config_center_->IsPrivacyShowTechnician());
+  main->set_privacy_image_opacity(config_center_->GetPrivacyImageOpacity());
   main->set_notify_device_status_enabled(config_center_->IsNotifyDeviceStatus());
   {
     const std::string img = config_center_->GetPrivacyCustomImage();
@@ -2999,6 +3000,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         {"theme", config_center_->GetPrivacyTheme()},
         {"show_technician", config_center_->IsPrivacyShowTechnician()},
         {"technician_name", tech_name},
+        {"image_opacity", config_center_->GetPrivacyImageOpacity()},
         {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
         {"custom_text", config_center_->GetPrivacyCustomText()},
         {"black_screen", pmode == PrivacyScreenMode::black},
@@ -3103,6 +3105,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     config_center_->SetPrivacyShowTimer(main->get_privacy_show_timer());
     config_center_->SetPrivacyTheme(main->get_privacy_theme_index());
     config_center_->SetPrivacyShowTechnician(main->get_privacy_show_technician());
+    config_center_->SetPrivacyImageOpacity(main->get_privacy_image_opacity());
     config_center_->SetPrivacyCustomText(std::string(main->get_privacy_custom_text()));
     config_center_->SetLockOnDisconnect(main->get_lock_on_disconnect_enabled());
 #if defined(_WIN32) || defined(__APPLE__)
@@ -3129,6 +3132,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
           {"privacy_show_image", config_center_->IsPrivacyShowImage()},
           {"privacy_show_timer", config_center_->IsPrivacyShowTimer()},
           {"privacy_show_technician", config_center_->IsPrivacyShowTechnician()},
+          {"privacy_image_opacity", config_center_->GetPrivacyImageOpacity()},
           {"privacy_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
           {"lock_on_disconnect", config_center_->IsLockOnDisconnect()},
           {"privacy_custom_text", config_center_->GetPrivacyCustomText()},
@@ -4641,6 +4645,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (!config_center_ || !ui_) return;
     config_center_->SetPrivacyTheme(theme_idx);
     ui_->main->set_privacy_theme_index(theme_idx);
+    ui_->main->invoke_apply_privacy_settings();
+  });
+  stream->on_set_privacy_image_opacity([this](int pct) {
+    if (!config_center_ || !ui_) return;
+    config_center_->SetPrivacyImageOpacity(pct);
+    ui_->main->set_privacy_image_opacity(pct);
     ui_->main->invoke_apply_privacy_settings();
   });
   stream->on_pick_privacy_image([this] {
@@ -7442,6 +7452,7 @@ void GuiApplication::SyncMainWindow() {
             std::to_string(prefs.privacy_show_image ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_show_timer ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_show_technician ? 1 : 0) + "|" +
+            std::to_string(prefs.privacy_image_opacity) + "|" +
             std::to_string(prefs.privacy_local_unlock ? 1 : 0) + "|" +
             std::to_string(prefs.lock_on_disconnect ? 1 : 0) + "|" +
             prefs.privacy_custom_text + "|" + img_sig + "|" +
@@ -7504,6 +7515,7 @@ void GuiApplication::SyncMainWindow() {
             config_center_->SetPrivacyShowTimer(prefs.privacy_show_timer);
             config_center_->SetPrivacyTheme(prefs.privacy_theme);
             config_center_->SetPrivacyShowTechnician(prefs.privacy_show_technician);
+            config_center_->SetPrivacyImageOpacity(prefs.privacy_image_opacity);
             config_center_->SetPrivacyLocalUnlock(prefs.privacy_local_unlock);
             config_center_->SetLockOnDisconnect(prefs.lock_on_disconnect);
             ui_->main->set_privacy_on_connect_enabled(prefs.privacy_on_connect);
@@ -7512,6 +7524,7 @@ void GuiApplication::SyncMainWindow() {
             ui_->main->set_privacy_show_timer(prefs.privacy_show_timer);
             ui_->main->set_privacy_theme_index(prefs.privacy_theme);
             ui_->main->set_privacy_show_technician(prefs.privacy_show_technician);
+            ui_->main->set_privacy_image_opacity(prefs.privacy_image_opacity);
             ui_->main->set_privacy_local_unlock_allowed(prefs.privacy_local_unlock);
             ui_->main->set_lock_on_disconnect_enabled(prefs.lock_on_disconnect);
 #if defined(_WIN32) || defined(__APPLE__)
@@ -10034,6 +10047,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       stream->set_privacy_show_timer(config_center_->IsPrivacyShowTimer());
       stream->set_privacy_show_technician(config_center_->IsPrivacyShowTechnician());
       stream->set_privacy_theme_index(config_center_->GetPrivacyTheme());
+      stream->set_privacy_image_opacity(config_center_->GetPrivacyImageOpacity());
       stream->set_privacy_local_unlock(config_center_->IsPrivacyLocalUnlockAllowed());
       stream->set_privacy_black_mode(
           config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::black);
@@ -10063,6 +10077,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
         {"theme", config_center_->GetPrivacyTheme()},
         {"show_technician", config_center_->IsPrivacyShowTechnician()},
         {"technician_name", tech_name},
+        {"image_opacity", config_center_->GetPrivacyImageOpacity()},
         {"allow_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
         {"custom_text", config_center_->GetPrivacyCustomText()},
         {"black_screen", pmode == PrivacyScreenMode::black},

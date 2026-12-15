@@ -66,7 +66,8 @@ void PrivacyController::SetText(const PrivacyScreenText& text) {
       text_.show_timer == text.show_timer &&
       text_.theme == text.theme &&
       text_.show_technician == text.show_technician &&
-      text_.technician_name == text.technician_name) return;
+      text_.technician_name == text.technician_name &&
+      text_.image_opacity == text.image_opacity) return;
   if (text_.display_off != text.display_off && !engaged_.load()) last_capability_check_ = 0;
   text_ = text;
   text_pending_ = true;

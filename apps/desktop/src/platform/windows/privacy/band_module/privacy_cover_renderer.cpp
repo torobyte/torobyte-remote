@@ -25,7 +25,8 @@ std::wstring Utf8ToWideLocal(const std::string& s) {
 
 void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
                             bool& show_text, bool& show_image, bool& show_timer,
-                            int& out_theme, bool& show_technician, std::wstring& out_technician) {
+                            int& out_theme, bool& show_technician, std::wstring& out_technician,
+                            int& out_image_opacity) {
   out_text = L"Modo de privacidad activo";
   out_image.clear();
   show_text = true;
@@ -34,12 +35,13 @@ void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
   out_theme = 0;
   show_technician = true;
   out_technician.clear();
+  out_image_opacity = 100;
   std::ifstream in("C:\\ProgramData\\TorobyteRemote\\privacy_cover.txt", std::ios::binary);
   if (!in) return;
   auto clean = [](std::string& s) {
     while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
   };
-  std::string line1, line2, line3, line4, line5, line6, line7, line8;
+  std::string line1, line2, line3, line4, line5, line6, line7, line8, line9;
   if (std::getline(in, line1)) {
     clean(line1);
     if (!line1.empty()) out_text = Utf8ToWideLocal(line1);
@@ -62,9 +64,16 @@ void LoadCustomPrivacyCover(std::wstring& out_text, std::wstring& out_image,
     clean(line8);
     if (!line8.empty()) out_technician = Utf8ToWideLocal(line8);
   }
+  if (std::getline(in, line9)) {
+    clean(line9);
+    try {
+      int v = std::stoi(line9);
+      out_image_opacity = (std::max)(10, (std::min)(100, v));
+    } catch (...) {}
+  }
 }
 
-void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path) {
+void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& image_path, int opacity_pct = 100) {
   if (image_path.empty()) return;
   const int w = rect.right - rect.left;
   const int h = rect.bottom - rect.top;
@@ -174,7 +183,20 @@ void DrawBackgroundImageDynamic(HDC dc, const RECT& rect, const std::wstring& im
     HDC src_dc = CreateCompatibleDC(dc);
     if (src_dc) {
       HGDIOBJ old = SelectObject(src_dc, s_cached_bmp);
-      BitBlt(dc, rect.left, rect.top, w, h, src_dc, 0, 0, SRCCOPY);
+      const int op = (std::max)(10, (std::min)(100, opacity_pct));
+      bool blended = false;
+      if (op < 100) {
+        using AlphaBlendFn = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
+        static HMODULE s_msimg = LoadLibraryW(L"msimg32.dll");
+        static auto s_alpha = s_msimg ? reinterpret_cast<AlphaBlendFn>(GetProcAddress(s_msimg, "AlphaBlend")) : nullptr;
+        if (s_alpha) {
+          BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>((op * 255) / 100), 0};
+          blended = s_alpha(dc, rect.left, rect.top, w, h, src_dc, 0, 0, w, h, bf) != FALSE;
+        }
+      }
+      if (!blended) {
+        BitBlt(dc, rect.left, rect.top, w, h, src_dc, 0, 0, SRCCOPY);
+      }
       SelectObject(src_dc, old);
       DeleteDC(src_dc);
     }
@@ -297,15 +319,16 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   std::wstring custom_text_w, custom_image_w, tech_w;
   bool show_text = true, show_image = true, show_timer = true, show_tech = true;
   int theme = 0;
+  int image_opacity = 100;
   LoadCustomPrivacyCover(custom_text_w, custom_image_w, show_text, show_image, show_timer,
-                         theme, show_tech, tech_w);
+                         theme, show_tech, tech_w, image_opacity);
 
   const COLORREF bg_col = (theme == 1) ? RGB(15, 23, 42)
                         : (theme == 2) ? RGB(18, 14, 10)
                                        : RGB(6, 15, 36);
   FillSolidRect(dc, rect, bg_col);
   if (show_image && !custom_image_w.empty()) {
-    DrawBackgroundImageDynamic(dc, rect, custom_image_w);
+    DrawBackgroundImageDynamic(dc, rect, custom_image_w, image_opacity);
   }
 
   const bool allow_local_unlock = style == PrivacyCoverStyle::unlock_hint;

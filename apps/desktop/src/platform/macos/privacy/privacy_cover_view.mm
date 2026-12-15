@@ -228,6 +228,7 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
 @property(nonatomic) BOOL showTimer;
 @property(nonatomic) BOOL showTechnician;
 @property(nonatomic) NSInteger themeIndex;
+@property(nonatomic) NSInteger imageOpacity;
 @property(nonatomic, strong) NSDate* connectedSince;
 @property(nonatomic, strong) NSTimer* clockTimer;
 @end
@@ -241,6 +242,7 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
     _showTimer = YES;
     _showTechnician = YES;
     _themeIndex = 0;
+    _imageOpacity = 100;
     _connectedSince = [NSDate date];
     __weak CrossDeskPrivacyCoverView* weakSelf = self;
     _clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
@@ -321,9 +323,10 @@ void DrawBottomSecurePill(NSRect pillRect, CGFloat s, NSString* label,
     const CGFloat dw = iw * scale_bg;
     const CGFloat dh = ih * scale_bg;
     NSRect dst = NSMakeRect((width - dw) / 2.0, (height - dh) / 2.0, dw, dh);
+    const CGFloat imgFraction = std::clamp<CGFloat>(self.imageOpacity / 100.0, 0.1, 1.0);
     [self.customBackground drawInRect:dst fromRect:NSZeroRect
                             operation:NSCompositingOperationSourceOver
-                             fraction:1.0 respectFlipped:YES
+                             fraction:imgFraction respectFlipped:YES
                                 hints:@{NSImageHintInterpolation: @(NSImageInterpolationHigh)}];
     if (self.showText || self.showTimer || self.allowLocalUnlock) {
       const CGFloat scrimAlpha = (self.themeIndex == 1) ? 0.56 : (self.themeIndex == 2 ? 0.62 : 0.44);
@@ -580,7 +583,8 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
                                bool black_screen, NSString* custom_text,
                                NSString* custom_image_path,
                                bool show_text, bool show_image, bool show_timer,
-                               int theme, bool show_technician, NSString* technician_name) {
+                               int theme, bool show_technician, NSString* technician_name,
+                               int image_opacity) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
   cover.unlockHint = hint ?: @"Para desactivar la pantalla de privacidad, presione";
   cover.allowLocalUnlock = allow_local_unlock;
@@ -591,6 +595,7 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
   cover.themeIndex = (theme >= 0 && theme <= 2) ? theme : 0;
   cover.showTechnician = show_technician;
   cover.technicianName = technician_name ?: @"";
+  cover.imageOpacity = std::clamp(image_opacity, 10, 100);
   cover.customText = custom_text ?: @"";
   NSString* img_path = custom_image_path ?: @"";
   NSDate* file_mtime = nil;
@@ -619,12 +624,14 @@ NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allo
                                   bool black_screen, NSString* custom_text,
                                   NSString* custom_image_path,
                                   bool show_text, bool show_image, bool show_timer,
-                                  int theme, bool show_technician, NSString* technician_name) {
+                                  int theme, bool show_technician, NSString* technician_name,
+                                  int image_opacity) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
   UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen,
                             custom_text, custom_image_path,
                             show_text, show_image, show_timer,
-                            theme, show_technician, technician_name);
+                            theme, show_technician, technician_name,
+                            image_opacity);
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

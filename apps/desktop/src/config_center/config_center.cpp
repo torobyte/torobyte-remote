@@ -346,6 +346,8 @@ int ConfigCenter::Load(LoadMode mode) {
   privacy_show_timer_.store(ini_->GetBoolValue(section_, "privacy_show_timer", true));
   privacy_theme_.store(static_cast<int>(ini_->GetLongValue(section_, "privacy_theme", 0)));
   privacy_show_technician_.store(ini_->GetBoolValue(section_, "privacy_show_technician", true));
+  privacy_image_opacity_.store(std::clamp(
+      static_cast<int>(ini_->GetLongValue(section_, "privacy_image_opacity", 100)), 10, 100));
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
   {
@@ -1230,6 +1232,14 @@ std::string ConfigCenter::GetPrivacyTechnicianName() const {
 void ConfigCenter::SetPrivacyTechnicianName(const std::string& name) {
   std::lock_guard<std::mutex> lk(privacy_custom_mutex_);
   privacy_technician_name_ = name;
+}
+
+int ConfigCenter::SetPrivacyImageOpacity(int percent) {
+  percent = std::clamp(percent, 10, 100);
+  if (StoreValues({{"privacy_image_opacity", std::to_string(percent)}}) != 0)
+    return -1;
+  privacy_image_opacity_.store(percent);
+  return 0;
 }
 
 int ConfigCenter::SetNotifyDeviceStatus(bool enabled) {

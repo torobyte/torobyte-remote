@@ -26,6 +26,7 @@ struct PrivacyScreenText {
   int theme = 0;  // 0 = Cyber Neon (Torobyte), 1 = Corporate Glass, 2 = Executive Amber
   bool show_technician = true;
   std::string technician_name;
+  int image_opacity = 100;  // 10..100 percent
 };
 
 struct PrivacyCapabilities {

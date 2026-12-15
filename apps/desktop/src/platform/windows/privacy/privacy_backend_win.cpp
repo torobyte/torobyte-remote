@@ -175,7 +175,8 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
               << (text.show_timer ? "1" : "0") << "\n"
               << text.theme << "\n"
               << (text.show_technician ? "1" : "0") << "\n"
-              << tech << "\n";
+              << tech << "\n"
+              << std::clamp(text.image_opacity, 10, 100) << "\n";
           out.flush();
         }
       }
@@ -830,7 +831,20 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
               HDC wp_dc = CreateCompatibleDC(screen_dc);
               if (wp_dc) {
                 HGDIOBJ old_wp = SelectObject(wp_dc, wp_bmp);
-                BitBlt(target_dc, 0, 0, w, h, wp_dc, 0, 0, SRCCOPY);
+                const int op = std::clamp(self->fallback_text_.image_opacity, 10, 100);
+                bool blended = false;
+                if (op < 100) {
+                  using AlphaBlendFn = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
+                  static HMODULE s_msimg = LoadLibraryW(L"msimg32.dll");
+                  static auto s_alpha = s_msimg ? reinterpret_cast<AlphaBlendFn>(GetProcAddress(s_msimg, "AlphaBlend")) : nullptr;
+                  if (s_alpha) {
+                    BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>((op * 255) / 100), 0};
+                    blended = s_alpha(target_dc, 0, 0, w, h, wp_dc, 0, 0, w, h, bf) != FALSE;
+                  }
+                }
+                if (!blended) {
+                  BitBlt(target_dc, 0, 0, w, h, wp_dc, 0, 0, SRCCOPY);
+                }
                 SelectObject(wp_dc, old_wp);
                 DeleteDC(wp_dc);
               }

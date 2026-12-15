@@ -698,9 +698,11 @@ export component StreamWindow inherits Window {
     in-out property <bool> privacy-local-unlock: false;
     in-out property <bool> privacy-black-mode: false;
     in-out property <int> privacy-theme-index: 0;
+    in-out property <int> privacy-image-opacity: 100;
     in property <string> privacy-custom-image-name: "";
     callback update-privacy-option(string, bool);
     callback select-privacy-theme(int);
+    callback set-privacy-image-opacity(int);
     callback pick-privacy-image;
     // Numeric values mirror crossdesk::RemoteCursorShape and Slint's MouseCursor.
     in property <bool> use-remote-cursor: true;
@@ -999,7 +1001,7 @@ export component StreamWindow inherits Window {
     private property <length> print-menu-y: 6px;
     in-out property <bool> privacy-menu-open: false;
     private property <length> privacy-menu-width: min(306px, video.width - 8px);
-    private property <length> privacy-menu-height: 382px;
+    private property <length> privacy-menu-height: 418px;
     private property <length> privacy-menu-x: min(max(4px, privacy-button.absolute-position.x + privacy-button.width - root.privacy-menu-width), video.width - root.privacy-menu-width - 4px);
     private property <length> privacy-menu-y: 6px;
     in-out property <bool> actions-menu-open: false;
@@ -2695,6 +2697,33 @@ export component StreamWindow inherits Window {
                                 checked <=> root.privacy-local-unlock;
                                 toggled(v) => { root.update-privacy-option("local_unlock", v); }
                             }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 26px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Background opacity" : "Opacidad fondo";
+                            color: UiSurface.text-secondary; font-size: 11px;
+                            vertical-alignment: center; horizontal-stretch: 0;
+                        }
+                        Slider {
+                            horizontal-stretch: 1;
+                            minimum: 10;
+                            maximum: 100;
+                            step: 5;
+                            value: root.privacy-image-opacity;
+                            changed(v) => { root.privacy-image-opacity = round(v); }
+                            released(v) => {
+                                root.privacy-image-opacity = round(v);
+                                root.set-privacy-image-opacity(root.privacy-image-opacity);
+                            }
+                        }
+                        Text {
+                            width: 34px;
+                            text: root.privacy-image-opacity + "%";
+                            color: UiSurface.text; font-size: 10.5px; font-weight: 700;
+                            horizontal-alignment: right; vertical-alignment: center;
                         }
                     }
 

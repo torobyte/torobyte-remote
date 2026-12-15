@@ -137,6 +137,7 @@ struct UserPreferences {
   bool privacy_show_image = true;
   bool privacy_show_timer = true;
   bool privacy_show_technician = true;
+  int privacy_image_opacity = 100;
   bool privacy_local_unlock = true;
   bool lock_on_disconnect = false;
   std::string privacy_custom_text;

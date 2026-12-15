@@ -449,6 +449,7 @@ UserPreferences FetchUserPreferences(const std::string& host, int port,
   out.privacy_show_image = p.value("privacy_show_image", true);
   out.privacy_show_timer = p.value("privacy_show_timer", true);
   out.privacy_show_technician = p.value("privacy_show_technician", true);
+  out.privacy_image_opacity = std::clamp(p.value("privacy_image_opacity", 100), 10, 100);
   out.privacy_local_unlock = p.value("privacy_local_unlock", true);
   out.lock_on_disconnect = p.value("lock_on_disconnect", false);
   out.privacy_custom_text = p.value("privacy_custom_text", "");

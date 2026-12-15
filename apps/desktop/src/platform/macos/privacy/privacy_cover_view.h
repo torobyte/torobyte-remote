@@ -20,7 +20,8 @@ NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* hint, bool allow_local
                                   bool show_timer = true,
                                   int theme = 0,
                                   bool show_technician = true,
-                                  NSString* technician_name = nil);
+                                  NSString* technician_name = nil,
+                                  int image_opacity = 100);
 bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
                                bool black_screen = false,
                                NSString* custom_text = nil,
@@ -30,7 +31,8 @@ bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_un
                                bool show_timer = true,
                                int theme = 0,
                                bool show_technician = true,
-                               NSString* technician_name = nil);
+                               NSString* technician_name = nil,
+                               int image_opacity = 100);
 }
 
 #endif
