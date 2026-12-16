@@ -1726,7 +1726,7 @@ export component MainWindow inherits Window {
         // Deep-navy Torobyte brand sidebar (matching mockup 1) with HD logo, nav & mascot
         if !root.gallery-mode && !root.host-only-mode: Rectangle {
             x: 0px; y: 0px; width: root.sidebar-width; height: parent.height;
-            background: @linear-gradient(180deg, #0b224b 0%, #091b3b 48%, #081832 100%);
+            background: @linear-gradient(180deg, UiSurface.brand-sidebar 0%, UiSurface.brand-sidebar.darker(0.18) 48%, UiSurface.brand-sidebar.darker(0.35) 100%);
             z: 5;
 
             VerticalLayout {
@@ -1738,11 +1738,11 @@ export component MainWindow inherits Window {
 
                 // Crisp official transparent white+blue Torobyte logo
                 Rectangle {
-                    height: 54px;
+                    height: 60px;
                     background: transparent;
                     Image {
-                        x: 2px; y: 2px;
-                        width: parent.width - 4px; height: parent.height - 4px;
+                        x: 0px; y: 0px;
+                        width: parent.width; height: parent.height;
                         source: root.brand-has-custom-logo
                             ? root.brand-logo-image
                             : @image-url("../../../resources/branding/torobyte-logo-white.png");
@@ -1759,7 +1759,7 @@ export component MainWindow inherits Window {
                 Rectangle {
                     height: 38px; border-radius: 10px;
                     background: !root.address-book-open && !root.settings-open
-                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        ? @linear-gradient(90deg, UiSurface.brand-primary 0%, UiSurface.brand-primary.brighter(0.18) 100%)
                         : nav-home-t.has-hover ? #ffffff14 : transparent;
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 10px; spacing: 10px;
@@ -1785,8 +1785,8 @@ export component MainWindow inherits Window {
                 // Nav: Equipos (ex-Libreta)
                 Rectangle {
                     height: 38px; border-radius: 10px;
-                    background: root.address-book-open
-                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                    background: root.address-book-open && root.ab-selected-folder-id != -1
+                        ? @linear-gradient(90deg, UiSurface.brand-primary 0%, UiSurface.brand-primary.brighter(0.18) 100%)
                         : nav-eq-t.has-hover ? #ffffff14 : transparent;
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 10px; spacing: 10px;
@@ -1843,7 +1843,7 @@ export component MainWindow inherits Window {
                 Rectangle {
                     height: 38px; border-radius: 10px;
                     background: root.address-book-open && root.ab-selected-folder-id == -1
-                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        ? @linear-gradient(90deg, UiSurface.brand-primary 0%, UiSurface.brand-primary.brighter(0.18) 100%)
                         : nav-fav-t.has-hover ? #ffffff14 : transparent;
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 10px; spacing: 10px;
@@ -1875,7 +1875,7 @@ export component MainWindow inherits Window {
                 Rectangle {
                     height: 38px; border-radius: 10px;
                     background: root.settings-open
-                        ? @linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%)
+                        ? @linear-gradient(90deg, UiSurface.brand-primary 0%, UiSurface.brand-primary.brighter(0.18) 100%)
                         : nav-cfg-t.has-hover ? #ffffff14 : transparent;
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 10px; spacing: 10px;
@@ -2037,7 +2037,7 @@ export component MainWindow inherits Window {
                         alignment: start;
                         spacing: 5px;
                         Text { text: "Torobyte"; color: UiSurface.text-strong; font-size: 18px; font-weight: 800; }
-                        Text { text: "Remote"; color: #0284c7; font-size: 18px; font-weight: 800; }
+                        Text { text: "Remote"; color: UiSurface.brand-primary; font-size: 18px; font-weight: 800; }
                     }
                     Text {
                         text: root.is-english ? "Client Host Edition" : "Edición Anfitrión para Clientes";
@@ -2067,7 +2067,7 @@ export component MainWindow inherits Window {
                     }
                     Text {
                         text: root.is-english ? "Remote" : "Remoto";
-                        color: #0284c7;
+                        color: UiSurface.brand-primary;
                         font-size: 22px; font-weight: 800;
                     }
                 }
@@ -2092,11 +2092,11 @@ export component MainWindow inherits Window {
                     height: 34px;
                     border-radius: 17px;
                     background: root.address-book-open
-                        ? #0284c7
+                        ? UiSurface.brand-primary
                         : ab-touch.pressed ? ControlStyle.selected-pressed : ab-touch.has-hover ? ControlStyle.selected-hover : UiSurface.surface;
                     border-width: 1px;
                     border-color: root.address-book-open
-                        ? #0284c7
+                        ? UiSurface.brand-primary
                         : (root.account-logged-in ? UiSurface.success-border : UiSurface.edge);
                     ab-btn-layout := HorizontalLayout {
                         padding-left: 12px;
@@ -3166,10 +3166,21 @@ export component MainWindow inherits Window {
                                                     : (root.is-english ? "Set exit password (min 4 chars)..." : "Define clave de cierre (mín. 4 caracteres)...");
                                                 text <=> root.exit-lock-draft;
                                             }
-                                            SettingsButton {
-                                                width: 40px; height: 30px;
-                                                text: root.exit-lock-visible ? "🙈" : "👁";
-                                                clicked => { root.exit-lock-visible = !root.exit-lock-visible; }
+                                            Rectangle {
+                                                width: 36px; height: 30px; border-radius: UiRadius.control;
+                                                background: el-eye-t.pressed ? ControlStyle.pressed : el-eye-t.has-hover ? ControlStyle.hover : UiSurface.surface;
+                                                border-width: 1px; border-color: UiSurface.edge;
+                                                Text {
+                                                    width: parent.width; height: parent.height;
+                                                    text: root.exit-lock-visible ? FontAwesomeIcons.eye-slash : FontAwesomeIcons.eye;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                                    color: WorkbenchStyle.text;
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                                el-eye-t := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.exit-lock-visible = !root.exit-lock-visible; }
+                                                }
                                             }
                                             if root.exit-lock-enabled: SettingsButton {
                                                 width: 160px; height: 30px;
@@ -4601,11 +4612,21 @@ export component MainWindow inherits Window {
                         placeholder-text: root.is-english ? "Enter personal password..." : "Ingresa contraseña personal...";
                         text <=> root.new-password-input;
                     }
-                    SettingsButton {
-                        width: 42px;
-                        height: 38px;
-                        text: root.new-password-visible ? "🙈" : "👁";
-                        clicked => { root.new-password-visible = !root.new-password-visible; }
+                    Rectangle {
+                        width: 40px; height: 38px; border-radius: UiRadius.control;
+                        background: pw-eye-t.pressed ? ControlStyle.pressed : pw-eye-t.has-hover ? ControlStyle.hover : UiSurface.surface;
+                        border-width: 1px; border-color: UiSurface.edge;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            text: root.new-password-visible ? FontAwesomeIcons.eye-slash : FontAwesomeIcons.eye;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                            color: WorkbenchStyle.text;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        pw-eye-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.new-password-visible = !root.new-password-visible; }
+                        }
                     }
                 }
                 if root.reset-password-invalid: Text {
@@ -6631,7 +6652,7 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                     }
                     Text {
-                        text: root.sr-folder-name != "" ? "📁 " + root.sr-folder-name : "🔒 Cifrado E2E";
+                        text: "Cifrado E2E";
                         color: #475569;
                         font-size: 11px;
                         font-weight: 600;

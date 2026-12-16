@@ -1498,6 +1498,7 @@ struct GuiApplication::SlintUi {
   bool ab_callbacks_bound = false;
   std::optional<account::SavedSession> account_session;
   int guest_session_limit_seconds = 60;
+  bool exit_lock_pending_uninstall = false;
   std::chrono::steady_clock::time_point last_branding_poll{};
   std::atomic<bool> branding_poll_in_flight{false};
   std::chrono::steady_clock::time_point last_telemetry_poll{};
@@ -2713,6 +2714,31 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     main->set_exit_lock_prompt_input("");
     main->set_exit_lock_prompt_error("");
     exit_lock::MarkAuthorizedExit();
+    if (ui_ && ui_->exit_lock_pending_uninstall) {
+      ui_->exit_lock_pending_uninstall = false;
+#ifdef __APPLE__
+      std::thread([]() {
+        if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remoto.app")) {
+          std::system("open \"/Applications/Desinstalar Torobyte Remoto.app\" &");
+        } else if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remote.app")) {
+          std::system("open \"/Applications/Desinstalar Torobyte Remote.app\" &");
+        } else {
+          std::system(
+              "osascript -e 'display dialog \"¿Deseas desinstalar Torobyte Remote y eliminar todas sus configuraciones, caché, registros e impresora virtual?\" "
+              "with title \"Desinstalar Torobyte Remote\" buttons {\"Cancelar\", \"Desinstalar todo\"} default button \"Cancelar\" with icon caution' "
+              "&& osascript -e 'do shell script \"pkill -x CrossDesk || true; pkill -x Torobyte\\\\ Remote || true; "
+              "rm -rf /Applications/Torobyte\\\\ Remote.app /Applications/Torobyte\\\\ Remote\\\\ Host.app /Applications/Desinstalar\\\\ Torobyte\\\\ Remote.app "
+              "/Library/Audio/Plug-Ins/HAL/CrossDeskMicrophone.driver /usr/libexec/cups/backend/torobyte-print /Users/Shared/TorobyteRemotePrintSpool; "
+              "lpadmin -x Torobyte_Remote_Printer 2>/dev/null || true; "
+              "rm -rf $HOME/.config/CrossDesk $HOME/.cache/CrossDesk $HOME/Library/Logs/CrossDesk $HOME/Library/LaunchAgents/CrossDesk.plist; "
+              "security delete-generic-password -s \\\"CrossDesk Saved Passwords\\\" 2>/dev/null || true; "
+              "security delete-generic-password -s \\\"CrossDesk Connection\\\" 2>/dev/null || true; "
+              "security delete-generic-password -s \\\"CrossDesk Windows Unlock\\\" 2>/dev/null || true\" with administrator privileges' &");
+        }
+      }).detach();
+#endif
+      return;
+    }
     exit_ = true;
   });
   main->on_copy_local_id([this] {
@@ -3319,6 +3345,12 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
     if (ui_) ui_->main->set_access_request_open(false);
     if (to_id.empty() || req_id.empty() || password_saved_[0] == '\0') return;
+    {
+      std::lock_guard lock(sr_mutex_);
+      sr_approved_controllers_.insert(to_id);
+      const std::string digits = StripNineDigits(to_id);
+      if (digits.size() == 9) sr_approved_controllers_.insert(digits);
+    }
     const std::string payload = nlohmann::json{
         {"type", "access_response"},
         {"to_id", to_id},
@@ -3415,6 +3447,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
 #ifdef __APPLE__
   main->set_macos_uninstall_available(true);
   main->on_uninstall_macos_app([this] {
+    if (config_center_ && config_center_->IsExitLockEnabled() && ui_) {
+      ui_->exit_lock_pending_uninstall = true;
+      ui_->main->set_exit_lock_prompt_input("");
+      ui_->main->set_exit_lock_prompt_error("Ingresa la clave de protección para desinstalar.");
+      ui_->main->set_exit_lock_prompt_open(true);
+      return;
+    }
     std::thread([]() {
       if (std::filesystem::exists("/Applications/Desinstalar Torobyte Remoto.app")) {
         std::system("open \"/Applications/Desinstalar Torobyte Remoto.app\" &");
@@ -6388,6 +6427,7 @@ void GuiRuntime::PersistChatHistoryEntry(const std::string& raw_peer_id,
   std::lock_guard io_lock(history_io_mutex);
   const std::string peer_id = StripNineDigits(raw_peer_id);
   if (peer_id.size() != 9 || text.empty() || cache_path_.empty()) return;
+  if (text.rfind("__TB_CALL__:", 0) == 0 || text.rfind("__TB_CALL_END__:", 0) == 0) return;
   auto history = account::LoadLocalChatHistory(cache_path_, peer_id);
   const std::string sender_id = StripNineDigits(raw_sender_id);
   const std::string recipient_id = StripNineDigits(raw_recipient_id);
@@ -6426,6 +6466,7 @@ void GuiRuntime::LoadPeerChatHistoryIntoSession(
   std::lock_guard lock(props->chat_mutex_);
   if (!props->chat_messages_.empty()) return;
   for (const auto& m : history) {
+    if (m.text.rfind("__TB_CALL__:", 0) == 0 || m.text.rfind("__TB_CALL_END__:", 0) == 0) continue;
     const bool from_local = (!my_id.empty() && m.sender_id == my_id);
     const std::string label = from_local
                                   ? (english ? "You" : "Tú")
@@ -6659,6 +6700,24 @@ void GuiRuntime::HandleIncomingSystemAction(const std::string& remote_id,
     ShellExecuteW(nullptr, L"open", L"shutdown.exe", L"/s /t 3 /f", nullptr, SW_HIDE);
     return;
   }
+  if (action == "install_remote_host" || action == "install_remote_full") {
+    const bool want_host = (action == "install_remote_host");
+    std::thread([want_host]() {
+      const std::string filter = want_host
+          ? "$_.name -match 'Host.*x64.*\\.exe$' -or $_.name -match 'Host.*\\.exe$'"
+          : "$_.name -match '(Torobyte|CrossDesk).*x64.*\\.exe$' -and $_.name -notmatch 'Host|QuickSupport|QS|Portable'";
+      const std::string ps =
+          "$ErrorActionPreference='Stop';"
+          "$r=Invoke-RestMethod -Uri 'https://api.github.com/repos/torobyte/torobyte-remote/releases/latest' -Headers @{'User-Agent'='TorobyteRemote'};"
+          "$a=$r.assets | Where-Object { " + filter + " } | Select-Object -First 1;"
+          "if(-not $a){ $a=$r.assets | Where-Object { $_.name -like '*.exe' -and $_.name -notlike '*QS*' } | Select-Object -First 1 };"
+          "if($a){ $dst=Join-Path $env:TEMP $a.name; Invoke-WebRequest -Uri $a.browser_download_url -OutFile $dst; Start-Process -FilePath $dst -Verb RunAs }";
+      std::wstring wps(ps.begin(), ps.end());
+      std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"" + wps + L"\"";
+      ShellExecuteW(nullptr, L"open", L"powershell.exe", args.c_str(), nullptr, SW_HIDE);
+    }).detach();
+    return;
+  }
 #elif defined(__APPLE__)
   auto run_bg = [](const char* cmd) {
     std::thread([c = std::string(cmd)]() {
@@ -6680,6 +6739,25 @@ void GuiRuntime::HandleIncomingSystemAction(const std::string& remote_id,
     run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to restart'");
   } else if (action == "shutdown") {
     run_bg("/usr/bin/osascript -e 'tell application \"System Events\" to shut down'");
+  } else if (action == "install_remote_host" || action == "install_remote_full") {
+    const bool want_host = (action == "install_remote_host");
+    std::thread([want_host]() {
+      const char* arch_pat =
+#if defined(__aarch64__) || defined(__arm64__)
+          "arm64";
+#else
+          "x64";
+#endif
+      const std::string cmd =
+          std::string("python3 -c \"import json,urllib.request,subprocess,os; "
+          "rel=json.loads(urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/torobyte/torobyte-remote/releases/latest',headers={'User-Agent':'TorobyteRemote'})).read()); "
+          "assets=[a for a in rel.get('assets',[]) if a['name'].endswith('.dmg') and '") + arch_pat + "' in a['name'].lower()]; "
+          "cand=[a for a in assets if " + (want_host ? "'host' in a['name'].lower()" : "'host' not in a['name'].lower()") + "]; "
+          "a=(cand or assets)[0]; dst='/tmp/'+a['name']; "
+          "urllib.request.urlretrieve(a['browser_download_url'],dst); subprocess.Popen(['open',dst])\" &";
+      const int rc = std::system(cmd.c_str());
+      (void)rc;
+    }).detach();
   }
 #else
   (void)action;
@@ -7904,7 +7982,7 @@ void GuiApplication::SyncMainWindow() {
         std::string tech_name;
         std::string folder_name;
         const bool ok = account::CheckinSoporteRapido(
-            host, port, tok, dev_id, display_name, pw, plat, desc, &tech_name, &folder_name);
+            host, port, tok, dev_id, display_name, "", plat, desc, &tech_name, &folder_name);
         {
           std::lock_guard lock(sr_mutex_);
           if (ok) {
@@ -11953,8 +12031,12 @@ void GuiApplication::RefreshPublicBranding(bool force) {
       }
       return slint::Color::from_rgb_uint8(dr, dg, db);
     };
-    ui_->main->set_brand_primary_color(parse_hex(b.primary_color, 2, 132, 199));
-    ui_->main->set_brand_sidebar_color(parse_hex(b.accent_color, 11, 34, 75));
+    const auto prim = parse_hex(b.primary_color, 2, 132, 199);
+    const auto side = parse_hex(b.accent_color, 11, 34, 75);
+    ui_->main->set_brand_primary_color(prim);
+    ui_->main->set_brand_sidebar_color(side);
+    ui_->main->global<ui::UiSurface>().set_brand_primary(prim);
+    ui_->main->global<ui::UiSurface>().set_brand_sidebar(side);
     // Apply server-managed Video Quality & Fluidity Policy locally + to active sessions
     {
       bool policy_changed = false;
@@ -12011,8 +12093,63 @@ void GuiApplication::RefreshPublicBranding(bool force) {
         }
       }
     }
+    auto load_crisp = [](const std::string& path, uint32_t max_w, uint32_t max_h) -> slint::Image {
+      auto img = slint::Image::load_from_path(slint::SharedString(path));
+      const auto sz = img.size();
+      if (sz.width == 0 || sz.height == 0) return img;
+      if (sz.width <= max_w && sz.height <= max_h) return img;
+      auto src_opt = img.to_rgba8();
+      if (!src_opt.has_value()) return img;
+      const auto& src = *src_opt;
+      const double scale = std::min(static_cast<double>(max_w) / sz.width,
+                                    static_cast<double>(max_h) / sz.height);
+      const uint32_t dw = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(sz.width * scale)));
+      const uint32_t dh = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(sz.height * scale)));
+      slint::SharedPixelBuffer<slint::Rgba8Pixel> dst(dw, dh);
+      const auto* sp = src.begin();
+      auto* dp = dst.begin();
+      for (uint32_t y = 0; y < dh; ++y) {
+        const double sy0 = (static_cast<double>(y) * sz.height) / dh;
+        const double sy1 = (static_cast<double>(y + 1) * sz.height) / dh;
+        const uint32_t iy0 = static_cast<uint32_t>(sy0);
+        const uint32_t iy1 = std::min<uint32_t>(sz.height, static_cast<uint32_t>(std::ceil(sy1)));
+        for (uint32_t x = 0; x < dw; ++x) {
+          const double sx0 = (static_cast<double>(x) * sz.width) / dw;
+          const double sx1 = (static_cast<double>(x + 1) * sz.width) / dw;
+          const uint32_t ix0 = static_cast<uint32_t>(sx0);
+          const uint32_t ix1 = std::min<uint32_t>(sz.width, static_cast<uint32_t>(std::ceil(sx1)));
+          double r = 0, g = 0, bl = 0, a = 0, wsum = 0;
+          for (uint32_t sy = iy0; sy < iy1; ++sy) {
+            const double wy = std::min<double>(sy + 1, sy1) - std::max<double>(sy, sy0);
+            for (uint32_t sx = ix0; sx < ix1; ++sx) {
+              const double wx = std::min<double>(sx + 1, sx1) - std::max<double>(sx, sx0);
+              const double w = wx * wy;
+              const auto& px = sp[sy * sz.width + sx];
+              const double pa = px.a / 255.0;
+              r += px.r * pa * w;
+              g += px.g * pa * w;
+              bl += px.b * pa * w;
+              a += px.a * w;
+              wsum += w;
+            }
+          }
+          if (wsum > 0 && a > 0.001) {
+            const double avg_a = a / wsum;
+            const double inv = 255.0 / a;
+            dp[y * dw + x] = slint::Rgba8Pixel{
+                static_cast<uint8_t>(std::clamp(std::lround(r * inv), 0L, 255L)),
+                static_cast<uint8_t>(std::clamp(std::lround(g * inv), 0L, 255L)),
+                static_cast<uint8_t>(std::clamp(std::lround(bl * inv), 0L, 255L)),
+                static_cast<uint8_t>(std::clamp(std::lround(avg_a), 0L, 255L))};
+          } else {
+            dp[y * dw + x] = slint::Rgba8Pixel{0, 0, 0, 0};
+          }
+        }
+      }
+      return slint::Image(dst);
+    };
     if (!b.local_logo_path.empty()) {
-      auto img = slint::Image::load_from_path(slint::SharedString(b.local_logo_path));
+      auto img = load_crisp(b.local_logo_path, 384, 120);
       if (img.size().width > 0 && img.size().height > 0) {
         ui_->main->set_brand_logo_image(img);
         ui_->main->set_brand_has_custom_logo(true);
@@ -12021,7 +12158,7 @@ void GuiApplication::RefreshPublicBranding(bool force) {
       ui_->main->set_brand_has_custom_logo(false);
     }
     if (!b.local_mascot_path.empty()) {
-      auto img = slint::Image::load_from_path(slint::SharedString(b.local_mascot_path));
+      auto img = load_crisp(b.local_mascot_path, 360, 360);
       if (img.size().width > 0 && img.size().height > 0) {
         ui_->main->set_brand_mascot_image(img);
         ui_->main->set_brand_has_custom_mascot(true);
@@ -12072,9 +12209,8 @@ void GuiApplication::InitAccountSession() {
     account::SoporteRapidoRuntimeConfig saved_sr;
     const bool has_saved_sr = account::LoadSavedSrLink(cache_path_, &saved_sr);
     const bool is_first_run_qs = sr.active && !has_saved_sr;
-    if (!sr.active && has_saved_sr) {
-      sr = std::move(saved_sr);
-    }
+    // IMPORTANT: Never inherit QuickSupport visual mode in Full installed app!
+    // QuickSupport mode only activates when launched from a portable QuickSupport package (sr.active == true).
     if (sr.active) {
       const std::string sr_slug = sr.slug;
       const std::string sr_tok = sr.token;
@@ -13177,6 +13313,7 @@ void GuiApplication::OpenStandaloneChat(const std::string& raw_peer_id,
     host_chat_peer_name_ = resolved_label;
     host_chat_messages_.clear();
     for (const auto& m : local_hist) {
+      if (m.text.rfind("__TB_CALL__:", 0) == 0 || m.text.rfind("__TB_CALL_END__:", 0) == 0) continue;
       const bool from_local = (!my_id.empty() && m.sender_id == my_id);
       const std::string sender_disp =
           from_local ? (english ? "You" : "Tú")
@@ -13778,8 +13915,7 @@ void GuiApplication::RefreshAddressBook() {
   const auto [host, port] = ActiveAccountServer();
   const std::string token = ui_->account_session->token;
   auto alive = ui_->account_alive;
-  ui_->main->set_ab_busy(true);
-  ui_->main->set_ab_error_text("");
+  // Silent background refresh: never toggle ab_busy so buttons/UI don't flicker ("Sincronizando...")
   std::thread([this, alive, host, port, token] {
     auto ab_res = account::FetchAddressBook(host, port, token);
     auto tech_res = ab_res.ok ? account::FetchTechnicians(host, port, token)
@@ -13788,7 +13924,6 @@ void GuiApplication::RefreshAddressBook() {
         [this, alive, ab_res = std::move(ab_res),
          tech_res = std::move(tech_res)]() mutable {
           if (!alive->load() || !ui_) return;
-          ui_->main->set_ab_busy(false);
           if (!ab_res.ok) {
             const bool explicit_auth_revoked =
                 (ab_res.error.http_status == 401 && ab_res.error.code == "unauthorized") ||

@@ -394,6 +394,18 @@ int main(int argc, char* argv[]) {
   if (argc == 3 && std::strcmp(argv[1], "--exit-watchdog") == 0) {
     return crossdesk::exit_lock::RunWatchdogLoop(std::strtoll(argv[2], nullptr, 10));
   }
+  if (argc == 2 && std::strcmp(argv[1], "--is-exit-lock-enabled") == 0) {
+    crossdesk::PathManager paths("CrossDesk");
+    crossdesk::ConfigCenter cfg(paths.GetConfigPath().string());
+    return cfg.IsExitLockEnabled() ? 0 : 1;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--verify-exit-lock") == 0) {
+    crossdesk::PathManager paths("CrossDesk");
+    crossdesk::ConfigCenter cfg(paths.GetConfigPath().string());
+    if (!cfg.IsExitLockEnabled()) return 0;
+    const std::string h = crossdesk::ConfigCenter::HashExitLockPassword(argv[2]);
+    return (!h.empty() && h == cfg.GetExitLockPasswordHash()) ? 0 : 1;
+  }
 #ifdef __APPLE__
   if (argc == 2 && std::strcmp(argv[1], "--mac-privacy-display-guard") == 0) {
     crossdesk::PathManager paths("CrossDesk");

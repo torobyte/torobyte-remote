@@ -2849,6 +2849,41 @@ export component StreamWindow inherits Window {
                         SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
                         Rectangle {
                             height: 30px; border-radius: UiRadius.control;
+                            background: inst-host-touch.pressed ? UiSurface.info-border : (inst-host-touch.has-hover ? UiSurface.info-bg : UiSurface.surface-subtle);
+                            border-width: 1px; border-color: UiSurface.info-border;
+                            Text {
+                                text: root.is-english ? "Install Torobyte Host (Permanent)" : "Instalar Torobyte Host (permanente)";
+                                color: UiSurface.info-text; font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            inst-host-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.remote-system-action("install_remote_host");
+                                    root.close-control-menus();
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 30px; border-radius: UiRadius.control;
+                            background: inst-full-touch.pressed ? UiSurface.info-border : (inst-full-touch.has-hover ? UiSurface.info-bg : UiSurface.surface-subtle);
+                            border-width: 1px; border-color: UiSurface.info-border;
+                            Text {
+                                text: root.is-english ? "Install Torobyte Full (Complete)" : "Instalar Torobyte Full (completo)";
+                                color: UiSurface.info-text; font-size: 11px; font-weight: 600;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            inst-full-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.remote-system-action("install_remote_full");
+                                    root.close-control-menus();
+                                }
+                            }
+                        }
+                        SurfaceSeparator { height: 1px; outline-color: UiSurface.separator; }
+                        Rectangle {
+                            height: 30px; border-radius: UiRadius.control;
                             background: root.reboot-confirm-armed
                                 ? (reb-touch.pressed ? #991b1b : #dc2626)
                                 : (reb-touch.pressed ? UiSurface.error-bg : UiSurface.surface-subtle);

@@ -82,9 +82,9 @@ export global ButtonStyle {
     out property <color> hover-border: UiSurface.dark-mode ? #60a5fa : #7e9fd1;
     out property <color> pressed-border: UiSurface.dark-mode ? #3b82f6 : #6488bf;
     out property <color> disabled-border: UiSurface.dark-mode ? #293548 : #dce2eb;
-    out property <color> selected: #3564e3;
-    out property <color> selected-hover: #4574f0;
-    out property <color> selected-pressed: #254cc0;
+    out property <color> selected: UiSurface.brand-primary;
+    out property <color> selected-hover: UiSurface.brand-primary.brighter(0.12);
+    out property <color> selected-pressed: UiSurface.brand-primary.darker(0.15);
 }
 
 // ImGui loads a 32px font atlas and applies per-window font scales. These
@@ -562,9 +562,9 @@ export component PrimaryButton inherits FlatSurface {
     min-width: 72px;
     height: 32px;
     background: !root.enabled ? (UiSurface.dark-mode ? #334155 : #b8c1d1)
-              : touch.pressed ? #254cc0
-              : touch.has-hover ? #4574f0
-              : #3564e3;
+              : touch.pressed ? UiSurface.brand-primary.darker(0.15)
+              : touch.has-hover ? UiSurface.brand-primary.brighter(0.12)
+              : UiSurface.brand-primary;
     outline-enabled: false;
     border-radius: UiRadius.control;
     animate background { duration: 100ms; }

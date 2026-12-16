@@ -62,6 +62,9 @@ UninstPage custom un.DataPage un.LeaveDataPage
 Var UpdateMode
 Var PurgeCheckbox
 Var PurgeLocalData
+Var ExitLockActive
+Var ExitLockInput
+Var ExitLockPass
 
 Function .onInit
     !if "${TARGET_ARCH}" == "x64"
@@ -356,14 +359,40 @@ Function un.DataPage
     ${If} $0 == error
         Abort
     ${EndIf}
+    StrCpy $ExitLockActive "0"
+    IfFileExists "$INSTDIR\TorobyteRemote.exe" 0 +5
+        nsExec::Exec '"$INSTDIR\TorobyteRemote.exe" --is-exit-lock-enabled'
+        Pop $1
+        ${If} $1 == 0
+            StrCpy $ExitLockActive "1"
+        ${EndIf}
     ${NSD_CreateCheckbox} 0 4u 100% 14u "Eliminar también los datos locales de Torobyte Remote"
     Pop $PurgeCheckbox
-    ${NSD_CreateLabel} 12u 23u 94% 42u "Elimina el ID del equipo, contraseñas guardadas, dispositivos de confianza, ajustes, historial de conexiones y registros. Esta acción no se puede deshacer."
+    ${NSD_CreateLabel} 12u 23u 94% 38u "Elimina el ID del equipo, contraseñas guardadas, dispositivos de confianza, ajustes, historial de conexiones y registros. Esta acción no se puede deshacer."
     Pop $0
+    ${If} $ExitLockActive == "1"
+        ${NSD_CreateLabel} 0 68u 100% 14u "Protección contra cierre activa — ingresa la clave para desinstalar:"
+        Pop $0
+        ${NSD_CreatePassword} 0 84u 100% 14u ""
+        Pop $ExitLockInput
+    ${EndIf}
     nsDialogs::Show
 FunctionEnd
 
 Function un.LeaveDataPage
+    ${If} $ExitLockActive == "1"
+        ${NSD_GetText} $ExitLockInput $ExitLockPass
+        ${If} $ExitLockPass == ""
+            MessageBox MB_ICONSTOP|MB_OK "Debes ingresar la contraseña de protección contra cierre para desinstalar Torobyte Remoto."
+            Abort
+        ${EndIf}
+        nsExec::Exec '"$INSTDIR\TorobyteRemote.exe" --verify-exit-lock "$ExitLockPass"'
+        Pop $1
+        ${If} $1 != 0
+            MessageBox MB_ICONSTOP|MB_OK "Contraseña de protección incorrecta. No se puede desinstalar Torobyte Remoto."
+            Abort
+        ${EndIf}
+    ${EndIf}
     ${NSD_GetState} $PurgeCheckbox $PurgeLocalData
 FunctionEnd
 

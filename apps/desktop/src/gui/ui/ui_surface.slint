@@ -4,6 +4,8 @@ import { Palette } from "std-widgets.slint";
 // Interaction states use their actual colors, including focus and validation.
 export global UiSurface {
     in-out property <bool> dark-mode: false;
+    in-out property <color> brand-primary: #0284c7;
+    in-out property <color> brand-sidebar: #0b224b;
     public function apply-dark-mode(dark: bool) {
         root.dark-mode = dark;
         Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
