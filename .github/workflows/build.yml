@@ -663,7 +663,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: torobyte-soporte-rapido-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}
-          path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-soporte-rapido-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.exe
+          path: ${{ github.workspace }}/apps/desktop/scripts/windows/torobyte-soporte-rapido-win-${{ matrix.arch }}-${{ env.VERSION_NUM }}.zip
           if-no-files-found: error
 
       - name: Publish Windows (${{ matrix.arch }}) directly to GitHub Release
@@ -676,7 +676,7 @@ jobs:
           gh release upload $env:GITHUB_REF_NAME `
             "$dir\torobyte-remote-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
             "$dir\torobyte-remote-host-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
-            "$dir\torobyte-soporte-rapido-win-${{ matrix.arch }}-$($env:VERSION_NUM).exe" `
+            "$dir\torobyte-soporte-rapido-win-${{ matrix.arch }}-$($env:VERSION_NUM).zip" `
             --clobber
 
   build-android:

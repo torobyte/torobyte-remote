@@ -115,6 +115,31 @@ if ($Portable) {
   return
 }
 
+if ($SoporteRapido) {
+  $archive = Join-Path $scriptDir "torobyte-soporte-rapido-win-$Arch-$normalizedVersion.zip"
+  $stageDir = Join-Path $scriptDir ("qs-stage-" + [guid]::NewGuid())
+  $temporary = Join-Path $scriptDir ("qs-" + [guid]::NewGuid() + ".zip")
+  try {
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $releaseDir "crossdesk.exe") -Destination (Join-Path $stageDir "Torobyte Soporte Rapido.exe") -Force
+    foreach ($helper in "crossdesk_privacy_cursor_helper.exe") {
+      $hp = Join-Path $releaseDir $helper
+      if (Test-Path -LiteralPath $hp -PathType Leaf) {
+        Copy-Item -LiteralPath $hp -Destination $stageDir -Force
+      }
+    }
+    Get-ChildItem -LiteralPath $releaseDir -Filter "*.dll" -File | Where-Object { $_.Name -ne "crossdesk_unlock.dll" } | ForEach-Object {
+      Copy-Item -LiteralPath $_.FullName -Destination $stageDir -Force
+    }
+    Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $temporary
+    Move-Item -LiteralPath $temporary -Destination $archive -Force
+  } finally {
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+  }
+  return
+}
+
 Push-Location $scriptDir
 try {
   $nsisArgs = @(
@@ -123,14 +148,10 @@ try {
     "/DTARGET_ARCH=$Arch",
     "/DAPP_BUILD_DIR=$releaseDir"
   )
-  if ($SoporteRapido) {
-    & makensis @nsisArgs "soporte_rapido_portable.nsi"
-  } else {
-    if ($HostOnly) {
-      $nsisArgs += "/DHOST_ONLY=1"
-    }
-    & makensis @nsisArgs "nsis_script.nsi"
+  if ($HostOnly) {
+    $nsisArgs += "/DHOST_ONLY=1"
   }
+  & makensis @nsisArgs "nsis_script.nsi"
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
