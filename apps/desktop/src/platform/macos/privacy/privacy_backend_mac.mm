@@ -283,11 +283,13 @@ class MacPrivacyBackend final : public PrivacyBackend {
         CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp) |
         CGEventMaskBit(kCGEventOtherMouseDragged) | CGEventMaskBit(kCGEventScrollWheel) |
         CGEventMaskBit(14); // NX_SYSDEFINED: media/brightness keys.
-    tap_ = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap,
-                           kCGEventTapOptionDefault, mask, Input, this);
-    if (!tap_) {
-      tap_ = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
-                              kCGEventTapOptionDefault, mask, Input, this);
+    if (AXIsProcessTrusted()) {
+      tap_ = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap,
+                             kCGEventTapOptionDefault, mask, Input, this);
+      if (!tap_) {
+        tap_ = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                                kCGEventTapOptionDefault, mask, Input, this);
+      }
     }
     if (tap_) {
       tap_source_ = CFMachPortCreateRunLoopSource(nullptr, tap_, 0);
@@ -302,9 +304,13 @@ class MacPrivacyBackend final : public PrivacyBackend {
       LOG_WARN("macOS privacy: input event tap unavailable (continuing with visual cover)");
     }
     if (text.display_off) {
-      if (!display_off_.Start(error)) return false;
-      PublishCovers({}, 0, display_off_.target());
-      return true;
+      std::string disp_err;
+      if (display_off_.Start(disp_err)) {
+        PublishCovers({}, 0, display_off_.target());
+        return true;
+      }
+      LOG_WARN("macOS privacy: display_off unavailable ({}); falling back to visual cover",
+               disp_err);
     }
     {
       std::lock_guard lock(state_->mutex);
@@ -388,8 +394,9 @@ class MacPrivacyBackend final : public PrivacyBackend {
   }
   PrivacyHealth Poll() override {
     if (emergency_) { emergency_ = false; return {{}, true}; }
-    if (tap_ && (tap_failed_ || !CGEventTapIsEnabled(tap_) || !AXIsProcessTrusted()))
-      return {"Local input protection interrupted; privacy screen unavailable", false};
+    if (tap_ && !CGEventTapIsEnabled(tap_)) {
+      CGEventTapEnable(tap_, true);
+    }
     if (display_off_.target()) {
       const auto now = Clock::now();
       if (now >= next_isolation_check_) {
@@ -447,8 +454,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
   static CGEventRef Input(CGEventTapProxy, CGEventType type, CGEventRef event, void* context) {
     auto* self = static_cast<MacPrivacyBackend*>(context);
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-      self->tap_failed_ = true;
-      CGEventTapEnable(self->tap_, true); // Keep the local recovery chord usable.
+      CGEventTapEnable(self->tap_, true); // Re-enable without tearing down privacy screen.
       return event;
     }
     if (!event) return event;

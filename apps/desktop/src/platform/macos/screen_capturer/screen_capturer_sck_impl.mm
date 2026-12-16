@@ -1354,6 +1354,11 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
     return 0;
   }
 
+  void SetPrivacyController(PrivacyController* privacy) override {
+    std::lock_guard lock(mutex_);
+    privacy_ = privacy;
+  }
+
   void SetCaptureFrameRate(int fps) override {
     std::lock_guard lock(mutex_);
     fps_ = std::clamp(fps, 5, 30);
@@ -1368,6 +1373,7 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
 
   int Start(bool) override {
     Stop();
+    PrivacyController* privacy = nullptr;
     {
       std::lock_guard lock(mutex_);
       RefreshDisplaysLocked();
@@ -1375,17 +1381,22 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
       running_ = true;
       paused_ = false;
       sent_first_frame_ = false;
+      privacy = privacy_;
     }
+    if (privacy) privacy->CaptureChanged(true);
     worker_ = std::thread([this]() { CaptureLoop(); });
     return 0;
   }
 
   int Stop() override {
+    PrivacyController* privacy = nullptr;
     {
       std::lock_guard lock(mutex_);
       running_ = false;
+      privacy = privacy_;
     }
     if (worker_.joinable()) worker_.join();
+    if (privacy) privacy->CaptureChanged(false);
     return 0;
   }
 
@@ -1488,8 +1499,12 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
 
   void CaptureLoop() {
     using CreateImageFn = CGImageRef (*)(CGDirectDisplayID);
+    using WindowListCreateImageFn =
+        CGImageRef (*)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
     auto create_image = reinterpret_cast<CreateImageFn>(
         dlsym(RTLD_DEFAULT, "CGDisplayCreateImage"));
+    auto create_window_list_image = reinterpret_cast<WindowListCreateImageFn>(
+        dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
     if (!create_image) {
       LOG_ERROR("Legacy macOS capture unavailable: CGDisplayCreateImage missing");
       return;
@@ -1498,6 +1513,56 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
     std::vector<uint8_t> bgra;
     std::vector<uint8_t> nv12;
     CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+    uint64_t cached_privacy_rev = 0;
+    CGDirectDisplayID cached_display_id = 0;
+    CGWindowID cached_cover_win = kCGNullWindowID;
+
+    auto resolve_cover_window = [&](CGDirectDisplayID disp_id,
+                                    const MacPrivacyCaptureState& pstate) -> CGWindowID {
+      if (pstate.excluded_windows.empty()) {
+        cached_privacy_rev = pstate.revision;
+        cached_display_id = disp_id;
+        cached_cover_win = kCGNullWindowID;
+        return kCGNullWindowID;
+      }
+      if (pstate.revision == cached_privacy_rev && disp_id == cached_display_id &&
+          cached_cover_win != kCGNullWindowID) {
+        return cached_cover_win;
+      }
+      const CGRect disp_bounds = CGDisplayBounds(disp_id);
+      CGWindowID matched = kCGNullWindowID;
+      @autoreleasepool {
+        NSArray* windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID));
+        if (windows) {
+          for (NSDictionary* info in windows) {
+            const uint32_t wid =
+                [info[(__bridge NSString*)kCGWindowNumber] unsignedIntValue];
+            if (std::find(pstate.excluded_windows.begin(), pstate.excluded_windows.end(),
+                          wid) == pstate.excluded_windows.end()) {
+              continue;
+            }
+            CGRect wbounds{};
+            if (CGRectMakeWithDictionaryRepresentation(
+                    (__bridge CFDictionaryRef)info[(__bridge NSString*)kCGWindowBounds],
+                    &wbounds) &&
+                CGRectIntersectsRect(wbounds, disp_bounds)) {
+              matched = static_cast<CGWindowID>(wid);
+              break;
+            }
+          }
+        }
+      }
+      if (matched == kCGNullWindowID) {
+        matched = static_cast<CGWindowID>(pstate.excluded_windows.front());
+      }
+      cached_privacy_rev = pstate.revision;
+      cached_display_id = disp_id;
+      cached_cover_win = matched;
+      return matched;
+    };
+
     while (true) {
       const auto frame_start = std::chrono::steady_clock::now();
       CGDirectDisplayID display_id = 0;
@@ -1521,7 +1586,25 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
         }
       }
       if (!paused_.load() && display_id != 0 && callback) {
-        CGImageRef image = create_image(display_id);
+        const auto privacy_capture = GetMacPrivacyCaptureState();
+        CGImageRef image = nullptr;
+        if (!privacy_capture.excluded_windows.empty() && create_window_list_image) {
+          const CGWindowID cover_wid = resolve_cover_window(display_id, privacy_capture);
+          if (privacy_capture.applied_revision != privacy_capture.revision) {
+            AcknowledgeMacPrivacyCapture(privacy_capture.revision);
+          }
+          if (cover_wid != kCGNullWindowID) {
+            const CGRect disp_bounds = CGDisplayBounds(display_id);
+            image = create_window_list_image(
+                disp_bounds, kCGWindowListOptionOnScreenBelowWindow, cover_wid,
+                kCGWindowImageDefault);
+          }
+        } else if (privacy_capture.applied_revision != privacy_capture.revision) {
+          AcknowledgeMacPrivacyCapture(privacy_capture.revision);
+        }
+        if (!image) {
+          image = create_image(display_id);
+        }
         if (image) {
           int w = static_cast<int>(CGImageGetWidth(image)) & ~1;
           int h = static_cast<int>(CGImageGetHeight(image)) & ~1;
@@ -1568,6 +1651,7 @@ class ScreenCapturerLegacyMac final : public ScreenCapturer {
   int fps_ = 20;
   int current_index_ = 0;
   cb_desktop_data on_data_;
+  PrivacyController* privacy_ = nullptr;
   std::vector<DisplayInfo> displays_;
   std::vector<CGDirectDisplayID> display_ids_;
 };
