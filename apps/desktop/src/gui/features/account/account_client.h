@@ -29,8 +29,12 @@ struct PublicBranding {
   std::string logo_url;
   std::string mascot_url;
   bool show_mascot = true;
+  std::string mascot_sprite_url;
+  int mascot_sprite_frames = 0;
+  int mascot_sprite_fps = 15;
   std::string local_logo_path;
   std::string local_mascot_path;
+  std::string local_mascot_sprite_path;
   int64_t updated_at = 0;
   int guest_session_limit_seconds = 60;  // 0 = ilimitado
   // Server-managed remote video quality & fluidity policy

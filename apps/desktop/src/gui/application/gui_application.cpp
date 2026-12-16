@@ -12176,7 +12176,43 @@ void GuiApplication::RefreshPublicBranding(bool force) {
       ui_->main->set_brand_has_custom_logo(false);
     }
     ui_->main->set_brand_show_mascot(b.show_mascot);
-    if (b.show_mascot && !b.local_mascot_path.empty()) {
+    if (b.show_mascot && !b.local_mascot_sprite_path.empty() && b.mascot_sprite_frames > 1) {
+      std::error_code ec;
+      const auto ftime = std::filesystem::last_write_time(b.local_mascot_sprite_path, ec).time_since_epoch().count();
+      if (ui_->mascot_gif_path != b.local_mascot_sprite_path || ui_->mascot_gif_mtime != ftime ||
+          ui_->mascot_gif_frames.empty()) {
+        int sw = 0, sh = 0, scomp = 0;
+        stbi_uc* spix = stbi_load(b.local_mascot_sprite_path.c_str(), &sw, &sh, &scomp, 4);
+        ui_->mascot_gif_frames.clear();
+        ui_->mascot_gif_delays_ms.clear();
+        ui_->mascot_gif_path = b.local_mascot_sprite_path;
+        ui_->mascot_gif_mtime = ftime;
+        ui_->mascot_gif_idx = 0;
+        const int n_frames = b.mascot_sprite_frames;
+        const int frame_h = (n_frames > 0) ? (sh / n_frames) : 0;
+        if (spix && sw > 0 && frame_h > 0) {
+          const int dms = std::clamp(1000 / std::max(1, b.mascot_sprite_fps), 16, 1000);
+          const size_t fbytes = static_cast<size_t>(sw) * static_cast<size_t>(frame_h) * 4;
+          for (int f = 0; f < n_frames; ++f) {
+            slint::SharedPixelBuffer<slint::Rgba8Pixel> buf(
+                static_cast<uint32_t>(sw), static_cast<uint32_t>(frame_h));
+            std::memcpy(buf.begin(), spix + static_cast<size_t>(f) * fbytes, fbytes);
+            ui_->mascot_gif_frames.emplace_back(buf);
+            ui_->mascot_gif_delays_ms.push_back(dms);
+          }
+        }
+        if (spix) stbi_image_free(spix);
+        if (!ui_->mascot_gif_frames.empty()) {
+          ui_->main->set_brand_mascot_image(ui_->mascot_gif_frames[0]);
+          ui_->main->set_brand_has_custom_mascot(true);
+          ui_->mascot_gif_next_tick =
+              std::chrono::steady_clock::now() +
+              std::chrono::milliseconds(ui_->mascot_gif_delays_ms[0]);
+        } else {
+          ui_->main->set_brand_has_custom_mascot(false);
+        }
+      }
+    } else if (b.show_mascot && !b.local_mascot_path.empty()) {
       std::error_code ec;
       const auto ftime = std::filesystem::last_write_time(b.local_mascot_path, ec).time_since_epoch().count();
       bool is_gif = b.local_mascot_path.size() >= 4 &&

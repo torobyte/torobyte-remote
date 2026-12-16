@@ -319,6 +319,9 @@ std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
   b.logo_url = parsed.value("logo_url", std::string{});
   b.mascot_url = parsed.value("mascot_url", std::string{});
   b.show_mascot = parsed.value("show_mascot", true);
+  b.mascot_sprite_url = parsed.value("mascot_sprite_url", std::string{});
+  b.mascot_sprite_frames = std::clamp(parsed.value("mascot_sprite_frames", 0), 0, 240);
+  b.mascot_sprite_fps = std::clamp(parsed.value("mascot_sprite_fps", 15), 1, 60);
   b.updated_at = parsed.value("updated_at", int64_t{0});
   int limit = parsed.value("guest_session_limit_seconds", 60);
   if (limit < 0) limit = 0;
@@ -350,6 +353,9 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   b.accent_color = j.value("accent_color", std::string("#0b224b"));
   b.local_logo_path = j.value("local_logo_path", std::string{});
   b.local_mascot_path = j.value("local_mascot_path", std::string{});
+  b.local_mascot_sprite_path = j.value("local_mascot_sprite_path", std::string{});
+  b.mascot_sprite_frames = std::clamp(j.value("mascot_sprite_frames", 0), 0, 240);
+  b.mascot_sprite_fps = std::clamp(j.value("mascot_sprite_fps", 15), 1, 60);
   b.show_mascot = j.value("show_mascot", true);
   b.updated_at = j.value("updated_at", int64_t{0});
   b.guest_session_limit_seconds = j.value("guest_session_limit_seconds", 60);
@@ -369,6 +375,9 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   if (!b.local_mascot_path.empty() && !std::filesystem::exists(b.local_mascot_path, ec)) {
     b.local_mascot_path.clear();
   }
+  if (!b.local_mascot_sprite_path.empty() && !std::filesystem::exists(b.local_mascot_sprite_path, ec)) {
+    b.local_mascot_sprite_path.clear();
+  }
   return b;
 }
 
@@ -387,6 +396,11 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
   } else {
     b->local_mascot_path.clear();
   }
+  if (b->mascot_sprite_url.rfind("data:image/", 0) == 0 && b->mascot_sprite_frames > 1) {
+    b->local_mascot_sprite_path = DecodeDataUriToFile(b->mascot_sprite_url, bdir, "brand_mascot_sheet");
+  } else {
+    b->local_mascot_sprite_path.clear();
+  }
   nlohmann::json j = {
       {"brand_name", b->brand_name},
       {"tagline", b->tagline},
@@ -394,6 +408,9 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
       {"accent_color", b->accent_color},
       {"local_logo_path", b->local_logo_path},
       {"local_mascot_path", b->local_mascot_path},
+      {"local_mascot_sprite_path", b->local_mascot_sprite_path},
+      {"mascot_sprite_frames", b->mascot_sprite_frames},
+      {"mascot_sprite_fps", b->mascot_sprite_fps},
       {"show_mascot", b->show_mascot},
       {"updated_at", b->updated_at},
       {"guest_session_limit_seconds", b->guest_session_limit_seconds},
