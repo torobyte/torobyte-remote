@@ -515,8 +515,8 @@ export component MainWindow inherits Window {
     in-out property <string> ab-login-username: "";
     in-out property <string> ab-login-password: "";
     in-out property <string> ab-login-totp: "";
-    in property <bool> ab-login-requires-2fa: false;
-    in property <string> ab-login-error: "";
+    in-out property <bool> ab-login-requires-2fa: false;
+    in-out property <string> ab-login-error: "";
     in property <string> ab-status-text: "";
     in property <string> ab-error-text: "";
     in property <[AddressBookFolder]> ab-owned-folders;
@@ -2167,8 +2167,8 @@ export component MainWindow inherits Window {
             login-username <=> root.ab-login-username;
             login-password <=> root.ab-login-password;
             login-totp <=> root.ab-login-totp;
-            login-requires-2fa: root.ab-login-requires-2fa;
-            login-error: root.ab-login-error;
+            login-requires-2fa <=> root.ab-login-requires-2fa;
+            login-error <=> root.ab-login-error;
             status-text: root.ab-status-text;
             error-text: root.ab-error-text;
             owned-folders: root.ab-owned-folders;

@@ -143,11 +143,12 @@ void SyncPrivacyDisplays(WindowState& state, NSArray<NSScreen*>* screens) {
         [NSString stringWithUTF8String:text.technician_name.c_str()],
         text.image_opacity);
     // Cover high-level input method panels while keeping the system cursor plane above us.
-    // Keep sharingType = NSWindowSharingReadOnly (from MakePanel) so ScreenCaptureKit
-    // can enumerate and exclude the cover window on both Intel and Apple Silicon Macs.
+    // Keep sharingType = NSWindowSharingReadOnly (from MakePanel) and non-zero initial alpha (0.01)
+    // so WindowServer on Intel Macs immediately registers the window for ScreenCaptureKit exclusion.
     auto* cover = MakePanel(frame, CGWindowLevelForKey(kCGCursorWindowLevelKey) - 1);
     cover.contentView = content;
-    cover.alphaValue = state.covers_shown ? 1 : 0;
+    cover.alphaValue = state.covers_shown ? 1.0 : 0.01;
+    [cover displayIfNeeded];
     [cover orderFrontRegardless];
     state.monitors.push_back({id, bounds, frame, cover});
     windows_changed = true;
@@ -406,7 +407,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
     if (state->recovered || state->recovering) return {};
     if (!state->failure.empty()) return {state->failure, false};
     const auto age = Clock::now() - state->checked;
-    if (age > std::chrono::seconds(1))
+    if (age > std::chrono::seconds(6))
       return {"macOS privacy window checks stopped responding; privacy screen unavailable", false};
     if (!state->check_queued && age > std::chrono::milliseconds(100)) {
       state->check_queued = true;
@@ -418,7 +419,7 @@ class MacPrivacyBackend final : public PrivacyBackend {
           const bool sck_ready = capture.revision == capture.applied_revision;
           const bool waited_enough =
               state->enable_started != Clock::time_point{} &&
-              Clock::now() - state->enable_started >= std::chrono::milliseconds(1200);
+              Clock::now() - state->enable_started >= std::chrono::milliseconds(800);
           if (!state->covers_shown && !state->monitors.empty() &&
               (sck_ready || waited_enough)) {
             state->cursor.Hide();

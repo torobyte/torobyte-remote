@@ -638,12 +638,27 @@ bool PostCallRoomSignal(const std::string& host, int port,
                         const std::string& peer_id,
                         const std::string& kind,
                         const nlohmann::json& payload) {
-  auto cli = MakeClient(host, port);
-  cli.set_read_timeout(5, 0);
+  thread_local std::string cached_host;
+  thread_local int cached_port = 0;
+  thread_local std::unique_ptr<httplib::SSLClient> cached_cli;
+  if (!cached_cli || cached_host != host || cached_port != port) {
+    cached_cli = std::make_unique<httplib::SSLClient>(host, port);
+    cached_cli->enable_server_certificate_verification(false);
+    cached_cli->set_connection_timeout(4, 0);
+    cached_cli->set_read_timeout(5, 0);
+    cached_cli->set_write_timeout(5, 0);
+    cached_cli->set_keep_alive(true);
+    cached_host = host;
+    cached_port = port;
+  }
   nlohmann::json body = {{"peer_id", peer_id}, {"kind", kind}, {"payload", payload}};
-  auto res = cli.Post("/api/account/call/room/" + room_id + "/signal",
-                      body.dump(), "application/json");
-  return res && res->status >= 200 && res->status < 300;
+  auto res = cached_cli->Post("/api/account/call/room/" + room_id + "/signal",
+                              body.dump(), "application/json");
+  if (!res) {
+    cached_cli.reset();
+    return false;
+  }
+  return res->status >= 200 && res->status < 300;
 }
 
 std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
@@ -652,13 +667,28 @@ std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
                                               int64_t since_seq,
                                               int64_t* out_seq) {
   std::vector<CallRoomEvent> out;
-  auto cli = MakeClient(host, port);
-  cli.set_read_timeout(12, 0);
+  thread_local std::string cached_host;
+  thread_local int cached_port = 0;
+  thread_local std::unique_ptr<httplib::SSLClient> cached_cli;
+  if (!cached_cli || cached_host != host || cached_port != port) {
+    cached_cli = std::make_unique<httplib::SSLClient>(host, port);
+    cached_cli->enable_server_certificate_verification(false);
+    cached_cli->set_connection_timeout(4, 0);
+    cached_cli->set_read_timeout(12, 0);
+    cached_cli->set_write_timeout(5, 0);
+    cached_cli->set_keep_alive(true);
+    cached_host = host;
+    cached_port = port;
+  }
   const std::string path = "/api/account/call/room/" + room_id +
                            "/events?peer_id=" + peer_id +
                            "&since=" + std::to_string(since_seq);
-  auto res = cli.Get(path);
-  if (!res || res->status != 200) return out;
+  auto res = cached_cli->Get(path);
+  if (!res) {
+    cached_cli.reset();
+    return out;
+  }
+  if (res->status != 200) return out;
   auto parsed = nlohmann::json::parse(res->body, nullptr, false);
   if (!parsed.is_object()) return out;
   if (out_seq && parsed.contains("seq") && parsed["seq"].is_number_integer()) {

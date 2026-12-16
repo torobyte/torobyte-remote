@@ -251,8 +251,8 @@ export component AddressBookPanel inherits Rectangle {
     in-out property <string> login-username: "";
     in-out property <string> login-password: "";
     in-out property <string> login-totp: "";
-    in property <bool> login-requires-2fa: false;
-    in property <string> login-error: "";
+    in-out property <bool> login-requires-2fa: false;
+    in-out property <string> login-error: "";
 
     in property <string> status-text: "";
     in property <string> error-text: "";
@@ -344,6 +344,9 @@ export component AddressBookPanel inherits Rectangle {
     // Drag-and-drop & right-click context menu state
     in-out property <int> dragging-device-id: 0;
     in-out property <string> dragging-device-name: "";
+    in-out property <length> drag-x: 0px;
+    in-out property <length> drag-y: 0px;
+    in-out property <int> drag-hover-folder-idx: -1;
     in-out property <bool> ctx-folder-open: false;
     in-out property <int> ctx-folder-id: 0;
     in-out property <string> ctx-folder-name: "";
@@ -428,7 +431,7 @@ export component AddressBookPanel inherits Rectangle {
                     horizontal-alignment: center;
                 }
 
-                VerticalLayout {
+                if !root.login-requires-2fa: VerticalLayout {
                     spacing: 4px;
                     Text { text: "Usuario"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
@@ -443,7 +446,7 @@ export component AddressBookPanel inherits Rectangle {
                     }
                 }
 
-                VerticalLayout {
+                if !root.login-requires-2fa: VerticalLayout {
                     spacing: 4px;
                     Text { text: "Contraseña"; font-size: 12px; font-weight: 600; color: AbTheme.text-label; }
                     AbInput {
@@ -460,14 +463,34 @@ export component AddressBookPanel inherits Rectangle {
                 }
 
                 if root.login-requires-2fa: VerticalLayout {
-                    spacing: 4px;
-                    Text { text: "Código de verificación 2FA (Authenticator)"; font-size: 12px; font-weight: 600; color: #0284c7; }
+                    spacing: 10px;
+                    Rectangle {
+                        height: 44px; width: 44px; border-radius: 12px;
+                        x: (parent.width - self.width) / 2;
+                        background: #0284c722; border-width: 1px; border-color: #38bdf866;
+                        Text {
+                            width: parent.width; height: parent.height;
+                            text: FontAwesomeIcons.shield-halved;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 20px; color: #38bdf8;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Verificación en dos pasos (2FA)";
+                        font-size: 15px; font-weight: 700; color: AbTheme.text-primary;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Ingresa el código de 6 dígitos de tu aplicación de autenticación (Google Authenticator / Authy).";
+                        font-size: 11.5px; color: AbTheme.text-muted; wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
                     AbInput {
                         text <=> root.login-totp;
-                        placeholder: "6 dígitos (ej: 482910)";
+                        placeholder: "Código de 6 dígitos (ej: 482910)";
                         enabled: !root.busy;
                         accepted => {
-                            if !root.busy && root.login-username != "" && root.login-password != "" {
+                            if !root.busy && root.login-totp != "" {
                                 root.login-submitted(root.login-username, root.login-password);
                             }
                         }
@@ -493,9 +516,23 @@ export component AddressBookPanel inherits Rectangle {
                     height: 36px;
                     primary: true;
                     font-size: 13px;
-                    text: root.busy ? "Iniciando sesión..." : "Iniciar sesión";
-                    enabled: !root.busy && root.login-username != "" && root.login-password != "";
+                    text: root.busy
+                        ? (root.login-requires-2fa ? "Verificando código..." : "Iniciando sesión...")
+                        : (root.login-requires-2fa ? "Verificar código 2FA" : "Iniciar sesión");
+                    enabled: !root.busy && (root.login-requires-2fa ? root.login-totp != "" : (root.login-username != "" && root.login-password != ""));
                     clicked => { root.login-submitted(root.login-username, root.login-password); }
+                }
+
+                if root.login-requires-2fa: AbButton {
+                    height: 30px;
+                    font-size: 12px;
+                    text: "← Volver al inicio de sesión";
+                    enabled: !root.busy;
+                    clicked => {
+                        root.login-requires-2fa = false;
+                        root.login-totp = "";
+                        root.login-error = "";
+                    }
                 }
 
                 Text {
@@ -787,29 +824,11 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
 
-                    ScrollView {
+                    owned-folders-scroll := ScrollView {
                         vertical-stretch: 1;
-                        VerticalLayout {
+                        owned-folders-col := VerticalLayout {
                             spacing: 2px;
                             alignment: start;
-
-                            if root.dragging-device-id > 0: Rectangle {
-                                height: 28px; border-radius: 6px;
-                                background: #0284c722; border-width: 1px; border-color: #0284c7;
-                                HorizontalLayout {
-                                    padding-left: 8px; padding-right: 6px; spacing: 4px;
-                                    Text {
-                                        text: "Suelta/clic en una carpeta: " + root.dragging-device-name;
-                                        font-size: 10px; font-weight: 700; color: #38bdf8;
-                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
-                                    }
-                                    TouchArea {
-                                        width: 18px; mouse-cursor: pointer;
-                                        clicked => { root.dragging-device-id = 0; root.dragging-device-name = ""; }
-                                        Text { text: FontAwesomeIcons.xmark; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #94a3b8; horizontal-alignment: center; vertical-alignment: center; }
-                                    }
-                                }
-                            }
 
                             if root.owned-folders.length == 0: Text {
                                 text: "Sin carpetas todavía. Pulsa «+ Nueva» para crear una empresa.";
@@ -818,15 +837,15 @@ export component AddressBookPanel inherits Rectangle {
                                 wrap: word-wrap;
                             }
 
-                            for folder in root.owned-folders: Rectangle {
-                                height: folder.shared-count > 0 ? 34px : 28px;
+                            for folder[fidx] in root.owned-folders: Rectangle {
+                                height: 32px;
                                 border-radius: 6px;
-                                background: root.dragging-device-id > 0 && f-touch.has-hover
-                                    ? #0284c744
+                                background: (root.dragging-device-id > 0 && root.drag-hover-folder-idx == fidx)
+                                    ? #0284c766
                                     : root.selected-folder-id == folder.id
                                         ? AbTheme.accent-soft : f-touch.has-hover ? AbTheme.accent-chip : transparent;
-                                border-width: (root.selected-folder-id == folder.id || (root.dragging-device-id > 0 && f-touch.has-hover)) ? 1px : 0px;
-                                border-color: root.dragging-device-id > 0 && f-touch.has-hover ? #38bdf8 : #3b82f6;
+                                border-width: (root.selected-folder-id == folder.id || (root.dragging-device-id > 0 && root.drag-hover-folder-idx == fidx)) ? 1.5px : 0px;
+                                border-color: (root.dragging-device-id > 0 && root.drag-hover-folder-idx == fidx) ? #38bdf8 : #3b82f6;
 
                                 HorizontalLayout {
                                     padding-left: 6px + min(folder.depth, 4) * 14px;
@@ -1255,11 +1274,30 @@ export component AddressBookPanel inherits Rectangle {
                                             root.ctx-x = min(root.width - 210px, max(12px, self.absolute-position.x - root.absolute-position.x + self.mouse-x));
                                             root.ctx-y = min(root.height - 290px, max(12px, self.absolute-position.y - root.absolute-position.y + self.mouse-y));
                                             root.ctx-dev-open = true;
-                                        } else if ev.kind == PointerEventKind.move && self.pressed && dev.can-edit && root.dragging-device-id == 0 {
-                                            if abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px {
+                                        } else if ev.kind == PointerEventKind.move && self.pressed && dev.can-edit {
+                                            if root.dragging-device-id == 0 && (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
                                                 root.dragging-device-id = dev.id;
                                                 root.dragging-device-name = dev.name;
                                             }
+                                            if root.dragging-device-id > 0 {
+                                                root.drag-x = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                                                root.drag-y = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                                                if root.drag-x >= (owned-folders-scroll.absolute-position.x - root.absolute-position.x) &&
+                                                   root.drag-x <= (owned-folders-scroll.absolute-position.x - root.absolute-position.x + owned-folders-scroll.width) &&
+                                                   root.drag-y >= (owned-folders-scroll.absolute-position.y - root.absolute-position.y) &&
+                                                   root.drag-y <= (owned-folders-scroll.absolute-position.y - root.absolute-position.y + owned-folders-scroll.height) {
+                                                    root.drag-hover-folder-idx = floor((root.drag-y - (owned-folders-col.absolute-position.y - root.absolute-position.y)) / 34px);
+                                                } else {
+                                                    root.drag-hover-folder-idx = -1;
+                                                }
+                                            }
+                                        } else if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left && root.dragging-device-id > 0 {
+                                            if root.drag-hover-folder-idx >= 0 && root.drag-hover-folder-idx < root.owned-folders.length {
+                                                root.move-device-to-folder(root.dragging-device-id, root.owned-folders[root.drag-hover-folder-idx].id);
+                                            }
+                                            root.dragging-device-id = 0;
+                                            root.dragging-device-name = "";
+                                            root.drag-hover-folder-idx = -1;
                                         }
                                     }
                                 }
@@ -2733,6 +2771,34 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Floating drag-and-drop ghost pill following the mouse cursor
+    if root.dragging-device-id > 0: Rectangle {
+        x: min(root.width - 210px, max(4px, root.drag-x + 12px));
+        y: min(root.height - 38px, max(4px, root.drag-y - 16px));
+        width: min(204px, drag-pill-row.preferred-width + 20px);
+        height: 32px;
+        border-radius: 9px;
+        background: #0284c7ee;
+        border-width: 1.5px;
+        border-color: #7dd3fc;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000066;
+        z: 300;
+        drag-pill-row := HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; spacing: 7px;
+            Text {
+                text: FontAwesomeIcons.display;
+                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px; color: white;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.dragging-device-name;
+                font-size: 12px; font-weight: 700; color: white;
+                vertical-alignment: center; overflow: elide;
             }
         }
     }

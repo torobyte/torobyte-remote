@@ -1148,8 +1148,8 @@ void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_payload) {
     }
   }
   if (pcm.empty()) return;
-  // Smooth jitter buffer: only reset if latency drifts beyond ~400 ms to avoid audible clicks.
-  if (SDL_GetAudioStreamAvailable(playback_stream_) > kCallSampleRate * 2 * 2 / 5) {
+  // Tight low-latency jitter buffer: cap queued audio at ~220 ms so voice never drifts out of sync.
+  if (SDL_GetAudioStreamAvailable(playback_stream_) > (kCallSampleRate * 2 * 22) / 100) {
     SDL_ClearAudioStream(playback_stream_);
   }
   SDL_PutAudioStreamData(playback_stream_, pcm.data(),

@@ -8408,7 +8408,7 @@ void GuiApplication::SyncMainWindow() {
             if (kind.empty()) return;
             {
               std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
-              if (ui_->standalone_call_send_q.size() > 16) ui_->standalone_call_send_q.pop_front();
+              if (ui_->standalone_call_send_q.size() > 36) ui_->standalone_call_send_q.pop_front();
               ui_->standalone_call_send_q.emplace_back(std::move(kind), std::move(parsed));
             }
             if (!ui_->standalone_call_sender_running.exchange(true)) {
@@ -8418,17 +8418,28 @@ void GuiApplication::SyncMainWindow() {
               auto alive = ui_->account_alive;
               std::thread([this, alive, host, port, room, my_id] {
                 while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
-                  std::pair<std::string, nlohmann::json> item;
+                  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                  nlohmann::json batch_items = nlohmann::json::array();
                   {
                     std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
                     if (ui_->standalone_call_send_q.empty()) {
                       ui_->standalone_call_sender_running.store(false);
                       return;
                     }
-                    item = std::move(ui_->standalone_call_send_q.front());
-                    ui_->standalone_call_send_q.pop_front();
+                    while (!ui_->standalone_call_send_q.empty() && batch_items.size() < 16) {
+                      auto& front = ui_->standalone_call_send_q.front();
+                      batch_items.push_back({{"kind", front.first}, {"payload", std::move(front.second)}});
+                      ui_->standalone_call_send_q.pop_front();
+                    }
                   }
-                  account::PostCallRoomSignal(host, port, room, my_id, item.first, item.second);
+                  if (batch_items.size() == 1) {
+                    account::PostCallRoomSignal(host, port, room, my_id,
+                                                batch_items[0]["kind"].get<std::string>(),
+                                                batch_items[0]["payload"]);
+                  } else if (batch_items.size() > 1) {
+                    account::PostCallRoomSignal(host, port, room, my_id, "batch",
+                                                {{"items", std::move(batch_items)}});
+                  }
                 }
                 if (alive->load() && ui_) ui_->standalone_call_sender_running.store(false);
               }).detach();

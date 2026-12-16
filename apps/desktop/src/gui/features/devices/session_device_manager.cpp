@@ -379,6 +379,19 @@ int SessionDeviceManager::StartScreenCapturer() {
   // Begin a new measurement window before it can deliver its first callback.
   ResetCaptureMetrics();
   capture_restart_pending_ = true;
+#ifdef _WIN32
+  if (auto* win_cap = static_cast<ScreenCapturerWin*>(screen_capturer_)) {
+    win_cap->RefreshDisplayTopology();
+  }
+#endif
+  SyncDisplayInfo();
+  if (owner_.peer_) {
+    const size_t n_disp = std::max<size_t>(1, display_info_list().size());
+    for (size_t i = 0; i < n_disp; ++i) {
+      const auto sid = MakeDisplayStreamId(i);
+      MiniRtcAddVideoStream(owner_.peer_, sid.c_str());
+    }
+  }
   const int ret = screen_capturer_->Start(show_cursor);
   if (ret != 0) {
     LOG_ERROR("Start screen capturer failed: {}", ret);
@@ -395,6 +408,8 @@ int SessionDeviceManager::StopScreenCapturer() {
     if (capture_stop_pending_) return 1;
     // The task has ended even if the backend reported a cleanup error.
     if (*result != 0) LOG_WARN("Screen capturer stop failed: {}", *result);
+    static_cast<ScreenCapturerWin*>(screen_capturer_)->RestorePendingPrivacyDisplays();
+    SyncDisplayInfo();
 #else
     const int ret = screen_capturer_->Stop();
     if (ret != 0) {

@@ -1407,6 +1407,28 @@ int ScreenCapturerWin::RestorePrivacyStreamMapping() {
   return std::exchange(pre_privacy_monitor_, -1);
 }
 
+void ScreenCapturerWin::RestorePendingPrivacyDisplays() {
+  if (pre_privacy_monitor_ >= 0) {
+    virtual_display_ready_.store(false);
+    RestorePrivacyStreamMapping();
+  }
+}
+
+void ScreenCapturerWin::RefreshDisplayTopology() {
+  display_probe_requested_.store(true, std::memory_order_relaxed);
+  if (pre_privacy_monitor_ >= 0 &&
+      GetWindowsPrivacyOutputState() == PrivacyOutputState::inactive) {
+    virtual_display_ready_.store(false);
+    RestorePrivacyStreamMapping();
+  }
+  if (impl_) {
+    const auto fresh = impl_->GetDisplayInfoList();
+    if (!fresh.empty() && fresh.size() > canonical_displays_.size()) {
+      BuildCanonicalFromImpl(fresh);
+    }
+  }
+}
+
 void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
   // Topology events accelerate the next probe, but driver rebuild callbacks
   // must not flood QueryDisplayConfig. Polling also covers WGC/GDI and unplug
