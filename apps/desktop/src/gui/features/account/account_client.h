@@ -152,6 +152,24 @@ struct AddressBookResponse {
 struct UserPreferences {
   bool ok = false;
   bool show_wol = true;
+  bool has_app_settings = false;
+  int theme_mode = 0;
+  int language = 0;
+  bool notify_device_status = false;
+  bool save_remote_previews = true;
+  bool deskhub_enabled = false;
+  int video_codec = 1;
+  bool desktop_realtime_rate_control = false;
+  bool force_relay = false;
+  bool clipboard_sync = true;
+  bool use_remote_cursor = true;
+  bool pause_video_when_minimized = true;
+  bool swap_macos_ctrl_cmd = false;
+  bool mute_local_audio = false;
+  bool auto_record_sessions = false;
+  bool auto_virtual_display = true;
+  bool macos_immersive_fullscreen = true;
+  bool trusted_devices_only = false;
   bool has_privacy_flags = false;
   bool privacy_on_connect = false;
   int privacy_mode = 0;

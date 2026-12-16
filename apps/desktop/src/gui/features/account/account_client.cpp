@@ -600,6 +600,25 @@ UserPreferences FetchUserPreferences(const std::string& host, int port,
   const auto& p = parsed["preferences"];
   out.ok = true;
   out.show_wol = p.value("show_wol", true);
+  out.has_app_settings = p.contains("theme_mode") || p.contains("video_codec") ||
+                         p.contains("clipboard_sync") || p.contains("language");
+  out.theme_mode = std::clamp(p.value("theme_mode", 0), 0, 2);
+  out.language = std::clamp(p.value("language", 0), 0, 1);
+  out.notify_device_status = p.value("notify_device_status", false);
+  out.save_remote_previews = p.value("save_remote_previews", true);
+  out.deskhub_enabled = p.value("deskhub_enabled", false);
+  out.video_codec = std::clamp(p.value("video_codec", 1), 0, 2);
+  out.desktop_realtime_rate_control = p.value("desktop_realtime_rate_control", false);
+  out.force_relay = p.value("force_relay", false);
+  out.clipboard_sync = p.value("clipboard_sync", true);
+  out.use_remote_cursor = p.value("use_remote_cursor", true);
+  out.pause_video_when_minimized = p.value("pause_video_when_minimized", true);
+  out.swap_macos_ctrl_cmd = p.value("swap_macos_ctrl_cmd", false);
+  out.mute_local_audio = p.value("mute_local_audio", false);
+  out.auto_record_sessions = p.value("auto_record_sessions", false);
+  out.auto_virtual_display = p.value("auto_virtual_display", true);
+  out.macos_immersive_fullscreen = p.value("macos_immersive_fullscreen", true);
+  out.trusted_devices_only = p.value("trusted_devices_only", false);
   out.has_privacy_flags = p.contains("privacy_show_text") || p.contains("privacy_on_connect");
   out.privacy_on_connect = p.value("privacy_on_connect", false);
   out.privacy_mode = p.value("privacy_mode", 0);

@@ -6254,6 +6254,7 @@ void GuiRuntime::SyncHostWallpaperState() {
     {
       std::lock_guard lock(host_wallpaper_mutex_);
       wallpaper_override_controllers_.clear();
+      wallpaper_override_mode_controllers_.clear();
     }
     if (wallpaper_.IsHidden()) {
       wallpaper_.SetHidden(false, std::filesystem::path(cache_path_));
@@ -7575,6 +7576,24 @@ void GuiApplication::SyncMainWindow() {
                  : prefs.privacy_custom_image_b64);
         const std::string sig =
             std::to_string(prefs.show_wol ? 1 : 0) + "|" +
+            std::to_string(prefs.has_app_settings ? 1 : 0) + "|" +
+            std::to_string(prefs.theme_mode) + "|" +
+            std::to_string(prefs.language) + "|" +
+            std::to_string(prefs.notify_device_status ? 1 : 0) + "|" +
+            std::to_string(prefs.save_remote_previews ? 1 : 0) + "|" +
+            std::to_string(prefs.deskhub_enabled ? 1 : 0) + "|" +
+            std::to_string(prefs.video_codec) + "|" +
+            std::to_string(prefs.desktop_realtime_rate_control ? 1 : 0) + "|" +
+            std::to_string(prefs.force_relay ? 1 : 0) + "|" +
+            std::to_string(prefs.clipboard_sync ? 1 : 0) + "|" +
+            std::to_string(prefs.use_remote_cursor ? 1 : 0) + "|" +
+            std::to_string(prefs.pause_video_when_minimized ? 1 : 0) + "|" +
+            std::to_string(prefs.swap_macos_ctrl_cmd ? 1 : 0) + "|" +
+            std::to_string(prefs.mute_local_audio ? 1 : 0) + "|" +
+            std::to_string(prefs.auto_record_sessions ? 1 : 0) + "|" +
+            std::to_string(prefs.auto_virtual_display ? 1 : 0) + "|" +
+            std::to_string(prefs.macos_immersive_fullscreen ? 1 : 0) + "|" +
+            std::to_string(prefs.trusted_devices_only ? 1 : 0) + "|" +
             std::to_string(prefs.has_privacy_flags ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_on_connect ? 1 : 0) + "|" +
             std::to_string(prefs.privacy_mode) + "|" +
@@ -7641,6 +7660,56 @@ void GuiApplication::SyncMainWindow() {
           ui_->last_synced_prefs_sig = sig;
           ui_->last_synced_priv_img_sig = img_sig;
           ui_->main->set_ab_show_wol(prefs.show_wol);
+          if (prefs.has_app_settings) {
+            if (config_center_->GetThemeMode() != prefs.theme_mode) {
+              config_center_->SetThemeMode(prefs.theme_mode);
+              ui_->theme_initialized = false;
+            }
+            const auto target_lang = (prefs.language == 1)
+                ? ConfigCenter::LANGUAGE::ENGLISH
+                : ConfigCenter::LANGUAGE::SPANISH;
+            if (config_center_->GetLanguage() != target_lang) {
+              config_center_->SetLanguage(target_lang);
+              language_button_value_ = (prefs.language == 1)
+                  ? localization::kEnglishLanguage
+                  : localization::kSpanishLanguage;
+              localization_language_ = target_lang;
+              localization_language_index_ = localization::detail::ClampLanguageIndex(language_button_value_);
+            }
+            config_center_->SetNotifyDeviceStatus(prefs.notify_device_status);
+            config_center_->SetSaveRemotePreviews(prefs.save_remote_previews);
+            config_center_->SetDeskHubEnabled(prefs.deskhub_enabled);
+            if (prefs.video_codec >= 0 &&
+                prefs.video_codec < static_cast<int>(ConfigCenter::kVideoEncodeFormats.size())) {
+              config_center_->SetVideoEncodeFormat(ConfigCenter::kVideoEncodeFormats[prefs.video_codec]);
+              video_encode_format_button_value_ = prefs.video_codec;
+            }
+            config_center_->SetDesktopRealtimeRateControl(prefs.desktop_realtime_rate_control);
+            config_center_->SetForceRelay(prefs.force_relay);
+            config_center_->SetClipboardSyncEnabled(prefs.clipboard_sync);
+            config_center_->SetUseRemoteCursor(prefs.use_remote_cursor);
+            config_center_->SetPauseVideoWhenMinimized(prefs.pause_video_when_minimized);
+            config_center_->SetSwapMacosCtrlCmd(prefs.swap_macos_ctrl_cmd);
+            SyncMacosModifierSwapSetting();
+            config_center_->SetMuteLocalAudio(prefs.mute_local_audio);
+            config_center_->SetAutoRecordSessions(prefs.auto_record_sessions);
+            if (trusted_devices_ || !prefs.trusted_devices_only) {
+              config_center_->SetTrustedDevicesOnly(prefs.trusted_devices_only);
+            }
+#ifdef __APPLE__
+            config_center_->SetAutoVirtualDisplay(prefs.auto_virtual_display);
+            if (config_center_->IsMacosImmersiveFullscreenEnabled() != prefs.macos_immersive_fullscreen) {
+              config_center_->SetMacosImmersiveFullscreen(prefs.macos_immersive_fullscreen);
+              SetMacStreamImmersiveFullscreen(prefs.macos_immersive_fullscreen);
+            }
+#endif
+            ui_->main->set_deskhub_enabled(prefs.deskhub_enabled);
+            ui_->main->set_notify_device_status_enabled(prefs.notify_device_status);
+            ui_->main->set_force_relay_enabled(prefs.force_relay);
+            settings_.ApplyPreviewPreference();
+            if (!ui_->main->get_settings_open()) ResetSettingsUi(false);
+            if (!ui_->wall->get_settings_open()) ResetSettingsUi(true);
+          }
           if (prefs.has_privacy_flags) {
             config_center_->SetPrivacyScreen(prefs.privacy_on_connect);
             config_center_->SetPrivacyShowText(prefs.privacy_show_text);
@@ -7682,11 +7751,14 @@ void GuiApplication::SyncMainWindow() {
               ui_->main->set_privacy_custom_image_name("");
             }
           }
+          config_center_->SetCallBgMode(prefs.call_bg_mode);
+          ui_->main->set_call_bg_mode(prefs.call_bg_mode);
           if (!call_path.empty()) {
             config_center_->SetCallBgImagePath(call_path);
-            config_center_->SetCallBgMode(prefs.call_bg_mode);
-            ui_->main->set_call_bg_mode(prefs.call_bg_mode);
             ui_->main->set_call_bg_image_name(UiText(prefs.call_bg_image_name));
+          } else if (prefs.call_bg_image_name.empty()) {
+            config_center_->SetCallBgImagePath("");
+            ui_->main->set_call_bg_image_name("");
           }
           SyncPrivacyScreenSettings();
           PublishSharedIdentity(true);
@@ -11351,6 +11423,58 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
   if (saved) {
     ResetSettingsUi(gallery_window);
     ui_->gallery_synced = {};
+    // Sync ALL portable technician settings to the technician's online cloud account
+    if (ui_) ui_->local_prefs_saved_at = std::chrono::steady_clock::now();
+    if (ui_ && ui_->account_session && config_center_) {
+      int wp_mode = 0;
+      if (config_center_->IsHideWallpaperOnConnect()) {
+        std::lock_guard lk(host_wallpaper_mutex_);
+        wp_mode = (synced_wallpaper_mode_ == 2 && !synced_wallpaper_b64_.empty()) ? 2 : 1;
+        synced_wallpaper_mode_ = wp_mode;
+      } else {
+        std::lock_guard lk(host_wallpaper_mutex_);
+        synced_wallpaper_mode_ = 0;
+      }
+      const auto [host, port] = ActiveAccountServer();
+      const std::string token = ui_->account_session->token;
+      const nlohmann::json full_prefs = {
+          {"theme_mode", config_center_->GetThemeMode()},
+          {"language", config_center_->GetLanguage() == ConfigCenter::LANGUAGE::ENGLISH ? 1 : 0},
+          {"notify_device_status", config_center_->IsNotifyDeviceStatus()},
+          {"save_remote_previews", config_center_->IsSaveRemotePreviews()},
+          {"deskhub_enabled", config_center_->IsDeskHubEnabled()},
+          {"video_codec", config_center_->GetVideoEncodeFormatIndex()},
+          {"desktop_realtime_rate_control", config_center_->IsDesktopRealtimeRateControlEnabled()},
+          {"force_relay", config_center_->IsForceRelay()},
+          {"clipboard_sync", config_center_->IsClipboardSyncEnabled()},
+          {"use_remote_cursor", config_center_->UseRemoteCursor()},
+          {"pause_video_when_minimized", config_center_->IsPauseVideoWhenMinimized()},
+          {"swap_macos_ctrl_cmd", config_center_->IsSwapMacosCtrlCmd()},
+          {"mute_local_audio", config_center_->IsMuteLocalAudio()},
+          {"auto_record_sessions", config_center_->IsAutoRecordSessions()},
+#ifdef __APPLE__
+          {"auto_virtual_display", config_center_->IsAutoVirtualDisplay()},
+          {"macos_immersive_fullscreen", config_center_->IsMacosImmersiveFullscreenEnabled()},
+#endif
+          {"trusted_devices_only", config_center_->IsTrustedDevicesOnly()},
+          {"privacy_on_connect", config_center_->IsEnablePrivacyScreen()},
+          {"privacy_mode", static_cast<int>(config_center_->GetPrivacyScreenMode())},
+          {"privacy_theme", config_center_->GetPrivacyTheme()},
+          {"privacy_show_text", config_center_->IsPrivacyShowText()},
+          {"privacy_show_image", config_center_->IsPrivacyShowImage()},
+          {"privacy_show_timer", config_center_->IsPrivacyShowTimer()},
+          {"privacy_show_technician", config_center_->IsPrivacyShowTechnician()},
+          {"privacy_image_opacity", config_center_->GetPrivacyImageOpacity()},
+          {"privacy_local_unlock", config_center_->IsPrivacyLocalUnlockAllowed()},
+          {"lock_on_disconnect", config_center_->IsLockOnDisconnect()},
+          {"privacy_custom_text", config_center_->GetPrivacyCustomText()},
+          {"call_bg_mode", config_center_->GetCallBgMode()},
+          {"wallpaper_mode", wp_mode},
+      };
+      std::thread([host, port, token, full_prefs] {
+        account::SaveUserPreferences(host, port, token, full_prefs);
+      }).detach();
+    }
   }
   return saved;
 }
@@ -14164,17 +14288,73 @@ void GuiApplication::RefreshAddressBook() {
               slint::invoke_from_event_loop([this, palive, prefs, priv_path, call_path] {
                 if (!palive->load() || !ui_ || !config_center_) return;
                 ui_->main->set_ab_show_wol(prefs.show_wol);
+          if (prefs.has_app_settings) {
+            if (config_center_->GetThemeMode() != prefs.theme_mode) {
+              config_center_->SetThemeMode(prefs.theme_mode);
+              ui_->theme_initialized = false;
+            }
+            const auto target_lang = (prefs.language == 1)
+                ? ConfigCenter::LANGUAGE::ENGLISH
+                : ConfigCenter::LANGUAGE::SPANISH;
+            if (config_center_->GetLanguage() != target_lang) {
+              config_center_->SetLanguage(target_lang);
+              language_button_value_ = (prefs.language == 1)
+                  ? localization::kEnglishLanguage
+                  : localization::kSpanishLanguage;
+              localization_language_ = target_lang;
+              localization_language_index_ = localization::detail::ClampLanguageIndex(language_button_value_);
+            }
+            config_center_->SetNotifyDeviceStatus(prefs.notify_device_status);
+            config_center_->SetSaveRemotePreviews(prefs.save_remote_previews);
+            config_center_->SetDeskHubEnabled(prefs.deskhub_enabled);
+            if (prefs.video_codec >= 0 &&
+                prefs.video_codec < static_cast<int>(ConfigCenter::kVideoEncodeFormats.size())) {
+              config_center_->SetVideoEncodeFormat(ConfigCenter::kVideoEncodeFormats[prefs.video_codec]);
+              video_encode_format_button_value_ = prefs.video_codec;
+            }
+            config_center_->SetDesktopRealtimeRateControl(prefs.desktop_realtime_rate_control);
+            config_center_->SetForceRelay(prefs.force_relay);
+            config_center_->SetClipboardSyncEnabled(prefs.clipboard_sync);
+            config_center_->SetUseRemoteCursor(prefs.use_remote_cursor);
+            config_center_->SetPauseVideoWhenMinimized(prefs.pause_video_when_minimized);
+            config_center_->SetSwapMacosCtrlCmd(prefs.swap_macos_ctrl_cmd);
+            SyncMacosModifierSwapSetting();
+            config_center_->SetMuteLocalAudio(prefs.mute_local_audio);
+            config_center_->SetAutoRecordSessions(prefs.auto_record_sessions);
+            if (trusted_devices_ || !prefs.trusted_devices_only) {
+              config_center_->SetTrustedDevicesOnly(prefs.trusted_devices_only);
+            }
+#ifdef __APPLE__
+            config_center_->SetAutoVirtualDisplay(prefs.auto_virtual_display);
+            if (config_center_->IsMacosImmersiveFullscreenEnabled() != prefs.macos_immersive_fullscreen) {
+              config_center_->SetMacosImmersiveFullscreen(prefs.macos_immersive_fullscreen);
+              SetMacStreamImmersiveFullscreen(prefs.macos_immersive_fullscreen);
+            }
+#endif
+            ui_->main->set_deskhub_enabled(prefs.deskhub_enabled);
+            ui_->main->set_notify_device_status_enabled(prefs.notify_device_status);
+            ui_->main->set_force_relay_enabled(prefs.force_relay);
+            settings_.ApplyPreviewPreference();
+            if (!ui_->main->get_settings_open()) ResetSettingsUi(false);
+            if (!ui_->wall->get_settings_open()) ResetSettingsUi(true);
+          }
                 if (prefs.has_privacy_flags) {
                   config_center_->SetPrivacyScreen(prefs.privacy_on_connect);
                   config_center_->SetPrivacyShowText(prefs.privacy_show_text);
                   config_center_->SetPrivacyShowImage(prefs.privacy_show_image);
                   config_center_->SetPrivacyShowTimer(prefs.privacy_show_timer);
+                  config_center_->SetPrivacyTheme(prefs.privacy_theme);
+                  config_center_->SetPrivacyShowTechnician(prefs.privacy_show_technician);
+                  config_center_->SetPrivacyImageOpacity(prefs.privacy_image_opacity);
                   config_center_->SetPrivacyLocalUnlock(prefs.privacy_local_unlock);
                   config_center_->SetLockOnDisconnect(prefs.lock_on_disconnect);
                   ui_->main->set_privacy_on_connect_enabled(prefs.privacy_on_connect);
                   ui_->main->set_privacy_show_text(prefs.privacy_show_text);
                   ui_->main->set_privacy_show_image(prefs.privacy_show_image);
                   ui_->main->set_privacy_show_timer(prefs.privacy_show_timer);
+                  ui_->main->set_privacy_theme_index(prefs.privacy_theme);
+                  ui_->main->set_privacy_show_technician(prefs.privacy_show_technician);
+                  ui_->main->set_privacy_image_opacity(prefs.privacy_image_opacity);
                   ui_->main->set_privacy_local_unlock_allowed(prefs.privacy_local_unlock);
                   ui_->main->set_lock_on_disconnect_enabled(prefs.lock_on_disconnect);
 #if defined(_WIN32) || defined(__APPLE__)
@@ -14194,12 +14374,20 @@ void GuiApplication::RefreshAddressBook() {
                   config_center_->SetPrivacyCustomImage(priv_path);
                   ui_->main->set_privacy_custom_image_name(UiText(prefs.privacy_custom_image_name));
                 }
+                config_center_->SetCallBgMode(prefs.call_bg_mode);
+                ui_->main->set_call_bg_mode(prefs.call_bg_mode);
                 if (!call_path.empty()) {
                   config_center_->SetCallBgImagePath(call_path);
-                  config_center_->SetCallBgMode(prefs.call_bg_mode);
-                  ui_->main->set_call_bg_mode(prefs.call_bg_mode);
                   ui_->main->set_call_bg_image_name(UiText(prefs.call_bg_image_name));
                 }
+                {
+                  std::lock_guard lock(host_wallpaper_mutex_);
+                  synced_wallpaper_mode_ = std::clamp(prefs.wallpaper_mode, 0, 2);
+                  synced_wallpaper_name_ = prefs.wallpaper_custom_image_name;
+                  synced_wallpaper_b64_ = prefs.wallpaper_custom_image_b64;
+                }
+                config_center_->SetHideWallpaperOnConnect(prefs.wallpaper_mode != 0);
+                ui_->main->set_hide_wallpaper_on_connect(prefs.wallpaper_mode != 0);
                 SyncPrivacyScreenSettings();
               });
             }).detach();

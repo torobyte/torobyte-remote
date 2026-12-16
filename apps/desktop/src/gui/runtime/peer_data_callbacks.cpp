@@ -289,7 +289,16 @@ void PeerEventHandler::OnReceiveDataBuffer(
                 std::error_code ec;
                 const auto dir = std::filesystem::path(runtime->cache_path_);
                 std::filesystem::create_directories(dir, ec);
-                const auto dst = dir / "remote_support_wallpaper.jpg";
+                // Use a content-hashed filename so macOS NSWorkspace never ignores
+                // an updated custom wallpaper at the same path.
+                const size_t h = std::hash<std::string>{}(raw);
+                for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                  const std::string en = entry.path().filename().string();
+                  if (en.rfind("remote_support_wallpaper_", 0) == 0) {
+                    std::filesystem::remove(entry.path(), ec);
+                  }
+                }
+                const auto dst = dir / ("remote_support_wallpaper_" + std::to_string(h) + ".jpg");
                 std::ofstream out(dst, std::ios::binary | std::ios::trunc);
                 if (out) {
                   out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
