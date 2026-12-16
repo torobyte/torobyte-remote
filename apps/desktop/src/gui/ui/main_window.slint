@@ -601,6 +601,7 @@ export component MainWindow inherits Window {
     in property <bool> brand-has-custom-logo: false;
     in property <image> brand-mascot-image;
     in property <bool> brand-has-custom-mascot: false;
+    in property <bool> brand-show-mascot: true;
     in property <color> brand-primary-color: #0284c7;
     in property <color> brand-sidebar-color: #0b224b;
     in property <bool> sr-mode-active: false;
@@ -1987,7 +1988,7 @@ export component MainWindow inherits Window {
                 // Flexible spacer + crisp HD Torobyte Robot Mascot at bottom
                 Rectangle { vertical-stretch: 1; background: transparent; }
 
-                Image {
+                if root.brand-show-mascot: Image {
                     height: 176px;
                     source: root.brand-has-custom-mascot
                         ? root.brand-mascot-image

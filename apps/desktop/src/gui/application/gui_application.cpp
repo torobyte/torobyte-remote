@@ -1,6 +1,7 @@
 #include "application/gui_application.h"
 #include "application/login_launch_policy.h"
 #include "app/exit_lock_watchdog.h"
+#include "thumbnail/stb_image.h"
 
 #include <SDL3/SDL.h>
 #include <display_stream_id.h>
@@ -1499,6 +1500,12 @@ struct GuiApplication::SlintUi {
   std::optional<account::SavedSession> account_session;
   int guest_session_limit_seconds = 60;
   bool exit_lock_pending_uninstall = false;
+  std::string mascot_gif_path;
+  int64_t mascot_gif_mtime = 0;
+  std::vector<slint::Image> mascot_gif_frames;
+  std::vector<int> mascot_gif_delays_ms;
+  size_t mascot_gif_idx = 0;
+  std::chrono::steady_clock::time_point mascot_gif_next_tick{};
   std::chrono::steady_clock::time_point last_branding_poll{};
   std::atomic<bool> branding_poll_in_flight{false};
   std::chrono::steady_clock::time_point last_telemetry_poll{};
@@ -7999,6 +8006,17 @@ void GuiApplication::SyncMainWindow() {
     }
   }
   {
+    if (ui_ && !ui_->mascot_gif_frames.empty() && ui_->main->get_brand_show_mascot()) {
+      const auto now_gif = std::chrono::steady_clock::now();
+      if (now_gif >= ui_->mascot_gif_next_tick) {
+        ui_->mascot_gif_idx = (ui_->mascot_gif_idx + 1) % ui_->mascot_gif_frames.size();
+        ui_->main->set_brand_mascot_image(ui_->mascot_gif_frames[ui_->mascot_gif_idx]);
+        const int dms = ui_->mascot_gif_idx < ui_->mascot_gif_delays_ms.size()
+                            ? ui_->mascot_gif_delays_ms[ui_->mascot_gif_idx]
+                            : 100;
+        ui_->mascot_gif_next_tick = now_gif + std::chrono::milliseconds(dms);
+      }
+    }
     PollChatRelayIfNeeded();
     bool open_remote_chat = false;
     std::string chat_peer_id;
@@ -12157,13 +12175,73 @@ void GuiApplication::RefreshPublicBranding(bool force) {
     } else {
       ui_->main->set_brand_has_custom_logo(false);
     }
-    if (!b.local_mascot_path.empty()) {
-      auto img = load_crisp(b.local_mascot_path, 360, 360);
-      if (img.size().width > 0 && img.size().height > 0) {
-        ui_->main->set_brand_mascot_image(img);
-        ui_->main->set_brand_has_custom_mascot(true);
+    ui_->main->set_brand_show_mascot(b.show_mascot);
+    if (b.show_mascot && !b.local_mascot_path.empty()) {
+      std::error_code ec;
+      const auto ftime = std::filesystem::last_write_time(b.local_mascot_path, ec).time_since_epoch().count();
+      bool is_gif = b.local_mascot_path.size() >= 4 &&
+                    (b.local_mascot_path.ends_with(".gif") || b.local_mascot_path.ends_with(".GIF"));
+      std::string raw_bytes;
+      if (!is_gif) {
+        std::ifstream hdr(b.local_mascot_path, std::ios::binary);
+        char sig[6]{};
+        if (hdr.read(sig, 6) && (std::memcmp(sig, "GIF87a", 6) == 0 || std::memcmp(sig, "GIF89a", 6) == 0)) {
+          is_gif = true;
+        }
+      }
+      if (is_gif) {
+        if (ui_->mascot_gif_path != b.local_mascot_path || ui_->mascot_gif_mtime != ftime ||
+            ui_->mascot_gif_frames.empty()) {
+          std::ifstream in(b.local_mascot_path, std::ios::binary);
+          raw_bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+          int* delays = nullptr;
+          int gw = 0, gh = 0, gframes = 0, gcomp = 0;
+          stbi_uc* pixels = stbi_load_gif_from_memory(
+              reinterpret_cast<const stbi_uc*>(raw_bytes.data()),
+              static_cast<int>(raw_bytes.size()), &delays, &gw, &gh, &gframes, &gcomp, 4);
+          ui_->mascot_gif_frames.clear();
+          ui_->mascot_gif_delays_ms.clear();
+          ui_->mascot_gif_path = b.local_mascot_path;
+          ui_->mascot_gif_mtime = ftime;
+          ui_->mascot_gif_idx = 0;
+          if (pixels && gw > 0 && gh > 0 && gframes > 0) {
+            const int max_frames = std::min(gframes, 120);
+            const size_t stride = static_cast<size_t>(gw) * static_cast<size_t>(gh) * 4;
+            for (int f = 0; f < max_frames; ++f) {
+              slint::SharedPixelBuffer<slint::Rgba8Pixel> buf(
+                  static_cast<uint32_t>(gw), static_cast<uint32_t>(gh));
+              std::memcpy(buf.begin(), pixels + static_cast<size_t>(f) * stride, stride);
+              ui_->mascot_gif_frames.emplace_back(buf);
+              int d = (delays && delays[f] > 0) ? delays[f] : 100;
+              ui_->mascot_gif_delays_ms.push_back(std::clamp(d, 20, 2000));
+            }
+          }
+          if (pixels) stbi_image_free(pixels);
+          if (delays) stbi_image_free(delays);
+          if (!ui_->mascot_gif_frames.empty()) {
+            ui_->main->set_brand_mascot_image(ui_->mascot_gif_frames[0]);
+            ui_->main->set_brand_has_custom_mascot(true);
+            ui_->mascot_gif_next_tick =
+                std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(ui_->mascot_gif_delays_ms[0]);
+          } else {
+            ui_->main->set_brand_has_custom_mascot(false);
+          }
+        }
+      } else {
+        ui_->mascot_gif_frames.clear();
+        ui_->mascot_gif_delays_ms.clear();
+        ui_->mascot_gif_path.clear();
+        auto img = load_crisp(b.local_mascot_path, 360, 360);
+        if (img.size().width > 0 && img.size().height > 0) {
+          ui_->main->set_brand_mascot_image(img);
+          ui_->main->set_brand_has_custom_mascot(true);
+        }
       }
     } else {
+      ui_->mascot_gif_frames.clear();
+      ui_->mascot_gif_delays_ms.clear();
+      ui_->mascot_gif_path.clear();
       ui_->main->set_brand_has_custom_mascot(false);
     }
   };

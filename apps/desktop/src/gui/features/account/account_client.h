@@ -28,6 +28,7 @@ struct PublicBranding {
   std::string accent_color = "#0b224b";
   std::string logo_url;
   std::string mascot_url;
+  bool show_mascot = true;
   std::string local_logo_path;
   std::string local_mascot_path;
   int64_t updated_at = 0;

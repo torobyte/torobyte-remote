@@ -260,6 +260,7 @@ std::string DecodeDataUriToFile(const std::string& uri,
   if (uri.rfind("data:image/", 0) != 0) return "";
   std::string ext = ".png";
   if (uri.rfind("data:image/svg+xml", 0) == 0) ext = ".svg";
+  else if (uri.rfind("data:image/gif", 0) == 0) ext = ".gif";
   else if (uri.rfind("data:image/jpeg", 0) == 0 || uri.rfind("data:image/jpg", 0) == 0) ext = ".jpg";
   else if (uri.rfind("data:image/webp", 0) == 0) ext = ".webp";
   const auto b64_pos = uri.find(";base64,");
@@ -317,6 +318,7 @@ std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
   b.accent_color = parsed.value("accent_color", std::string("#0b224b"));
   b.logo_url = parsed.value("logo_url", std::string{});
   b.mascot_url = parsed.value("mascot_url", std::string{});
+  b.show_mascot = parsed.value("show_mascot", true);
   b.updated_at = parsed.value("updated_at", int64_t{0});
   int limit = parsed.value("guest_session_limit_seconds", 60);
   if (limit < 0) limit = 0;
@@ -348,6 +350,7 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   b.accent_color = j.value("accent_color", std::string("#0b224b"));
   b.local_logo_path = j.value("local_logo_path", std::string{});
   b.local_mascot_path = j.value("local_mascot_path", std::string{});
+  b.show_mascot = j.value("show_mascot", true);
   b.updated_at = j.value("updated_at", int64_t{0});
   b.guest_session_limit_seconds = j.value("guest_session_limit_seconds", 60);
   b.video_profile = j.value("video_profile", std::string("ultra"));
@@ -391,6 +394,7 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
       {"accent_color", b->accent_color},
       {"local_logo_path", b->local_logo_path},
       {"local_mascot_path", b->local_mascot_path},
+      {"show_mascot", b->show_mascot},
       {"updated_at", b->updated_at},
       {"guest_session_limit_seconds", b->guest_session_limit_seconds},
       {"video_profile", b->video_profile},
