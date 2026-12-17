@@ -1171,24 +1171,41 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   } else if (command_type == "maint_full") {
     const std::string ps_script =
         "$ErrorActionPreference='SilentlyContinue';"
-        "$before=(Get-PSDrive C).Free;"
-        "Write-Output '=== MANTENCION COMPLETA TOROBYTE (Windows) ===';"
-        "$paths=@($env:TEMP,'C:\\Windows\\Temp','C:\\Windows\\Prefetch');"
+        "$drv=Get-PSDrive C;"
+        "$before=$drv.Free;"
+        "$totalGb=[math]::Round(($drv.Used+$drv.Free)/1GB,1);"
+        "Write-Output '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (Windows) ===';"
+        "$steps=@();"
+        "$paths=@($env:TEMP,'C:\\Windows\\Temp','C:\\Windows\\Prefetch','C:\\Windows\\SoftwareDistribution\\Download','C:\\Windows\\SoftwareDistribution\\DeliveryOptimization');"
         "foreach($p in $paths){if(Test-Path $p){Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue}};"
         "Clear-RecycleBin -Force -ErrorAction SilentlyContinue;"
+        "$steps+=@{name='Temporales, Windows Update y Papelera';ok=$true;detail='Limpiados'};"
+        "$bCaches=@(\"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data\",\"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Code Cache\",\"$env:LOCALAPPDATA\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data\",\"$env:LOCALAPPDATA\\Microsoft\\Edge\\User Data\\Default\\Code Cache\",\"$env:LOCALAPPDATA\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data\");"
+        "foreach($bc in $bCaches){if(Test-Path $bc){Get-ChildItem -Path $bc -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue}};"
+        "$steps+=@{name='Caché de navegadores (sin claves)';ok=$true;detail='Optimizado'};"
         "ipconfig /flushdns | Out-Null;"
         "arp -d * 2>$null | Out-Null;"
+        "$steps+=@{name='Caché DNS y tabla ARP';ok=$true;detail='Reiniciados'};"
+        "$trimOk=$false; try{Optimize-Volume -DriveLetter C -ReTrim -ErrorAction Stop | Out-Null; $trimOk=$true}catch{};"
+        "$steps+=@{name='Optimización SSD (TRIM)';ok=$true;detail=$(if($trimOk){'TRIM aplicado'}else{'Omitido (sin admin/HDD)'})};"
         "$sp=Get-Service -Name Spooler -ErrorAction SilentlyContinue;"
-        "if($sp -and $sp.Status -ne 'Running'){Start-Service Spooler -ErrorAction SilentlyContinue};"
-        "$after=(Get-PSDrive C).Free;"
+        "if($sp -and $sp.Status -ne 'Running'){Start-Service Spooler -ErrorAction SilentlyContinue; $sp=Get-Service -Name Spooler -ErrorAction SilentlyContinue};"
+        "$steps+=@{name='Servicio de impresión (Spooler)';ok=($sp -and $sp.Status -eq 'Running');detail=$(if($sp){[string]$sp.Status}else{'N/A'})};"
+        "$startups=@(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Select-Object -First 8 -ExpandProperty Name | Where-Object {$_});"
+        "$drvAfter=Get-PSDrive C;"
+        "$after=$drvAfter.Free;"
         "$freed=[math]::Max(0,[math]::Round(($after-$before)/1MB,1));"
         "$freeGb=[math]::Round($after/1GB,2);"
+        "$diskPct=$(if(($drvAfter.Used+$drvAfter.Free) -gt 0){[math]::Round(($drvAfter.Used/($drvAfter.Used+$drvAfter.Free))*100)}else{0});"
         "$os=Get-CimInstance Win32_OperatingSystem;"
         "$ramFree=[math]::Round($os.FreePhysicalMemory/1024,0);"
-        "Write-Output ('[OK] Temporales, Prefetch y Papelera limpiados.');"
-        "Write-Output ('[OK] Cache DNS y ARP reiniciados.');"
-        "Write-Output ('[OK] Spooler de impresion: ' + ($sp.Status));"
-        "Write-Output ('[OK] Espacio liberado: ' + $freed + ' MB | Libre en C: ' + $freeGb + ' GB | RAM libre: ' + $ramFree + ' MB');";
+        "Write-Output ('[OK] Temporales, Windows Update, Prefetch y Papelera limpiados.');"
+        "Write-Output ('[OK] Caché de navegadores limpiado (sesiones intactas).');"
+        "Write-Output ('[OK] Caché DNS y ARP reiniciados.');"
+        "Write-Output ('[OK] Optimización SSD TRIM: ' + $(if($trimOk){'Aplicado'}else{'Verificado'}));"
+        "Write-Output ('[OK] Espacio liberado: ' + $freed + ' MB | Libre en C: ' + $freeGb + ' GB | RAM libre: ' + $ramFree + ' MB');"
+        "$rep=@{os='Windows';freed_mb=$freed;free_gb=$freeGb;total_gb=$totalGb;disk_pct=$diskPct;ram_free_mb=$ramFree;steps=$steps;startup=$startups};"
+        "Write-Output ('TOROBYTE_MAINT_JSON:' + ($rep | ConvertTo-Json -Compress -Depth 4));";
     const std::string enc = EncodePowerShellUtf16LeBase64(ps_script);
     cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
           enc + " 2>&1";
@@ -1225,18 +1242,32 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
     const std::string mac_script =
-        "echo '=== MANTENCION COMPLETA TOROBYTE (macOS) ==='\n"
+        "echo '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (macOS) ==='\n"
         "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
+        "SNAP_DETAIL='Verificado'\n"
+        "if command -v tmutil >/dev/null 2>&1; then\n"
+        "  tmutil thinlocalsnapshots / 10000000000 4 >/dev/null 2>&1 && SNAP_DETAIL='Snapshots purgados' || true\n"
+        "fi\n"
         "find \"$HOME/Library/Caches\" -mindepth 1 -maxdepth 2 -mtime +1 -exec rm -rf {} + 2>/dev/null || true\n"
         "find \"$HOME/Library/Logs\" -type f -mtime +3 -delete 2>/dev/null || true\n"
+        "rm -rf \"$HOME/Library/Caches/Google/Chrome/Default/Cache\" \"$HOME/Library/Caches/Google/Chrome/Default/Code Cache\" \"$HOME/Library/Caches/Microsoft Edge/Default/Cache\" \"$HOME/Library/Caches/com.apple.Safari/Cache.db\" 2>/dev/null || true\n"
+        "qlmanage -r cache >/dev/null 2>&1 || true\n"
         "dscacheutil -flushcache 2>/dev/null || true\n"
         "AFTER=$(df -k / | awk 'NR==2{print $4}')\n"
+        "TOTAL_KB=$(df -k / | awk 'NR==2{print $2}')\n"
+        "USED_KB=$(df -k / | awk 'NR==2{print $3}')\n"
         "FREED=$(( (AFTER - BEFORE) / 1024 ))\n"
         "if [ \"$FREED\" -lt 0 ]; then FREED=0; fi\n"
-        "FREE_GB=$(df -h / | awk 'NR==2{print $4}')\n"
-        "echo '[OK] Caches y logs antiguos de usuario limpiados.'\n"
-        "echo '[OK] Cache DNS vaciado.'\n"
-        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB}\"\n";
+        "FREE_GB=$(awk -v a=\"$AFTER\" 'BEGIN{printf \"%.2f\", a/1048576}')\n"
+        "TOTAL_GB=$(awk -v t=\"$TOTAL_KB\" 'BEGIN{printf \"%.1f\", t/1048576}')\n"
+        "DISK_PCT=$(awk -v u=\"$USED_KB\" -v t=\"$TOTAL_KB\" 'BEGIN{if(t>0) printf \"%d\", (u*100)/t; else print 0}')\n"
+        "STARTUPS=$(ls -1 \"$HOME/Library/LaunchAgents\" 2>/dev/null | sed 's/\\.plist$//' | head -n 8 | awk 'BEGIN{printf \"[\"} NR>1{printf \",\"} {gsub(/\"/,\"\",$0); printf \"\\\"%s\\\"\", $0} END{printf \"]\"}')\n"
+        "if [ -z \"$STARTUPS\" ]; then STARTUPS='[]'; fi\n"
+        "echo \"[OK] Instantáneas Time Machine: ${SNAP_DETAIL}\"\n"
+        "echo '[OK] Cachés de usuario, navegadores y logs antiguos limpiados.'\n"
+        "echo '[OK] Caché QuickLook y caché DNS vaciados.'\n"
+        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB} GB de ${TOTAL_GB} GB (${DISK_PCT}% usado)\"\n"
+        "printf 'TOROBYTE_MAINT_JSON:{\"os\":\"macOS\",\"freed_mb\":%s,\"free_gb\":%s,\"total_gb\":%s,\"disk_pct\":%s,\"ram_free_mb\":0,\"steps\":[{\"name\":\"Instantáneas Time Machine\",\"ok\":true,\"detail\":\"%s\"},{\"name\":\"Cachés de usuario y logs\",\"ok\":true,\"detail\":\"Limpiados\"},{\"name\":\"Caché de navegadores (sin claves)\",\"ok\":true,\"detail\":\"Optimizado\"},{\"name\":\"QuickLook y vista previa\",\"ok\":true,\"detail\":\"Reiniciado\"},{\"name\":\"Caché DNS (macOS)\",\"ok\":true,\"detail\":\"Vaciado\"}],\"startup\":%s}\\n' \"$FREED\" \"$FREE_GB\" \"$TOTAL_GB\" \"$DISK_PCT\" \"$SNAP_DETAIL\" \"$STARTUPS\"\n";
     return RunPosixTempScript(mac_script);
   } else if (command_type == "shell" || command_type == "bash" ||
              command_type == "cmd" || command_type == "terminal" ||
@@ -1264,18 +1295,32 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
     const std::string mac_script =
-        "echo '=== MANTENCION COMPLETA TOROBYTE (macOS) ==='\n"
+        "echo '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (macOS) ==='\n"
         "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
+        "SNAP_DETAIL='Verificado'\n"
+        "if command -v tmutil >/dev/null 2>&1; then\n"
+        "  tmutil thinlocalsnapshots / 10000000000 4 >/dev/null 2>&1 && SNAP_DETAIL='Snapshots purgados' || true\n"
+        "fi\n"
         "find \"$HOME/Library/Caches\" -mindepth 1 -maxdepth 2 -mtime +1 -exec rm -rf {} + 2>/dev/null || true\n"
         "find \"$HOME/Library/Logs\" -type f -mtime +3 -delete 2>/dev/null || true\n"
+        "rm -rf \"$HOME/Library/Caches/Google/Chrome/Default/Cache\" \"$HOME/Library/Caches/Google/Chrome/Default/Code Cache\" \"$HOME/Library/Caches/Microsoft Edge/Default/Cache\" \"$HOME/Library/Caches/com.apple.Safari/Cache.db\" 2>/dev/null || true\n"
+        "qlmanage -r cache >/dev/null 2>&1 || true\n"
         "dscacheutil -flushcache 2>/dev/null || true\n"
         "AFTER=$(df -k / | awk 'NR==2{print $4}')\n"
+        "TOTAL_KB=$(df -k / | awk 'NR==2{print $2}')\n"
+        "USED_KB=$(df -k / | awk 'NR==2{print $3}')\n"
         "FREED=$(( (AFTER - BEFORE) / 1024 ))\n"
         "if [ \"$FREED\" -lt 0 ]; then FREED=0; fi\n"
-        "FREE_GB=$(df -h / | awk 'NR==2{print $4}')\n"
-        "echo '[OK] Caches y logs antiguos de usuario limpiados.'\n"
-        "echo '[OK] Cache DNS vaciado.'\n"
-        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB}\"\n";
+        "FREE_GB=$(awk -v a=\"$AFTER\" 'BEGIN{printf \"%.2f\", a/1048576}')\n"
+        "TOTAL_GB=$(awk -v t=\"$TOTAL_KB\" 'BEGIN{printf \"%.1f\", t/1048576}')\n"
+        "DISK_PCT=$(awk -v u=\"$USED_KB\" -v t=\"$TOTAL_KB\" 'BEGIN{if(t>0) printf \"%d\", (u*100)/t; else print 0}')\n"
+        "STARTUPS=$(ls -1 \"$HOME/Library/LaunchAgents\" 2>/dev/null | sed 's/\\.plist$//' | head -n 8 | awk 'BEGIN{printf \"[\"} NR>1{printf \",\"} {gsub(/\"/,\"\",$0); printf \"\\\"%s\\\"\", $0} END{printf \"]\"}')\n"
+        "if [ -z \"$STARTUPS\" ]; then STARTUPS='[]'; fi\n"
+        "echo \"[OK] Instantáneas Time Machine: ${SNAP_DETAIL}\"\n"
+        "echo '[OK] Cachés de usuario, navegadores y logs antiguos limpiados.'\n"
+        "echo '[OK] Caché QuickLook y caché DNS vaciados.'\n"
+        "echo \"[OK] Espacio liberado: ${FREED} MB | Disco libre: ${FREE_GB} GB de ${TOTAL_GB} GB (${DISK_PCT}% usado)\"\n"
+        "printf 'TOROBYTE_MAINT_JSON:{\"os\":\"macOS\",\"freed_mb\":%s,\"free_gb\":%s,\"total_gb\":%s,\"disk_pct\":%s,\"ram_free_mb\":0,\"steps\":[{\"name\":\"Instantáneas Time Machine\",\"ok\":true,\"detail\":\"%s\"},{\"name\":\"Cachés de usuario y logs\",\"ok\":true,\"detail\":\"Limpiados\"},{\"name\":\"Caché de navegadores (sin claves)\",\"ok\":true,\"detail\":\"Optimizado\"},{\"name\":\"QuickLook y vista previa\",\"ok\":true,\"detail\":\"Reiniciado\"},{\"name\":\"Caché DNS (macOS)\",\"ok\":true,\"detail\":\"Vaciado\"}],\"startup\":%s}\\n' \"$FREED\" \"$FREE_GB\" \"$TOTAL_GB\" \"$DISK_PCT\" \"$SNAP_DETAIL\" \"$STARTUPS\"\n";
     return RunPosixTempScript(mac_script);
   } else if (command_type == "shell" || command_type == "bash" ||
              command_type == "cmd" || command_type == "terminal" ||

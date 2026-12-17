@@ -307,6 +307,12 @@ export component AddressBookPanel inherits Rectangle {
     in-out property <string> diag-exec-title: "";
     in-out property <int> diag-exec-status: 0;   // 0=idle, 1=running, 2=ok, 3=error
     in-out property <int> diag-exec-progress: 0; // 0..100
+    in-out property <bool> diag-report-open: false;
+    in property <string> diag-report-freed: "";
+    in property <string> diag-report-free-disk: "";
+    in property <string> diag-report-tasks: "";
+    in property <string> diag-report-steps: "";
+    in property <string> diag-report-startup: "";
     in-out property <int> diag-active-tab: 0; // 0=Acciones, 1=Consola
     in-out property <bool> diag-show-console: false;
     in-out property <string> diag-shell-input: "";
@@ -2332,6 +2338,72 @@ export component AddressBookPanel inherits Rectangle {
                                     background: root.diag-exec-status == 2 ? #10b981 : (root.diag-exec-status == 3 ? #ef4444 : #0ea5e9);
                                     animate width { duration: 280ms; easing: ease-out; }
                                 }
+                            }
+                        }
+                    }
+
+                    // Executive Visual Maintenance Report Card (auto-shown after maint_full)
+                    if root.diag-report-open: Rectangle {
+                        border-radius: 12px;
+                        background: AbTheme.surface;
+                        border-width: 1px;
+                        border-color: #10b981;
+                        VerticalLayout {
+                            padding: 12px; spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: FontAwesomeIcons.check-double;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                    color: #10b981; vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Reporte Ejecutivo de Mantención Profunda";
+                                    font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1;
+                                }
+                                AbButton {
+                                    width: 78px; height: 24px; font-size: 10px; text: "Ocultar";
+                                    clicked => { root.diag-report-open = false; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    horizontal-stretch: 1; height: 52px; border-radius: 9px;
+                                    background: #10b9811a; border-width: 1px; border-color: #10b98155;
+                                    VerticalLayout {
+                                        padding: 8px; alignment: center; spacing: 2px;
+                                        Text { text: "ESPACIO LIBERADO"; font-size: 9.5px; font-weight: 800; color: #10b981; }
+                                        Text { text: root.diag-report-freed; font-size: 15px; font-weight: 800; color: #10b981; }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1.2; height: 52px; border-radius: 9px;
+                                    background: #0ea5e91a; border-width: 1px; border-color: #0ea5e955;
+                                    VerticalLayout {
+                                        padding: 8px; alignment: center; spacing: 2px;
+                                        Text { text: "DISCO LIBRE ACTUAL"; font-size: 9.5px; font-weight: 800; color: #0ea5e9; }
+                                        Text { text: root.diag-report-free-disk; font-size: 13px; font-weight: 800; color: AbTheme.text-primary; overflow: elide; }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 0.9; height: 52px; border-radius: 9px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    VerticalLayout {
+                                        padding: 8px; alignment: center; spacing: 2px;
+                                        Text { text: "TAREAS OK"; font-size: 9.5px; font-weight: 800; color: AbTheme.text-muted; }
+                                        Text { text: root.diag-report-tasks; font-size: 14px; font-weight: 800; color: AbTheme.text-primary; }
+                                    }
+                                }
+                            }
+                            if root.diag-report-steps != "": Text {
+                                text: root.diag-report-steps;
+                                font-size: 11px; color: AbTheme.text-strong; wrap: word-wrap;
+                            }
+                            if root.diag-report-startup != "": Text {
+                                text: "Programas al inicio: " + root.diag-report-startup;
+                                font-size: 10.5px; color: AbTheme.text-muted; wrap: word-wrap;
                             }
                         }
                     }

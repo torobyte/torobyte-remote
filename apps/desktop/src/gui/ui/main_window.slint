@@ -558,6 +558,12 @@ export component MainWindow inherits Window {
     in-out property <string> ab-diag-exec-title: "";
     in-out property <int> ab-diag-exec-status: 0;
     in-out property <int> ab-diag-exec-progress: 0;
+    in-out property <bool> ab-diag-report-open: false;
+    in property <string> ab-diag-report-freed: "";
+    in property <string> ab-diag-report-free-disk: "";
+    in property <string> ab-diag-report-tasks: "";
+    in property <string> ab-diag-report-steps: "";
+    in property <string> ab-diag-report-startup: "";
     in-out property <string> ab-diag-shell-input: "";
     in-out property <int> ab-diag-shell-mode: 0;
     in property <[AbScriptRow]> ab-diag-scripts;
@@ -2215,6 +2221,12 @@ export component MainWindow inherits Window {
             diag-exec-title <=> root.ab-diag-exec-title;
             diag-exec-status <=> root.ab-diag-exec-status;
             diag-exec-progress <=> root.ab-diag-exec-progress;
+            diag-report-open <=> root.ab-diag-report-open;
+            diag-report-freed: root.ab-diag-report-freed;
+            diag-report-free-disk: root.ab-diag-report-free-disk;
+            diag-report-tasks: root.ab-diag-report-tasks;
+            diag-report-steps: root.ab-diag-report-steps;
+            diag-report-startup: root.ab-diag-report-startup;
             diag-shell-input <=> root.ab-diag-shell-input;
             diag-shell-mode <=> root.ab-diag-shell-mode;
             diag-scripts: root.ab-diag-scripts;

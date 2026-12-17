@@ -12955,6 +12955,7 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_exec_status(0);
       ui_->main->set_ab_diag_exec_progress(0);
       ui_->main->set_ab_diag_exec_title("");
+      ui_->main->set_ab_diag_report_open(false);
       ui_->main->set_ab_diag_app_version(UiText(app_ver));
       ui_->main->set_ab_diag_hostname(UiText(hostname));
       ui_->main->set_ab_diag_user_ip(UiText(user_ip));
@@ -13013,10 +13014,60 @@ void GuiApplication::InitAccountSession() {
                              ui_->main->set_ab_diag_busy(false);
                              ui_->main->set_ab_diag_exec_status(ok ? 2 : 3);
                              ui_->main->set_ab_diag_exec_progress(100);
+                             std::string clean_out = output;
+                             const size_t jpos = clean_out.find("TOROBYTE_MAINT_JSON:");
+                             if (jpos != std::string::npos) {
+                               const size_t jstart = jpos + 20;
+                               const size_t jend = clean_out.find('\n', jstart);
+                               const std::string jstr = clean_out.substr(
+                                   jstart, jend == std::string::npos ? std::string::npos : jend - jstart);
+                               clean_out.erase(jpos, jend == std::string::npos ? std::string::npos : (jend - jpos + 1));
+                               auto rep = nlohmann::json::parse(jstr, nullptr, false);
+                               if (rep.is_object()) {
+                                 const double freed_mb = rep.value("freed_mb", 0.0);
+                                 char fbuf[64]{};
+                                 if (freed_mb >= 1024.0) {
+                                   std::snprintf(fbuf, sizeof(fbuf), "+%.2f GB", freed_mb / 1024.0);
+                                 } else {
+                                   std::snprintf(fbuf, sizeof(fbuf), "+%.1f MB", freed_mb);
+                                 }
+                                 const double free_gb = rep.value("free_gb", 0.0);
+                                 const int disk_pct = rep.value("disk_pct", 0);
+                                 char dbuf[64]{};
+                                 std::snprintf(dbuf, sizeof(dbuf), "%.1f GB (%d%% usado)", free_gb, disk_pct);
+                                 int ok_cnt = 0, tot_cnt = 0;
+                                 std::string steps_summary;
+                                 if (rep.contains("steps") && rep["steps"].is_array()) {
+                                   for (const auto& st : rep["steps"]) {
+                                     ++tot_cnt;
+                                     const bool sok = st.value("ok", true);
+                                     if (sok) ++ok_cnt;
+                                     if (!steps_summary.empty()) steps_summary += "   ";
+                                     steps_summary += (sok ? "✓ " : "⚠ ") + st.value("name", std::string{}) +
+                                                      " (" + st.value("detail", std::string{"OK"}) + ")";
+                                   }
+                                 }
+                                 std::string startup_summary;
+                                 if (rep.contains("startup") && rep["startup"].is_array()) {
+                                   for (const auto& sitem : rep["startup"]) {
+                                     if (!sitem.is_string()) continue;
+                                     if (!startup_summary.empty()) startup_summary += " · ";
+                                     startup_summary += sitem.get<std::string>();
+                                   }
+                                 }
+                                 ui_->main->set_ab_diag_report_freed(UiText(fbuf));
+                                 ui_->main->set_ab_diag_report_free_disk(UiText(dbuf));
+                                 ui_->main->set_ab_diag_report_tasks(
+                                     UiText(std::to_string(ok_cnt) + " / " + std::to_string(tot_cnt) + " OK"));
+                                 ui_->main->set_ab_diag_report_steps(UiText(steps_summary));
+                                 ui_->main->set_ab_diag_report_startup(UiText(startup_summary));
+                                 ui_->main->set_ab_diag_report_open(true);
+                               }
+                             }
                              ui_->main->set_ab_diag_output(
-                                 UiText(output.empty()
+                                 UiText(clean_out.empty()
                                             ? (ok ? "✓ Comando completado sin salida." : "Error al ejecutar comando.")
-                                            : output));
+                                            : clean_out));
                            });
     });
 
