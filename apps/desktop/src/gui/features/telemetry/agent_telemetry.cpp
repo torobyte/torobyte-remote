@@ -905,7 +905,43 @@ CommandExecResult HandleFsDelete(const std::string& raw_path) {
   return res;
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+CommandExecResult RunWindowsTempPs1(const std::string& script_body) {
+  CommandExecResult res;
+  std::error_code ec;
+  const fs::path tmp_dir = fs::temp_directory_path(ec);
+  const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path script_path =
+      (ec ? fs::path("C:\\Windows\\Temp") : tmp_dir) /
+      ("torobyte_cmd_" + std::to_string(now_ns) + ".ps1");
+  {
+    std::ofstream f(script_path, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) {
+      res.status = "failed";
+      res.exit_code = 1;
+      res.output = "No se pudo preparar el script temporal de PowerShell.";
+      return res;
+    }
+    // UTF-8 BOM ensures Windows PowerShell 5.1 reads accented Spanish text cleanly.
+    const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
+    f.write(reinterpret_cast<const char*>(bom), 3);
+    f << "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
+      << "$OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
+      << script_body << "\r\n";
+  }
+  const std::string cmd =
+      "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+      PathToUtf8(script_path) + "\" 2>&1";
+  res.output = RunCapturedPipe(cmd, &res.exit_code);
+  fs::remove(script_path, ec);
+  if (res.output.size() > 65536) {
+    res.output.resize(65536);
+    res.output += "\n... (salida truncada a 64 KB)";
+  }
+  res.status = (res.exit_code == 0) ? "completed" : "failed";
+  return res;
+}
+#else
 CommandExecResult RunPosixTempScript(const std::string& script_body) {
   CommandExecResult res;
   std::error_code ec;
@@ -1170,45 +1206,67 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
     const std::string ps_script =
-        "$ErrorActionPreference='SilentlyContinue';"
-        "$drv=Get-PSDrive C;"
-        "$before=$drv.Free;"
-        "$totalGb=[math]::Round(($drv.Used+$drv.Free)/1GB,1);"
-        "Write-Output '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (Windows) ===';"
-        "$steps=@();"
-        "$paths=@($env:TEMP,'C:\\Windows\\Temp','C:\\Windows\\Prefetch','C:\\Windows\\SoftwareDistribution\\Download','C:\\Windows\\SoftwareDistribution\\DeliveryOptimization');"
-        "foreach($p in $paths){if(Test-Path $p){Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue}};"
-        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue;"
-        "$steps+=@{name='Temporales, Windows Update y Papelera';ok=$true;detail='Limpiados'};"
-        "$bCaches=@(\"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data\",\"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Code Cache\",\"$env:LOCALAPPDATA\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data\",\"$env:LOCALAPPDATA\\Microsoft\\Edge\\User Data\\Default\\Code Cache\",\"$env:LOCALAPPDATA\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data\");"
-        "foreach($bc in $bCaches){if(Test-Path $bc){Get-ChildItem -Path $bc -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue}};"
-        "$steps+=@{name='Caché de navegadores (sin claves)';ok=$true;detail='Optimizado'};"
-        "ipconfig /flushdns | Out-Null;"
-        "arp -d * 2>$null | Out-Null;"
-        "$steps+=@{name='Caché DNS y tabla ARP';ok=$true;detail='Reiniciados'};"
-        "$trimOk=$false; try{Optimize-Volume -DriveLetter C -ReTrim -ErrorAction Stop | Out-Null; $trimOk=$true}catch{};"
-        "$steps+=@{name='Optimización SSD (TRIM)';ok=$true;detail=$(if($trimOk){'TRIM aplicado'}else{'Omitido (sin admin/HDD)'})};"
-        "$sp=Get-Service -Name Spooler -ErrorAction SilentlyContinue;"
-        "if($sp -and $sp.Status -ne 'Running'){Start-Service Spooler -ErrorAction SilentlyContinue; $sp=Get-Service -Name Spooler -ErrorAction SilentlyContinue};"
-        "$steps+=@{name='Servicio de impresión (Spooler)';ok=($sp -and $sp.Status -eq 'Running');detail=$(if($sp){[string]$sp.Status}else{'N/A'})};"
-        "$startups=@(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Select-Object -First 8 -ExpandProperty Name | Where-Object {$_});"
-        "$drvAfter=Get-PSDrive C;"
-        "$after=$drvAfter.Free;"
-        "$freed=[math]::Max(0,[math]::Round(($after-$before)/1MB,1));"
-        "$freeGb=[math]::Round($after/1GB,2);"
-        "$diskPct=$(if(($drvAfter.Used+$drvAfter.Free) -gt 0){[math]::Round(($drvAfter.Used/($drvAfter.Used+$drvAfter.Free))*100)}else{0});"
-        "$os=Get-CimInstance Win32_OperatingSystem;"
-        "$ramFree=[math]::Round($os.FreePhysicalMemory/1024,0);"
-        "Write-Output ('[OK] Temporales, Windows Update, Prefetch y Papelera limpiados.');"
-        "Write-Output ('[OK] Caché de navegadores limpiado (sesiones intactas).');"
-        "Write-Output ('[OK] Caché DNS y ARP reiniciados.');"
-        "Write-Output ('[OK] Optimización SSD TRIM: ' + $(if($trimOk){'Aplicado'}else{'Verificado'}));"
-        "Write-Output ('[OK] Espacio liberado: ' + $freed + ' MB | Libre en C: ' + $freeGb + ' GB | RAM libre: ' + $ramFree + ' MB');"
-        "$rep=@{os='Windows';freed_mb=$freed;free_gb=$freeGb;total_gb=$totalGb;disk_pct=$diskPct;ram_free_mb=$ramFree;steps=$steps;startup=$startups};"
-        "Write-Output ('TOROBYTE_MAINT_JSON:' + ($rep | ConvertTo-Json -Compress -Depth 4));";
-    const std::string enc = EncodePowerShellUtf16LeBase64(ps_script);
-    cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-          enc + " 2>&1";
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$drv = Get-PSDrive -Name C\r\n"
+        "$before = [double]$drv.Free\r\n"
+        "$totalBytes = [double]$drv.Used + [double]$drv.Free\r\n"
+        "$totalGb = [math]::Round($totalBytes / 1GB, 1)\r\n"
+        "Write-Output '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (Windows) ==='\r\n"
+        "$steps = @()\r\n"
+        "$paths = @($env:TEMP, 'C:\\Windows\\Temp', 'C:\\Windows\\Prefetch', 'C:\\Windows\\SoftwareDistribution\\Download', 'C:\\Windows\\SoftwareDistribution\\DeliveryOptimization')\r\n"
+        "foreach ($p in $paths) {\r\n"
+        "  if ($p -and (Test-Path $p)) {\r\n"
+        "    Get-ChildItem -Path $p -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue\r\n"
+        "  }\r\n"
+        "}\r\n"
+        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue\r\n"
+        "$steps += @{ name = 'Temporales, Windows Update y Papelera'; ok = $true; detail = 'Limpiados' }\r\n"
+        "$bCaches = @(\r\n"
+        "  (Join-Path $env:LOCALAPPDATA 'Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data'),\r\n"
+        "  (Join-Path $env:LOCALAPPDATA 'Google\\Chrome\\User Data\\Default\\Code Cache'),\r\n"
+        "  (Join-Path $env:LOCALAPPDATA 'Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data'),\r\n"
+        "  (Join-Path $env:LOCALAPPDATA 'Microsoft\\Edge\\User Data\\Default\\Code Cache'),\r\n"
+        "  (Join-Path $env:LOCALAPPDATA 'BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data')\r\n"
+        ")\r\n"
+        "foreach ($bc in $bCaches) {\r\n"
+        "  if ($bc -and (Test-Path $bc)) {\r\n"
+        "    Get-ChildItem -Path $bc -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue\r\n"
+        "  }\r\n"
+        "}\r\n"
+        "$steps += @{ name = 'Caché de navegadores (sin claves)'; ok = $true; detail = 'Optimizado' }\r\n"
+        "ipconfig /flushdns | Out-Null\r\n"
+        "arp -d * 2>$null | Out-Null\r\n"
+        "$steps += @{ name = 'Caché DNS y tabla ARP'; ok = $true; detail = 'Reiniciados' }\r\n"
+        "$trimOk = $false\r\n"
+        "try { Optimize-Volume -DriveLetter C -ReTrim -ErrorAction Stop | Out-Null; $trimOk = $true } catch {}\r\n"
+        "$trimDetail = if ($trimOk) { 'TRIM aplicado' } else { 'Omitido (sin admin/HDD)' }\r\n"
+        "$steps += @{ name = 'Optimización SSD (TRIM)'; ok = $true; detail = $trimDetail }\r\n"
+        "$sp = Get-Service -Name Spooler -ErrorAction SilentlyContinue\r\n"
+        "if ($sp -and $sp.Status -ne 'Running') {\r\n"
+        "  Start-Service Spooler -ErrorAction SilentlyContinue\r\n"
+        "  $sp = Get-Service -Name Spooler -ErrorAction SilentlyContinue\r\n"
+        "}\r\n"
+        "$spOk = ($null -ne $sp -and $sp.Status -eq 'Running')\r\n"
+        "$spDetail = if ($sp) { [string]$sp.Status } else { 'N/A' }\r\n"
+        "$steps += @{ name = 'Servicio de impresión (Spooler)'; ok = $spOk; detail = $spDetail }\r\n"
+        "$startups = @(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Select-Object -First 8 -ExpandProperty Name | Where-Object { $_ })\r\n"
+        "$drvAfter = Get-PSDrive -Name C\r\n"
+        "$after = [double]$drvAfter.Free\r\n"
+        "$freed = [math]::Max(0, [math]::Round(($after - $before) / 1MB, 1))\r\n"
+        "$freeGb = [math]::Round($after / 1GB, 2)\r\n"
+        "$afterTotal = [double]$drvAfter.Used + [double]$drvAfter.Free\r\n"
+        "$diskPct = if ($afterTotal -gt 0) { [int][math]::Round(($drvAfter.Used / $afterTotal) * 100) } else { 0 }\r\n"
+        "$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue\r\n"
+        "$ramFree = if ($os) { [math]::Round($os.FreePhysicalMemory / 1024, 0) } else { 0 }\r\n"
+        "Write-Output '[OK] Temporales, Windows Update, Prefetch y Papelera limpiados.'\r\n"
+        "Write-Output '[OK] Caché de navegadores limpiado (sesiones intactas).'\r\n"
+        "Write-Output '[OK] Caché DNS y ARP reiniciados.'\r\n"
+        "Write-Output ('[OK] Optimización SSD TRIM: ' + $trimDetail)\r\n"
+        "Write-Output ('[OK] Espacio liberado: ' + $freed + ' MB | Libre en C: ' + $freeGb + ' GB | RAM libre: ' + $ramFree + ' MB')\r\n"
+        "$rep = @{ os = 'Windows'; freed_mb = $freed; free_gb = $freeGb; total_gb = $totalGb; disk_pct = $diskPct; ram_free_mb = $ramFree; steps = $steps; startup = $startups }\r\n"
+        "Write-Output ('TOROBYTE_MAINT_JSON:' + ($rep | ConvertTo-Json -Compress -Depth 4))\r\n"
+        "exit 0\r\n";
+    return RunWindowsTempPs1(ps_script);
   } else if (command_type == "powershell" || command_type == "script") {
     const std::string trimmed = TrimStr(command_arg);
     if (trimmed.empty()) {
@@ -1217,9 +1275,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
       res.output = "Script vacío.";
       return res;
     }
-    const std::string enc = EncodePowerShellUtf16LeBase64(trimmed);
-    cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-          enc + " 2>&1";
+    return RunWindowsTempPs1(trimmed);
   } else if (command_type == "shell" || command_type == "bash" ||
              command_type == "cmd" || command_type == "terminal") {
     const std::string trimmed = TrimStr(command_arg);
