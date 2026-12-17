@@ -1516,8 +1516,11 @@ struct GuiApplication::SlintUi {
   std::string standalone_call_room;
   std::string standalone_call_peer_id;
   std::mutex standalone_call_send_mu;
-  std::deque<std::pair<std::string, nlohmann::json>> standalone_call_send_q;
-  std::atomic<bool> standalone_call_sender_running{false};
+  std::deque<nlohmann::json> standalone_call_audio_q;
+  std::atomic<bool> standalone_call_audio_sender_running{false};
+  std::mutex standalone_call_video_mu;
+  std::optional<nlohmann::json> standalone_call_latest_video;
+  std::atomic<bool> standalone_call_video_sender_running{false};
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
   std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>> ab_owned_model =
@@ -1555,6 +1558,7 @@ struct GuiApplication::SlintUi {
   std::string ab_files_parent_path;
   std::map<std::string, std::string> ab_files_shortcuts;
   int64_t ab_selected_folder_id = 0;
+  bool ab_show_offline = false;
   std::string ab_search_query;
   int64_t ab_share_folder_id = 0;
   auto& Window(bool gallery) { return gallery ? wall : main; }
@@ -1806,7 +1810,24 @@ int GuiApplication::Run(bool login_launch) {
     if (SupportsServiceAutostart()) {
       SetGuiAutostart(true, bootstrap_error);
     } else {
-      config_center_->SetAutostart(true);
+      if (config_center_->SetAutostart(true) != 0) {
+        // Fallback for non-service / portable Windows builds: register HKCU Run entry
+        wchar_t exe_path[MAX_PATH]{};
+        if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) > 0) {
+          HKEY key = nullptr;
+          if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                            0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
+            std::wstring val = L"\"";
+            val += exe_path;
+            val += L"\"";
+            RegSetValueExW(key, L"TorobyteRemote", 0, REG_SZ,
+                           reinterpret_cast<const BYTE*>(val.c_str()),
+                           static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
+            RegCloseKey(key);
+          }
+        }
+      }
     }
     config_center_->SetAutostartBootstrapApplied(true);
     enable_autostart_ = config_center_->IsEnableAutostart();
@@ -4782,6 +4803,16 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         localization_language_index_ == 1
             ? (next ? "Remote keyboard & mouse locked" : "Remote keyboard & mouse unlocked")
             : (next ? "Entrada del usuario remoto bloqueada" : "Entrada del usuario remoto desbloqueada");
+  });
+  stream->on_open_diagnostics([this, &view] {
+    if (!ui_ || !view.session) return;
+    const std::string peer = StripNineDigits(view.session->remote_id_);
+    if (peer.size() != 9) return;
+    const std::string dname = SessionDisplayName(view.session->remote_id_);
+    ui_->main->set_settings_open(false);
+    ui_->main->set_address_book_open(true);
+    ui_->main->show();
+    ui_->main->invoke_ab_open_diag_device(UiText(peer), UiText(dname));
   });
   stream->on_toggle_recording([this, &view] {
     const auto& props = view.session;
@@ -8500,46 +8531,72 @@ void GuiApplication::SyncMainWindow() {
             auto parsed = nlohmann::json::parse(payload, nullptr, false);
             if (!parsed.is_object()) return;
             const std::string t = parsed.value("type", std::string{});
-            std::string kind = (t == "torobyte_call_video") ? "video"
-                             : (t == "torobyte_call_audio") ? "audio" : "";
-            if (kind.empty()) return;
-            {
-              std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
-              if (ui_->standalone_call_send_q.size() > 36) ui_->standalone_call_send_q.pop_front();
-              ui_->standalone_call_send_q.emplace_back(std::move(kind), std::move(parsed));
-            }
-            if (!ui_->standalone_call_sender_running.exchange(true)) {
-              const auto [host, port] = ActiveAccountServer();
-              const std::string room = ui_->standalone_call_room;
-              const std::string my_id = StripNineDigits(std::string(client_id_));
-              auto alive = ui_->account_alive;
-              std::thread([this, alive, host, port, room, my_id] {
-                while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
-                  std::this_thread::sleep_for(std::chrono::milliseconds(25));
-                  nlohmann::json batch_items = nlohmann::json::array();
-                  {
-                    std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
-                    if (ui_->standalone_call_send_q.empty()) {
-                      ui_->standalone_call_sender_running.store(false);
-                      return;
+            if (t == "torobyte_call_audio") {
+              {
+                std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
+                if (ui_->standalone_call_audio_q.size() > 24) ui_->standalone_call_audio_q.pop_front();
+                ui_->standalone_call_audio_q.emplace_back(std::move(parsed));
+              }
+              if (!ui_->standalone_call_audio_sender_running.exchange(true)) {
+                const auto [host, port] = ActiveAccountServer();
+                const std::string room = ui_->standalone_call_room;
+                const std::string my_id = StripNineDigits(std::string(client_id_));
+                auto alive = ui_->account_alive;
+                std::thread([this, alive, host, port, room, my_id] {
+                  while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(35));
+                    nlohmann::json batch_items = nlohmann::json::array();
+                    {
+                      std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
+                      if (ui_->standalone_call_audio_q.empty()) {
+                        ui_->standalone_call_audio_sender_running.store(false);
+                        return;
+                      }
+                      while (!ui_->standalone_call_audio_q.empty() && batch_items.size() < 8) {
+                        batch_items.push_back({{"kind", "audio"}, {"payload", std::move(ui_->standalone_call_audio_q.front())}});
+                        ui_->standalone_call_audio_q.pop_front();
+                      }
                     }
-                    while (!ui_->standalone_call_send_q.empty() && batch_items.size() < 16) {
-                      auto& front = ui_->standalone_call_send_q.front();
-                      batch_items.push_back({{"kind", front.first}, {"payload", std::move(front.second)}});
-                      ui_->standalone_call_send_q.pop_front();
+                    if (batch_items.size() == 1) {
+                      account::PostCallRoomSignal(host, port, room, my_id, "audio", batch_items[0]["payload"]);
+                    } else if (batch_items.size() > 1) {
+                      account::PostCallRoomSignal(host, port, room, my_id, "batch", {{"items", std::move(batch_items)}});
                     }
                   }
-                  if (batch_items.size() == 1) {
-                    account::PostCallRoomSignal(host, port, room, my_id,
-                                                batch_items[0]["kind"].get<std::string>(),
-                                                batch_items[0]["payload"]);
-                  } else if (batch_items.size() > 1) {
-                    account::PostCallRoomSignal(host, port, room, my_id, "batch",
-                                                {{"items", std::move(batch_items)}});
+                  if (alive->load() && ui_) ui_->standalone_call_audio_sender_running.store(false);
+                }).detach();
+              }
+            } else if (t == "torobyte_call_video") {
+              // Latest-frame-only video lane: overwrites any unsent stale frame so video NEVER lags behind!
+              {
+                std::lock_guard<std::mutex> lk(ui_->standalone_call_video_mu);
+                ui_->standalone_call_latest_video = std::move(parsed);
+              }
+              if (!ui_->standalone_call_video_sender_running.exchange(true)) {
+                const auto [host, port] = ActiveAccountServer();
+                const std::string room = ui_->standalone_call_room;
+                const std::string my_id = StripNineDigits(std::string(client_id_));
+                auto alive = ui_->account_alive;
+                std::thread([this, alive, host, port, room, my_id] {
+                  while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
+                    std::optional<nlohmann::json> frame;
+                    {
+                      std::lock_guard<std::mutex> lk(ui_->standalone_call_video_mu);
+                      if (!ui_->standalone_call_latest_video.has_value()) {
+                        ui_->standalone_call_video_sender_running.store(false);
+                        return;
+                      }
+                      frame = std::move(ui_->standalone_call_latest_video);
+                      ui_->standalone_call_latest_video.reset();
+                    }
+                    if (frame.has_value()) {
+                      account::PostCallRoomSignal(host, port, room, my_id, "video", *frame);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
                   }
-                }
-                if (alive->load() && ui_) ui_->standalone_call_sender_running.store(false);
-              }).detach();
+                  if (alive->load() && ui_) ui_->standalone_call_video_sender_running.store(false);
+                }).detach();
+              }
             }
             return;
           }
@@ -12711,6 +12768,11 @@ void GuiApplication::InitAccountSession() {
       ui_->ab_selected_folder_id = folder_id;
       RenderAddressBook();
     });
+    ab->on_ab_toggle_show_offline([this](bool show) {
+      if (!ui_) return;
+      ui_->ab_show_offline = show;
+      RenderAddressBook();
+    });
 
     ab->on_ab_search_changed([this](slint::SharedString query) {
       if (!ui_) return;
@@ -14345,7 +14407,16 @@ void GuiApplication::RenderAddressBook() {
   ab->set_ab_has_editable_folders(!edit_ids.empty());
   ab->set_ab_selected_folder_id(static_cast<int>(ui_->ab_selected_folder_id));
 
-  if (ui_->ab_selected_folder_id == -1) {
+  if (ui_->ab_selected_folder_id == -2) {
+    const int total_offline = std::max(0, total_devices - total_online);
+    ab->set_ab_selected_folder_name(UiText("Desconectados"));
+    ab->set_ab_selected_folder_owned(false);
+    ab->set_ab_selected_folder_can_edit(false);
+    ab->set_ab_selected_folder_subtitle(
+        UiText(std::to_string(total_offline) +
+               (total_offline == 1 ? " equipo desconectado (carpeta del sistema)"
+                                   : " equipos desconectados (carpeta del sistema)")));
+  } else if (ui_->ab_selected_folder_id == -1) {
     ab->set_ab_selected_folder_name(UiText("Favoritos"));
     ab->set_ab_selected_folder_owned(false);
     ab->set_ab_selected_folder_can_edit(false);
@@ -14407,7 +14478,12 @@ void GuiApplication::RenderAddressBook() {
     for (const auto& d : f.devices) {
       const bool is_fav = d.is_favorite ||
           (config_center_ && config_center_->IsFavoriteDeviceId(d.device_id));
-      if (ui_->ab_selected_folder_id == -1 && !is_fav) continue;
+      if (ui_->ab_selected_folder_id == -2) {
+        if (d.online) continue;
+      } else {
+        if (ui_->ab_selected_folder_id == -1 && !is_fav) continue;
+        if (!ui_->ab_show_offline && !d.online) continue;
+      }
       if (!q.empty()) {
         const std::string hay =
             to_lower(d.name + " " + d.device_id + " " + f.name + " " + d.notes);

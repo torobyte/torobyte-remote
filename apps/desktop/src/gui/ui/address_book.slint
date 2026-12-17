@@ -386,6 +386,8 @@ export component AddressBookPanel inherits Rectangle {
     in-out property <int> delete-target-id: 0;
     in-out property <string> delete-target-name: "";
     in property <bool> show-wol: true;
+    in-out property <bool> show-offline-in-folder: false;
+    callback toggle-show-offline(bool);
 
     // Drag-and-drop & right-click context menu state
     in-out property <int> dragging-device-id: 0;
@@ -842,6 +844,43 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
 
+                    // "Desconectados" (system folder — non-deletable)
+                    Rectangle {
+                        height: 36px;
+                        border-radius: 7px;
+                        background: root.selected-folder-id == -2
+                            ? (UiSurface.dark-mode ? #2a1820 : #fee2e2)
+                            : off-touch.has-hover ? AbTheme.accent-chip : transparent;
+                        border-width: root.selected-folder-id == -2 ? 1px : 0px;
+                        border-color: #ef4444;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            Text {
+                                text: "● Desconectados";
+                                font-size: 12px;
+                                font-weight: root.selected-folder-id == -2 ? 700 : 600;
+                                color: root.selected-folder-id == -2 ? #ef4444 : AbTheme.text-muted;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: max(0, root.total-device-count - root.total-online-count);
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: root.selected-folder-id == -2 ? #ef4444 : AbTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+                        off-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-folder(-2); }
+                        }
+                    }
+
                     Rectangle { height: 1px; background: AbTheme.border-subtle; }
 
                     // Owned header
@@ -1196,6 +1235,46 @@ export component AddressBookPanel inherits Rectangle {
                                     clicked => { root.filter-online-only = false; root.select-folder(-1); }
                                 }
                             }
+
+                            // Switch: Mostrar desconectados en esta carpeta
+                            if root.selected-folder-id != -2: Rectangle {
+                                width: off-sw-row.preferred-width + 16px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: root.show-offline-in-folder
+                                    ? (UiSurface.dark-mode ? #1e293b : #e0f2fe) : AbTheme.subtle;
+                                border-width: 1px;
+                                border-color: root.show-offline-in-folder ? #0284c7 : AbTheme.border;
+                                off-sw-row := HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px; spacing: 6px; alignment: center;
+                                    Rectangle {
+                                        width: 26px; height: 14px; y: (parent.height - self.height) / 2;
+                                        border-radius: 7px;
+                                        background: root.show-offline-in-folder ? #0284c7 : (UiSurface.dark-mode ? #475569 : #cbd5e1);
+                                        Rectangle {
+                                            width: 10px; height: 10px;
+                                            x: root.show-offline-in-folder ? 14px : 2px;
+                                            y: 2px;
+                                            border-radius: 5px;
+                                            background: white;
+                                            animate x { duration: 120ms; }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Mostrar desconectados";
+                                        font-size: 11px; font-weight: 600;
+                                        color: root.show-offline-in-folder ? (UiSurface.dark-mode ? #38bdf8 : #0369a1) : AbTheme.text-body;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.show-offline-in-folder = !root.show-offline-in-folder;
+                                        root.toggle-show-offline(root.show-offline-in-folder);
+                                    }
+                                }
+                            }
                         }
 
                         // Segmented Grid / List view switcher
@@ -1259,10 +1338,11 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
 
-                    // Device list
+                    // Device list (padding-right prevents action buttons from overlapping scrollbar)
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
+                            padding-right: 14px;
                             spacing: 6px;
                             alignment: start;
 

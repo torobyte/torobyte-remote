@@ -149,6 +149,8 @@ component ControlBarButton inherits Rectangle {
     in property <bool> action-enabled: true;
     // Capability and temporary command availability have different visuals.
     in property <bool> muted: false;
+    in property <bool> has-accent: false;
+    in property <color> accent-color: #38bdf8;
     in property <length> icon-size: 16px;
     out property <bool> has-hover: touch.has-hover;
     out property <ControlBarTooltip> tooltip-info: {
@@ -171,7 +173,7 @@ component ControlBarButton inherits Rectangle {
         : root.danger ? (root.selected ? #b42318 : #d92d20)
         : root.selected ? #0284c7 : (UiSurface.dark-mode ? #ffffff14 : #eef2f7);
     private property <color> button-foreground: root.muted ? (UiSurface.dark-mode ? #64748b : #94a3b8)
-        : root.danger ? white : root.selected ? white : (UiSurface.dark-mode ? #e2e8f0 : #1e293b);
+        : root.danger ? white : root.selected ? white : root.has-accent ? root.accent-color : (UiSurface.dark-mode ? #e2e8f0 : #1e293b);
     animate button-fill, button-foreground {
         duration: 90ms;
         easing: ease-out;
@@ -915,6 +917,7 @@ export component StreamWindow inherits Window {
     in property <string> recording-duration-text: "";
     callback toggle-remote-input-block;
     callback toggle-recording;
+    callback open-diagnostics;
     in property <bool> reconnecting-active: false;
     in property <string> reconnecting-title: "";
     in property <string> reconnecting-detail: "";
@@ -1525,7 +1528,7 @@ export component StreamWindow inherits Window {
                     background: UiSurface.dark-mode ? #ffffff28 : #cbd5e1;
                 }
 
-                // Session control icon buttons
+                // Session control icon buttons (all icons colorized for clear visual hierarchy)
                 privacy-button := ControlBarButton {
                     visible: root.privacy-visible;
                     width: root.privacy-visible ? 28px : 0px;
@@ -1534,6 +1537,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.user-secret;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #a78bfa : #7c3aed;
                     selected: root.privacy-active || root.privacy-menu-open;
                     slashed: root.privacy-off && !root.privacy-unsupported;
                     muted: root.privacy-unsupported || root.view-only;
@@ -1555,6 +1560,8 @@ export component StreamWindow inherits Window {
                     horizontal-stretch: 0;
                     action-enabled: root.game-mouse-available;
                     icon-image: @image-url("icons/gamepad.svg");
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #818cf8 : #4f46e5;
                     selected: root.game-mode-enabled;
                     tooltip: root.game-mode-enabled ? StreamStrings.exit-game-mode + " (Esc)" : StreamStrings.game-mode;
                     clicked => {
@@ -1568,6 +1575,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.volume-high; slashed: !root.audio-enabled;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #4ade80 : #16a34a;
                     tooltip: root.audio-enabled ? StreamStrings.mute : StreamStrings.audio;
                     clicked => { root.close-control-menus(); root.toggle-audio(); }
                 }
@@ -1580,6 +1589,8 @@ export component StreamWindow inherits Window {
                     action-enabled: root.microphone-visible && !root.view-only;
                     muted: root.view-only;
                     icon: root.microphone-pending ? FontAwesomeIcons.hourglass-half : FontAwesomeIcons.microphone;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #fbbf24 : #d97706;
                     slashed: !root.microphone-active && !root.microphone-pending;
                     selected: root.microphone-active;
                     danger: root.microphone-error;
@@ -1592,7 +1603,10 @@ export component StreamWindow inherits Window {
                     horizontal-stretch: 0;
                     action-enabled: !root.view-only;
                     muted: root.view-only;
-                    icon: FontAwesomeIcons.folder-open; tooltip: StreamStrings.select-file;
+                    icon: FontAwesomeIcons.folder-open;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #facc15 : #ca8a04;
+                    tooltip: StreamStrings.select-file;
                     clicked => { root.close-control-menus(); root.select-file(); }
                 }
                 clipboard-button := ControlBarButton {
@@ -1602,6 +1616,8 @@ export component StreamWindow inherits Window {
                     action-enabled: !root.view-only && root.clipboard-globally-enabled;
                     muted: root.view-only || !root.clipboard-globally-enabled;
                     icon: FontAwesomeIcons.clipboard; slashed: !root.clipboard-globally-enabled || !root.clipboard-enabled;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #60a5fa : #2563eb;
                     danger: root.clipboard-save-error != "";
                     tooltip: !root.clipboard-globally-enabled ? StreamStrings.clipboard-global-off
                         : root.clipboard-save-error != "" ? root.clipboard-save-error
@@ -1613,6 +1629,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.print;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #c084fc : #9333ea;
                     slashed: !root.remote-print-enabled;
                     selected: root.print-menu-open;
                     tooltip: root.is-english ? "Remote Printing" : "Impresión remota";
@@ -1623,11 +1641,26 @@ export component StreamWindow inherits Window {
                         if opening { root.refresh-remote-printers(); }
                     }
                 }
+                diagnostics-button := ControlBarButton {
+                    width: 28px; height: 28px; icon-size: 14px;
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 0;
+                    icon: FontAwesomeIcons.code;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #22d3ee : #0891b2;
+                    tooltip: root.is-english ? "Diagnostics & Maintenance Center" : "Centro de diagnósticos y mantención";
+                    clicked => {
+                        root.close-control-menus();
+                        root.open-diagnostics();
+                    }
+                }
                 actions-button := ControlBarButton {
                     width: 28px; height: 28px; icon-size: 14px;
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.bolt;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #fb923c : #ea580c;
                     selected: root.actions-menu-open;
                     tooltip: root.is-english ? "System Actions (Ctrl+Alt+Del, Lock, Tasks)" : "Acciones del sistema (Ctrl+Alt+Supr, Bloquear, Tareas)";
                     clicked => {
@@ -1641,6 +1674,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.comment;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #38bdf8 : #0284c7;
                     selected: root.chat-sidebar-open;
                     danger: root.chat-unread-count > 0 && !root.chat-sidebar-open;
                     tooltip: root.is-english ? "Toggle Chat & Call Sidebar" : "Mostrar / ocultar panel de Chat y Llamadas";
@@ -1655,6 +1690,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: "\u{f1de}"; selected: root.video-menu-open;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #f472b6 : #db2777;
                     tooltip: StreamStrings.settings;
                     clicked => {
                         let opening = !root.video-menu-open;
@@ -1667,6 +1704,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: FontAwesomeIcons.signal; selected: root.stats-visible;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #34d399 : #059669;
                     tooltip: root.stats-visible ? StreamStrings.hide-stats : StreamStrings.show-stats;
                     clicked => { root.close-control-menus(); root.toggle-stats(); }
                 }
@@ -1678,6 +1717,8 @@ export component StreamWindow inherits Window {
                     horizontal-stretch: 0;
                     action-enabled: root.fullscreen-enabled;
                     icon: FontAwesomeIcons.minus;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #94a3b8 : #475569;
                     tooltip: StreamStrings.window-minimize;
                     clicked => { root.close-control-menus(); root.minimize-stream-window(); }
                 }
@@ -1686,6 +1727,8 @@ export component StreamWindow inherits Window {
                     y: (parent.height - self.height) / 2;
                     horizontal-stretch: 0;
                     icon: root.fullscreen-enabled ? FontAwesomeIcons.compress : FontAwesomeIcons.expand;
+                    has-accent: true;
+                    accent-color: UiSurface.dark-mode ? #2dd4bf : #0d9488;
                     tooltip: (root.fullscreen-enabled ? StreamStrings.exit-fullscreen : StreamStrings.fullscreen)
                         + (root.fullscreen-shortcut-label == "" ? "" : " (" + root.fullscreen-shortcut-label + ")");
                     clicked => { root.close-control-menus(); root.toggle-fullscreen(); }

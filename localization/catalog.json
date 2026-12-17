@@ -4419,7 +4419,7 @@
       "ko": "강제 릴레이 연결",
       "de": "Relaisverbindung erzwingen",
       "fr": "Forcer la connexion du relais",
-      "es": "Conexión del relé de fuerza",
+      "es": "Forzar servidor relay (TURN)",
       "pt-BR": "Forçar conexão do relé",
       "tr": "Aktarıcı üzerinden bağlanmaya zorla",
       "he": "חיבור דרך ממסר בלבד"

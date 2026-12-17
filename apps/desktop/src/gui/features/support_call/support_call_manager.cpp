@@ -24,8 +24,8 @@ namespace {
 
 constexpr int kCallSampleRate = 24000;     // Wideband 24 kHz voice clarity
 constexpr int kAudioFrameSamples = 480;  // 20 ms at 24 kHz -> 246 bytes IMA-ADPCM
-constexpr int kCamOutWidth = 480;        // Crisp 4:3 HD webcam (~14-24 KB JPEG, full 24-bit color)
-constexpr int kCamOutHeight = 360;
+constexpr int kCamOutWidth = 400;        // Crisp 4:3 HD webcam (~9-14 KB JPEG, smooth 15 fps)
+constexpr int kCamOutHeight = 300;
 
 // IMA-ADPCM tables (16-bit wideband voice at 4:1 compression, crystal clear & zero external deps)
 constexpr int kImaIndexTable[16] = {
@@ -55,11 +55,11 @@ void ProcessVoicePcm(int16_t* pcm, size_t count, float& hp_prev_in, float& hp_pr
     pcm[i] = static_cast<int16_t>(std::clamp(y, -32767.0f, 32767.0f));
   }
   const float rms = static_cast<float>(std::sqrt(sum_sq / static_cast<double>(count)));
-  // Smooth noise gate below ~-48 dBFS (rms < 130) to eliminate mic hiss without clipping speech.
-  const float target_gate = (rms < 90.0f) ? 0.12f : (rms < 180.0f ? (0.12f + 0.88f * (rms - 90.0f) / 90.0f) : 1.0f);
+  // Gentle noise gate below ~-54 dBFS (rms < 55) so even soft/distant mics are never muted.
+  const float target_gate = (rms < 55.0f) ? 0.25f : (rms < 110.0f ? (0.25f + 0.75f * (rms - 55.0f) / 55.0f) : 1.0f);
   for (size_t i = 0; i < count; ++i) {
-    gate_gain = 0.96f * gate_gain + 0.04f * target_gate;
-    float s = static_cast<float>(pcm[i]) * gate_gain * 1.15f;
+    gate_gain = 0.94f * gate_gain + 0.06f * target_gate;
+    float s = static_cast<float>(pcm[i]) * gate_gain * 1.25f;
     // Soft-knee limiter above 26000
     if (s > 26000.0f) s = 26000.0f + (s - 26000.0f) * 0.25f;
     else if (s < -26000.0f) s = -26000.0f + (s + 26000.0f) * 0.25f;
@@ -1056,7 +1056,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
     }
   }
 
-  // 2. Capture & send webcam frame at ~20 fps (480x360 HD JPEG) if camera is active.
+  // 2. Capture & send webcam frame at ~15 fps (400x300 HD JPEG) if camera is active.
   //    Rate-limit BEFORE color conversion, downscaling, and background blur so the UI thread never stalls.
   if (camera_ && cam_enabled_.load()) {
     Uint64 ts = 0;
@@ -1064,7 +1064,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
     if (raw) {
       const auto now = std::chrono::steady_clock::now();
       const bool due = (last_video_send_.time_since_epoch().count() == 0 ||
-                        now - last_video_send_ >= std::chrono::milliseconds(50));
+                        now - last_video_send_ >= std::chrono::milliseconds(66));
       if (!due) {
         SDL_ReleaseCameraFrame(camera_, raw);
       } else {
@@ -1091,10 +1091,10 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
           if (send_packet) {
             int send_w = kCamOutWidth;
             int send_h = kCamOutHeight;
-            auto compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 80);
+            auto compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 76);
             // Guarantee Base64 JSON packet stays safely under 64 KB WebRTC DataChannel cap.
-            if (compressed.size() > 38000) {
-              compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 62);
+            if (compressed.size() > 36000) {
+              compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 58);
             }
             nlohmann::json pkt{
                 {"type", "torobyte_call_video"},
@@ -1131,9 +1131,21 @@ void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_payload) {
     }
   }
   if (pcm.empty()) return;
-  // Smooth low-latency jitter buffer: cap queued audio at ~320 ms so voice stays fluid without stutter.
-  if (SDL_GetAudioStreamAvailable(playback_stream_) > (kCallSampleRate * 2 * 32) / 100) {
-    SDL_ClearAudioStream(playback_stream_);
+  // Smooth low-latency jitter buffer: if drift exceeds 480 ms, trim only the oldest excess
+  // (keeping ~140 ms queued) instead of clearing the whole stream to silence.
+  const int max_bytes = (kCallSampleRate * 2 * 48) / 100;
+  const int target_bytes = (kCallSampleRate * 2 * 14) / 100;
+  const int avail = SDL_GetAudioStreamAvailable(playback_stream_);
+  if (avail > max_bytes) {
+    int to_drop = avail - target_bytes;
+    std::array<uint8_t, 2048> discard{};
+    while (to_drop > 0) {
+      const int n = SDL_GetAudioStreamData(
+          playback_stream_, discard.data(),
+          std::min<int>(to_drop, static_cast<int>(discard.size())));
+      if (n <= 0) break;
+      to_drop -= n;
+    }
   }
   SDL_PutAudioStreamData(playback_stream_, pcm.data(),
                          static_cast<int>(pcm.size() * sizeof(int16_t)));

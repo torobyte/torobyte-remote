@@ -600,6 +600,8 @@ export component MainWindow inherits Window {
     in-out property <int> ab-delete-target-id: 0;
     in-out property <string> ab-delete-target-name: "";
     in property <bool> ab-show-wol: true;
+    in-out property <bool> ab-show-offline: false;
+    callback ab-toggle-show-offline(bool);
     callback ab-toggle-folder-collapse(int);
     callback ab-set-folder-color(int, string);
     callback ab-move-device-to-folder(int, int);
@@ -1698,7 +1700,7 @@ export component MainWindow inherits Window {
         }
         controlled-button := WorkbenchButton {
             visible: !root.gallery-mode && root.controllers.length > 0;
-            x: menu-button.x - self.width - 8px;
+            x: menu-button.visible ? menu-button.x - self.width - 8px : parent.width - self.width - 20px;
             y: menu-button.y + (menu-button.height - self.height) / 2;
             z: 8;
             width: badge-content.preferred-width; height: 26px;
@@ -1728,7 +1730,7 @@ export component MainWindow inherits Window {
             }
         }
         menu-button := WorkbenchButton {
-            visible: !root.gallery-mode;
+            visible: !root.gallery-mode && root.host-only-mode;
             x: parent.width - 56px; y: open-gallery-button.y;
             width: 36px; height: 28px;
             normal-background: WorkbenchStyle.surface;
@@ -1943,6 +1945,33 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // Nav: Acerca de
+                Rectangle {
+                    height: 36px; border-radius: 10px;
+                    background: root.about-open
+                        ? @linear-gradient(90deg, UiSurface.brand-primary 0%, UiSurface.brand-primary.brighter(0.18) 100%)
+                        : nav-about-t.has-hover ? #ffffff14 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 10px; spacing: 10px;
+                        Text {
+                            width: 18px; text: FontAwesomeIcons.circle-info;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: root.about-open ? white : #93c5fd;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.is-english ? "About" : "Acerca de";
+                            color: root.about-open ? white : #dbeafe;
+                            font-size: 13px; font-weight: root.about-open ? 700 : 500;
+                            vertical-alignment: center;
+                        }
+                    }
+                    nav-about-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.about-open = true; }
+                    }
+                }
+
                 // Nav: Buscar actualizaciones (prominent & always accessible)
                 Rectangle {
                     height: 36px; border-radius: 10px;
@@ -2098,7 +2127,7 @@ export component MainWindow inherits Window {
             }
 
             if !root.host-only-mode: HorizontalLayout {
-                x: parent.width - self.preferred-width - 42px;
+                x: parent.width - self.preferred-width;
                 y: (parent.height - 34px) / 2;
                 height: 34px;
                 spacing: 8px;
@@ -2267,6 +2296,8 @@ export component MainWindow inherits Window {
             delete-target-id <=> root.ab-delete-target-id;
             delete-target-name <=> root.ab-delete-target-name;
             show-wol: root.ab-show-wol;
+            show-offline-in-folder <=> root.ab-show-offline;
+            toggle-show-offline(show) => { root.ab-toggle-show-offline(show); }
             toggle-folder-collapse(fid) => { root.ab-toggle-folder-collapse(fid); }
             set-folder-color(fid, hex) => { root.ab-set-folder-color(fid, hex); }
             move-device-to-folder(did, fid) => { root.ab-move-device-to-folder(did, fid); }
