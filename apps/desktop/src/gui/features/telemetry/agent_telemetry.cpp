@@ -185,6 +185,32 @@ std::string EncodePowerShellUtf16LeBase64(const std::string& utf8_script) {
 }
 #endif
 
+#ifdef _WIN32
+std::string EnsureValidUtf8Win(const std::string& raw) {
+  if (raw.empty()) return raw;
+  // Check if raw is already strictly valid UTF-8.
+  const int check = MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+  if (check > 0) return raw;
+  // Convert OEM code page (e.g. CP850 on Spanish Windows from ipconfig/ping/cmd) to UTF-8.
+  int wlen = MultiByteToWideChar(
+      CP_OEMCP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+  if (wlen <= 0) {
+    wlen = MultiByteToWideChar(
+        CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+  }
+  if (wlen <= 0) return raw;
+  std::wstring ws(static_cast<size_t>(wlen), L'\0');
+  MultiByteToWideChar(CP_OEMCP, 0, raw.data(), static_cast<int>(raw.size()), ws.data(), wlen);
+  const int u8len = WideCharToMultiByte(
+      CP_UTF8, 0, ws.data(), wlen, nullptr, 0, nullptr, nullptr);
+  if (u8len <= 0) return raw;
+  std::string out(static_cast<size_t>(u8len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, ws.data(), wlen, out.data(), u8len, nullptr, nullptr);
+  return out;
+}
+#endif
+
 std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   std::string out;
 #ifdef _WIN32
@@ -206,6 +232,7 @@ std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   }
 #ifdef _WIN32
   const int rc = _pclose(fp);
+  out = EnsureValidUtf8Win(out);
 #else
   const int rc = pclose(fp);
 #endif

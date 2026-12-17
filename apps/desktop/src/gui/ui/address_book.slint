@@ -329,6 +329,8 @@ export component AddressBookPanel inherits Rectangle {
     private property <color> diag-confirm-accent: #0ea5e9;
     private property <int> diag-confirm-icon: 0;
     private property <bool> diag-confirm-warn: false;
+    private property <string> diag-hover-title: "";
+    private property <string> diag-hover-desc: "";
 
     // Background File Explorer modal state
     in-out property <bool> files-modal-open: false;
@@ -2451,198 +2453,215 @@ export component AddressBookPanel inherits Rectangle {
                         }
                     }
 
-                    // Tab 0: OS-Aware Visual Action Cards
-                    if root.diag-active-tab == 0: Rectangle {
+                    // Two-Column Executive Split: Compact OS Commands (Left) + Live Technical Output & Report (Right)
+                    HorizontalLayout {
                         vertical-stretch: 1;
-                        border-radius: 10px;
-                        background: AbTheme.surface;
-                        border-width: 1px;
-                        border-color: AbTheme.border;
-                        VerticalLayout {
-                            padding: 12px; spacing: 8px;
-                            Text {
-                                text: root.diag-busy
-                                    ? "Ejecutando acción en segundo plano en el equipo remoto…"
-                                    : (root.diag-os-kind == 2
-                                        ? "Comandos nativos para macOS (ejecución silenciosa en segundo plano)"
-                                        : (root.diag-os-kind == 3
-                                            ? "Comandos nativos para Linux (ejecución silenciosa en segundo plano)"
-                                            : "Comandos nativos para Windows (ejecución silenciosa en segundo plano)"));
-                                font-size: 11.5px; font-weight: 700; color: root.diag-busy ? #0ea5e9 : AbTheme.text-strong;
-                            }
-                            ScrollView {
-                                vertical-stretch: 1;
-                                VerticalLayout {
-                                    spacing: 7px; alignment: start;
-                                    for sc in root.diag-scripts: Rectangle {
-                                        height: 54px; border-radius: 10px;
-                                        background: AbTheme.canvas-alt;
-                                        border-width: 1px;
-                                        border-color: card-ta.has-hover ? sc.accent : AbTheme.border-subtle;
-                                        card-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                if !root.diag-busy {
-                                                    root.diag-confirm-title = sc.name;
-                                                    root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
-                                                    root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
-                                                    root.diag-confirm-cmd-type = sc.command-type;
-                                                    root.diag-confirm-cmd-arg = sc.command-text;
-                                                    root.diag-confirm-accent = sc.accent;
-                                                    root.diag-confirm-icon = sc.icon-kind;
-                                                    root.diag-confirm-warn = sc.is-warning;
-                                                    root.diag-confirm-open = true;
+                        spacing: 10px;
+
+                        // LEFT COLUMN: Compact OS-Aware Action List + Hover Description Bar
+                        Rectangle {
+                            horizontal-stretch: 1.0;
+                            border-radius: 10px;
+                            background: AbTheme.surface;
+                            border-width: 1px;
+                            border-color: AbTheme.border;
+                            VerticalLayout {
+                                padding: 10px; spacing: 6px;
+                                Text {
+                                    text: root.diag-os-kind == 2
+                                        ? "Comandos nativos macOS"
+                                        : (root.diag-os-kind == 3 ? "Comandos nativos Linux" : "Comandos nativos Windows");
+                                    font-size: 11px; font-weight: 800; color: AbTheme.text-strong;
+                                }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 4px; alignment: start;
+                                        for sc in root.diag-scripts: Rectangle {
+                                            height: 34px; border-radius: 8px;
+                                            background: card-ta.has-hover ? AbTheme.surface : AbTheme.canvas-alt;
+                                            border-width: 1px;
+                                            border-color: card-ta.has-hover ? sc.accent : AbTheme.border-subtle;
+                                            card-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                changed has-hover => {
+                                                    if self.has-hover {
+                                                        root.diag-hover-title = sc.name;
+                                                        root.diag-hover-desc = sc.description != "" ? sc.description : sc.command-text;
+                                                    }
+                                                }
+                                                clicked => {
+                                                    if !root.diag-busy {
+                                                        root.diag-confirm-title = sc.name;
+                                                        root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
+                                                        root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
+                                                        root.diag-confirm-cmd-type = sc.command-type;
+                                                        root.diag-confirm-cmd-arg = sc.command-text;
+                                                        root.diag-confirm-accent = sc.accent;
+                                                        root.diag-confirm-icon = sc.icon-kind;
+                                                        root.diag-confirm-warn = sc.is-warning;
+                                                        root.diag-confirm-open = true;
+                                                    }
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 8px; padding-right: 6px; spacing: 7px;
+                                                Rectangle {
+                                                    width: 24px; height: 24px; y: (parent.height - self.height) / 2;
+                                                    border-radius: 6px;
+                                                    background: sc.accent.with-alpha(0.18);
+                                                    Text {
+                                                        text: sc.icon-kind == 0 ? FontAwesomeIcons.wrench
+                                                            : sc.icon-kind == 1 ? FontAwesomeIcons.hard-drive
+                                                            : sc.icon-kind == 2 ? FontAwesomeIcons.bolt
+                                                            : sc.icon-kind == 3 ? FontAwesomeIcons.print
+                                                            : sc.icon-kind == 4 ? FontAwesomeIcons.microchip
+                                                            : sc.icon-kind == 5 ? FontAwesomeIcons.gear
+                                                            : sc.icon-kind == 6 ? FontAwesomeIcons.power-off
+                                                            : sc.icon-kind == 7 ? FontAwesomeIcons.circle-arrow-up
+                                                            : FontAwesomeIcons.terminal;
+                                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                                        color: sc.accent;
+                                                        horizontal-alignment: center; vertical-alignment: center;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: sc.name;
+                                                    font-size: 11.5px; font-weight: 700; color: AbTheme.text-primary;
+                                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                                }
+                                                Rectangle {
+                                                    width: 66px; height: 18px; y: (parent.height - self.height) / 2;
+                                                    border-radius: 9px; background: AbTheme.accent-chip;
+                                                    Text {
+                                                        text: sc.engine != "" ? sc.engine : sc.command-type;
+                                                        font-size: 8.5px; font-weight: 700; color: AbTheme.text-accent;
+                                                        horizontal-alignment: center; vertical-alignment: center;
+                                                    }
+                                                }
+                                                AbButton {
+                                                    width: 30px; height: 24px; y: (parent.height - self.height) / 2;
+                                                    font-size: 10px; primary: true; text: "▶";
+                                                    enabled: !root.diag-busy;
+                                                    clicked => {
+                                                        root.diag-confirm-title = sc.name;
+                                                        root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
+                                                        root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
+                                                        root.diag-confirm-cmd-type = sc.command-type;
+                                                        root.diag-confirm-cmd-arg = sc.command-text;
+                                                        root.diag-confirm-accent = sc.accent;
+                                                        root.diag-confirm-icon = sc.icon-kind;
+                                                        root.diag-confirm-warn = sc.is-warning;
+                                                        root.diag-confirm-open = true;
+                                                    }
                                                 }
                                             }
                                         }
-                                        HorizontalLayout {
-                                            padding-left: 10px; padding-right: 10px; spacing: 10px;
-                                            Rectangle {
-                                                width: 34px; height: 34px; y: (parent.height - self.height) / 2;
-                                                border-radius: 9px;
-                                                background: sc.accent.with-alpha(0.18);
-                                                Text {
-                                                    text: sc.icon-kind == 0 ? FontAwesomeIcons.wrench
-                                                        : sc.icon-kind == 1 ? FontAwesomeIcons.hard-drive
-                                                        : sc.icon-kind == 2 ? FontAwesomeIcons.bolt
-                                                        : sc.icon-kind == 3 ? FontAwesomeIcons.print
-                                                        : sc.icon-kind == 4 ? FontAwesomeIcons.microchip
-                                                        : sc.icon-kind == 5 ? FontAwesomeIcons.gear
-                                                        : sc.icon-kind == 6 ? FontAwesomeIcons.power-off
-                                                        : sc.icon-kind == 7 ? FontAwesomeIcons.circle-arrow-up
-                                                        : FontAwesomeIcons.terminal;
-                                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
-                                                    color: sc.accent;
-                                                    horizontal-alignment: center; vertical-alignment: center;
-                                                }
+                                    }
+                                }
+                                // Hover Description Tooltip Bar
+                                Rectangle {
+                                    height: 44px; border-radius: 8px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    HorizontalLayout {
+                                        padding-left: 9px; padding-right: 9px; spacing: 7px;
+                                        Text {
+                                            text: FontAwesomeIcons.circle-info;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                            color: #0ea5e9; vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                            if root.diag-hover-title != "": Text {
+                                                text: root.diag-hover-title;
+                                                font-size: 10px; font-weight: 800; color: AbTheme.text-primary; overflow: elide;
                                             }
-                                            VerticalLayout {
-                                                horizontal-stretch: 1; alignment: center; spacing: 2px;
-                                                HorizontalLayout {
-                                                    spacing: 6px;
-                                                    Text {
-                                                        text: sc.name;
-                                                        font-size: 12px; font-weight: 800; color: AbTheme.text-primary;
-                                                        vertical-alignment: center; overflow: elide;
-                                                    }
-                                                    if sc.category != "": Text {
-                                                        text: "· " + sc.category;
-                                                        font-size: 10px; font-weight: 600; color: AbTheme.text-muted;
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
-                                                Text {
-                                                    text: sc.description != "" ? sc.description : sc.command-text;
-                                                    font-size: 10.5px; color: AbTheme.text-muted; overflow: elide;
-                                                }
-                                            }
-                                            Rectangle {
-                                                width: 82px; height: 22px; y: (parent.height - self.height) / 2;
-                                                border-radius: 11px; background: AbTheme.accent-chip;
-                                                Text {
-                                                    text: sc.engine != "" ? sc.engine : sc.command-type;
-                                                    font-size: 9.5px; font-weight: 700; color: AbTheme.text-accent;
-                                                    horizontal-alignment: center; vertical-alignment: center;
-                                                }
-                                            }
-                                            AbButton {
-                                                width: 84px; height: 28px; y: (parent.height - self.height) / 2;
-                                                font-size: 11px; primary: true; text: "Ejecutar";
-                                                enabled: !root.diag-busy;
-                                                clicked => {
-                                                    root.diag-confirm-title = sc.name;
-                                                    root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
-                                                    root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
-                                                    root.diag-confirm-cmd-type = sc.command-type;
-                                                    root.diag-confirm-cmd-arg = sc.command-text;
-                                                    root.diag-confirm-accent = sc.accent;
-                                                    root.diag-confirm-icon = sc.icon-kind;
-                                                    root.diag-confirm-warn = sc.is-warning;
-                                                    root.diag-confirm-open = true;
-                                                }
+                                            Text {
+                                                text: root.diag-hover-desc != "" ? root.diag-hover-desc : "Pasa el mouse sobre un comando para ver qué hace exactamente.";
+                                                font-size: 10px; color: AbTheme.text-muted; wrap: word-wrap; overflow: elide;
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Tab 1: Remote Shell Input
-                    if root.diag-active-tab == 1: HorizontalLayout {
-                        spacing: 6px;
-                        AbButton {
-                            width: 96px; height: 32px; font-size: 11px;
-                            text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD/Shell" : "Bash");
-                            clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
-                        }
-                        AbInput {
-                            horizontal-stretch: 1;
-                            text <=> root.diag-shell-input;
-                            placeholder: "Comando remoto sin abrir escritorio (ej: Get-Service Spooler, df -h)...";
-                            accepted => {
-                                if root.diag-shell-input != "" && !root.diag-busy {
-                                    root.diag-show-console = true;
-                                    root.run-diag-command(root.diag-device-id,
-                                        root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
-                                        root.diag-shell-input);
-                                }
-                            }
-                        }
-                        AbButton {
-                            width: 96px; height: 32px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
-                            enabled: !root.diag-busy && root.diag-shell-input != "";
-                            clicked => {
-                                root.diag-show-console = true;
-                                root.run-diag-command(root.diag-device-id,
-                                    root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
-                                    root.diag-shell-input);
-                            }
-                        }
-                    }
-
-                    // Collapsible Technical Console Drawer
-                    if root.diag-show-console || root.diag-active-tab == 1: Rectangle {
-                        vertical-stretch: 1;
-                        min-height: 110px;
-                        border-radius: 9px;
-                        background: #0b1322;
-                        border-width: 1px;
-                        border-color: #23334e;
-                        ScrollView {
-                            width: parent.width; height: parent.height;
+                        // RIGHT COLUMN: Live Technical Detail, Console Input & Visual Output
+                        Rectangle {
+                            horizontal-stretch: 1.15;
+                            border-radius: 10px;
+                            background: AbTheme.surface;
+                            border-width: 1px;
+                            border-color: AbTheme.border;
                             VerticalLayout {
-                                padding: 10px;
-                                Text {
-                                    text: root.diag-output != "" ? root.diag-output : "Selecciona una acción rápida, un script o escribe un comando para ejecutarlo en segundo plano.";
-                                    font-size: 11px;
-                                    color: #cbd5e1;
-                                    wrap: word-wrap;
+                                padding: 10px; spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    Text {
+                                        text: FontAwesomeIcons.terminal;
+                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                        color: #0ea5e9; vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "Detalle técnico y resultados";
+                                        font-size: 11.5px; font-weight: 800; color: AbTheme.text-primary;
+                                        vertical-alignment: center; horizontal-stretch: 1;
+                                    }
+                                    if root.diag-busy: Text {
+                                        text: "Ejecutando…";
+                                        font-size: 10.5px; font-weight: 700; color: #0ea5e9; vertical-alignment: center;
+                                    }
                                 }
-                            }
-                        }
-                    }
-
-                    // Bottom Executive Drawer Toggle Bar
-                    Rectangle {
-                        height: 40px; border-radius: 9px;
-                        background: AbTheme.surface; border-width: 1px; border-color: AbTheme.border;
-                        HorizontalLayout {
-                            padding-left: 12px; padding-right: 8px; spacing: 8px;
-                            Text {
-                                text: FontAwesomeIcons.circle-info;
-                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
-                                color: #0ea5e9; vertical-alignment: center;
-                            }
-                            Text {
-                                text: "La salida detallada de consola se muestra bajo demanda para mantener una vista ejecutiva y limpia.";
-                                font-size: 10.5px; color: AbTheme.text-muted;
-                                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
-                            }
-                            AbButton {
-                                width: 176px; height: 28px; font-size: 11px;
-                                text: root.diag-show-console ? ">_ Ocultar detalle técnico" : ">_ Ver detalle técnico";
-                                clicked => { root.diag-show-console = !root.diag-show-console; }
+                                // Remote Shell Input Bar (shown in Console tab or always handy)
+                                if root.diag-active-tab == 1: HorizontalLayout {
+                                    spacing: 6px;
+                                    AbButton {
+                                        width: 82px; height: 30px; font-size: 10.5px;
+                                        text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD" : "Bash");
+                                        clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
+                                    }
+                                    AbInput {
+                                        horizontal-stretch: 1;
+                                        text <=> root.diag-shell-input;
+                                        placeholder: "Comando remoto (ej: df -h, Get-Service)...";
+                                        accepted => {
+                                            if root.diag-shell-input != "" && !root.diag-busy {
+                                                root.run-diag-command(root.diag-device-id,
+                                                    root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                                    root.diag-shell-input);
+                                            }
+                                        }
+                                    }
+                                    AbButton {
+                                        width: 74px; height: 30px; font-size: 10.5px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
+                                        enabled: !root.diag-busy && root.diag-shell-input != "";
+                                        clicked => {
+                                            root.run-diag-command(root.diag-device-id,
+                                                root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                                root.diag-shell-input);
+                                        }
+                                    }
+                                }
+                                // Live Technical Output Terminal
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    border-radius: 9px;
+                                    background: #0b1322;
+                                    border-width: 1px;
+                                    border-color: #23334e;
+                                    ScrollView {
+                                        width: parent.width; height: parent.height;
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            Text {
+                                                text: root.diag-output != "" ? root.diag-output : "Selecciona un comando a la izquierda o abre «Consola remota» para ver la salida técnica aquí en tiempo real.";
+                                                font-size: 11px;
+                                                color: #cbd5e1;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

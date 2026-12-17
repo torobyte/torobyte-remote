@@ -435,4 +435,149 @@ MacTray::ReopenRequest MacTray::TakeReopenRequest() { return impl_->TakeReopenRe
 
 @end
 
+@interface TorobyteToastPanel : NSPanel
+@end
+@implementation TorobyteToastPanel
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (void)mouseDown:(NSEvent *)event {
+  (void)event;
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+    ctx.duration = 0.18;
+    self.animator.alphaValue = 0.0;
+  } completionHandler:^{
+    [self orderOut:nil];
+    [self close];
+  }];
+}
+@end
+
+namespace crossdesk {
+void ShowMacBrandedNotification(const std::string &title,
+                                const std::string &device_name,
+                                bool is_online) {
+  NSString *nsTitle = [NSString stringWithUTF8String:title.c_str()] ?: @"Torobyte Remoto";
+  NSString *nsDev = [NSString stringWithUTF8String:device_name.c_str()] ?: @"Equipo";
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSScreen *screen = [NSScreen mainScreen] ?: [[NSScreen screens] firstObject];
+      if (!screen) return;
+      const NSRect vf = screen.visibleFrame;
+      const CGFloat w = 340.0;
+      const CGFloat h = 76.0;
+      const CGFloat margin = 16.0;
+      static int toastSlot = 0;
+      const int slot = toastSlot++ % 4;
+      const CGFloat x = NSMaxX(vf) - w - margin;
+      const CGFloat y = NSMaxY(vf) - h - margin - slot * (h + 10.0);
+
+      TorobyteToastPanel *panel = [[TorobyteToastPanel alloc]
+          initWithContentRect:NSMakeRect(x, y, w, h)
+                    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                      backing:NSBackingStoreBuffered
+                        defer:NO];
+      panel.releasedWhenClosed = NO;
+      panel.opaque = NO;
+      panel.backgroundColor = [NSColor clearColor];
+      panel.hasShadow = YES;
+      panel.level = NSFloatingWindowLevel;
+      panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                 NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                 NSWindowCollectionBehaviorTransient;
+
+      NSVisualEffectView *bg = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+      bg.material = NSVisualEffectMaterialHUDWindow;
+      bg.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+      bg.state = NSVisualEffectStateActive;
+      bg.wantsLayer = YES;
+      bg.layer.cornerRadius = 14.0;
+      bg.layer.masksToBounds = YES;
+      NSColor *accent = is_online
+          ? [NSColor colorWithSRGBRed:0.063 green:0.725 blue:0.506 alpha:1.0]
+          : [NSColor colorWithSRGBRed:0.937 green:0.267 blue:0.267 alpha:1.0];
+      bg.layer.borderWidth = 1.0;
+      bg.layer.borderColor = [accent colorWithAlphaComponent:0.55].CGColor;
+
+      // Left colored accent stripe
+      NSView *stripe = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 5, h)];
+      stripe.wantsLayer = YES;
+      stripe.layer.backgroundColor = accent.CGColor;
+      [bg addSubview:stripe];
+
+      // Branded Torobyte Remoto App Icon
+      NSImage *appIcon = [NSApp applicationIconImage];
+      NSImageView *iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(15, (h - 42) / 2.0, 42, 42)];
+      iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
+      if (appIcon) iconView.image = appIcon;
+      iconView.wantsLayer = YES;
+      iconView.layer.cornerRadius = 9.0;
+      iconView.layer.masksToBounds = YES;
+      [bg addSubview:iconView];
+
+      // Status dot on icon corner
+      NSView *dot = [[NSView alloc] initWithFrame:NSMakeRect(47, (h - 42) / 2.0, 12, 12)];
+      dot.wantsLayer = YES;
+      dot.layer.cornerRadius = 6.0;
+      dot.layer.backgroundColor = accent.CGColor;
+      dot.layer.borderWidth = 2.0;
+      dot.layer.borderColor = [NSColor colorWithWhite:0.1 alpha:0.9].CGColor;
+      [bg addSubview:dot];
+
+      // Header row: App Title + Status Pill
+      NSTextField *titleLbl = [NSTextField labelWithString:nsTitle];
+      titleLbl.frame = NSMakeRect(68, h - 29, 155, 18);
+      titleLbl.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightBold];
+      titleLbl.textColor = [NSColor whiteColor];
+      [bg addSubview:titleLbl];
+
+      NSString *pillStr = is_online ? @"EN LÍNEA" : @"DESCONECTADO";
+      NSTextField *pillLbl = [NSTextField labelWithString:pillStr];
+      pillLbl.alignment = NSTextAlignmentCenter;
+      pillLbl.frame = NSMakeRect(w - 108, h - 28, 96, 17);
+      pillLbl.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightHeavy];
+      pillLbl.textColor = accent;
+      pillLbl.wantsLayer = YES;
+      pillLbl.layer.cornerRadius = 8.5;
+      pillLbl.layer.backgroundColor = [accent colorWithAlphaComponent:0.18].CGColor;
+      [bg addSubview:pillLbl];
+
+      // Device name line
+      NSString *subText = is_online
+          ? [NSString stringWithFormat:@"%@ se conectó al servidor", nsDev]
+          : [NSString stringWithFormat:@"%@ se desconectó", nsDev];
+      NSTextField *subLbl = [NSTextField labelWithString:subText];
+      subLbl.frame = NSMakeRect(68, 16, w - 82, 22);
+      subLbl.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+      subLbl.textColor = [NSColor colorWithWhite:0.92 alpha:0.92];
+      subLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+      [bg addSubview:subLbl];
+
+      panel.contentView = bg;
+      panel.alphaValue = 0.0;
+      [panel orderFrontRegardless];
+
+      NSSound *snd = [NSSound soundNamed:(is_online ? @"Glass" : @"Pop")];
+      [snd play];
+
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.22;
+        panel.animator.alphaValue = 1.0;
+      } completionHandler:nil];
+
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)),
+                     dispatch_get_main_queue(), ^{
+        if (!panel.isVisible) return;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+          ctx.duration = 0.30;
+          panel.animator.alphaValue = 0.0;
+        } completionHandler:^{
+          [panel orderOut:nil];
+          [panel close];
+        }];
+      });
+    }
+  });
+}
+}  // namespace crossdesk
+
 #endif  // __APPLE__

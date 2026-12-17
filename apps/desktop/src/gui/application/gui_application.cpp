@@ -14423,34 +14423,35 @@ void GuiApplication::RefreshAddressBook() {
               for (const auto& d : f.devices) {
                 auto prev_it = ui_->ab_prev_online_map.find(d.device_id);
                 if (prev_it != ui_->ab_prev_online_map.end() && prev_it->second != d.online) {
-                  const std::string msg_txt = d.online
-                      ? ("Equipo en línea: " + d.name)
-                      : ("Equipo desconectado: " + d.name);
+                  const std::string dev_name = d.name;
+                  const bool is_online = d.online;
+                  const std::string msg_txt = is_online
+                      ? ("Equipo en línea: " + dev_name)
+                      : ("Equipo desconectado: " + dev_name);
                   ui_->main->set_ab_status_text(UiText(
-                      d.online ? ("🟢 " + msg_txt) : ("🔴 " + msg_txt)));
-                  std::thread([msg_txt] {
+                      is_online ? ("🟢 " + msg_txt) : ("🔴 " + msg_txt)));
 #ifdef __APPLE__
-                    std::string safe = msg_txt;
-                    for (char& c : safe) { if (c == '"' || c == '\\' || c == '\'' || c == '`') c = ' '; }
-                    const std::string cmd =
-                        "osascript -e 'display notification \"" + safe +
-                        "\" with title \"Torobyte Remoto\" sound name \"Glass\"' >/dev/null 2>&1";
-                    std::system(cmd.c_str());
+                  ShowMacBrandedNotification("Torobyte Remoto", dev_name, is_online);
 #elif defined(_WIN32)
-                    std::string safe = msg_txt;
+                  std::thread([dev_name, is_online] {
+                    std::string safe = dev_name;
                     for (char& c : safe) { if (c == '\'' || c == '"' || c == '`') c = ' '; }
+                    const std::string title = is_online ? "Torobyte Remoto · En línea" : "Torobyte Remoto · Desconectado";
+                    const std::string body = is_online ? (safe + " se conectó al servidor") : (safe + " se desconectó");
                     const std::string ps =
                         "powershell -NoProfile -WindowStyle Hidden -Command \""
-                        "Add-Type -AssemblyName System.Windows.Forms; "
+                        "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
                         "$n = New-Object System.Windows.Forms.NotifyIcon; "
-                        "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+                        "$exe = (Get-Process -Id $PID).Path; "
+                        "try { $n.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Get-Process -Name 'Torobyte*' -EA SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)) } catch { $n.Icon = [System.Drawing.SystemIcons]::Application }; "
+                        "if (-not $n.Icon) { $n.Icon = [System.Drawing.SystemIcons]::Application }; "
                         "$n.Visible = $true; "
-                        "$n.ShowBalloonTip(4000, 'Torobyte Remoto', '" + safe + "', "
-                        "[System.Windows.Forms.ToolTipIcon]::Info); "
+                        "$n.ShowBalloonTip(4500, '" + title + "', '" + body + "', "
+                        "[System.Windows.Forms.ToolTipIcon]::None); "
                         "Start-Sleep -Seconds 5; $n.Dispose()\"";
                     std::system(ps.c_str());
-#endif
                   }).detach();
+#endif
                 }
               }
             }

@@ -20,6 +20,11 @@ struct MacTrayImpl;
 // Activates the app and focuses the restored Slint window's current NSView.
 void MacActivateWindow(void* appkit_view);
 
+// Shows a sleek branded floating glassmorphism notification toast in the top-right corner.
+void ShowMacBrandedNotification(const std::string& title,
+                                const std::string& device_name,
+                                bool is_online);
+
 class MacTray {
  public:
   enum class ReopenRequest { None, Dock, MainWindow };

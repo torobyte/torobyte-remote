@@ -1425,16 +1425,22 @@ bool ReportCommandResult(const std::string& host, int port,
   cli.set_write_timeout(30);
   cli.set_read_timeout(30);
   cli.set_max_timeout(std::chrono::seconds(45));
-  nlohmann::json body = {
-      {"command_id", command_id},
-      {"device_id", dev9},
-      {"status", status},
-      {"output", output},
-      {"exit_code", exit_code},
-  };
-  auto res = cli.Post("/api/account/telemetry/result", body.dump(),
-                      "application/json; charset=utf-8");
-  return res && res->status == 200;
+  try {
+    nlohmann::json body = {
+        {"command_id", command_id},
+        {"device_id", dev9},
+        {"status", status},
+        {"output", output},
+        {"exit_code", exit_code},
+    };
+    const std::string dumped =
+        body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    auto res = cli.Post("/api/account/telemetry/result", dumped,
+                        "application/json; charset=utf-8");
+    return res && res->status == 200;
+  } catch (...) {
+    return false;
+  }
 }
 
 std::vector<SavedScriptInfo> FetchSavedScripts(const std::string& host, int port,
