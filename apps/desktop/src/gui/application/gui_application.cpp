@@ -12813,22 +12813,173 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_ram_detail(UiText(ram_detail));
       ui_->main->set_ab_diag_disk_pct(disk_pct);
       ui_->main->set_ab_diag_disk_detail(UiText(disk_detail));
+      int diag_os_kind = 1; // 1=Windows, 2=macOS, 3=Linux
+      {
+        std::string os_low = os_name;
+        std::transform(os_low.begin(), os_low.end(), os_low.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (os_low.find("mac") != std::string::npos || os_low.find("darwin") != std::string::npos ||
+            os_low.find("os x") != std::string::npos) {
+          diag_os_kind = 2;
+        } else if (os_low.find("linux") != std::string::npos ||
+                   os_low.find("ubuntu") != std::string::npos ||
+                   os_low.find("debian") != std::string::npos) {
+          diag_os_kind = 3;
+        }
+      }
+      auto build_native_diag_rows = [](int os_k) {
+        std::vector<ui::AbScriptRow> rows;
+        auto add = [&](const char* name, const char* desc, const char* cat, const char* engine,
+                       const char* cmd_type, const char* cmd_text, uint32_t rgb, int icon_k, bool warn) {
+          const slint::Color col = slint::Color::from_rgb_uint8(
+              static_cast<uint8_t>((rgb >> 16) & 0xFF),
+              static_cast<uint8_t>((rgb >> 8) & 0xFF),
+              static_cast<uint8_t>(rgb & 0xFF));
+          rows.push_back({UiText(name), UiText(desc), UiText(cat), UiText(engine),
+                          UiText(cmd_type), UiText(cmd_text), col, icon_k, warn});
+        };
+        if (os_k == 2) {
+          // Native macOS (Zsh / Bash)
+          add("Mantención completa macOS",
+              "Limpia cachés de usuario, logs antiguos y vacía caché DNS para liberar espacio.",
+              "Mantenimiento", "Zsh / Bash", "maint_full", "", 0x0ea5e9, 0, false);
+          add("Analizar carpetas pesadas",
+              "Muestra espacio libre en APFS y las carpetas más pesadas dentro del usuario.",
+              "Disco", "Zsh / Bash", "bash",
+              "echo '=== ESPACIO EN DISCOS ==='; df -h /; echo ''; echo '=== CARPETAS MAS PESADAS ($HOME) ==='; du -sh \"$HOME\"/* 2>/dev/null | sort -hr | head -n 12",
+              0xf59e0b, 1, false);
+          add("Vaciar caché DNS (macOS)",
+              "Refresca la resolución DNS del sistema usando dscacheutil.",
+              "Red", "Zsh / Bash", "bash",
+              "dscacheutil -flushcache 2>/dev/null; echo '[OK] Caché DNS vaciada en macOS.'",
+              0x10b981, 2, false);
+          add("Diagnóstico Red / Wi-Fi / IPs",
+              "Muestra interfaces activas, direcciones IP locales y configuración de red.",
+              "Red", "Zsh / Bash", "diag_net", "", 0x0284c7, 2, false);
+          add("Estado de impresoras (CUPS)",
+              "Lista impresoras instaladas y trabajos pendientes en cola de impresión.",
+              "Impresión", "Zsh / Bash", "bash",
+              "echo '=== IMPRESORAS ==='; lpstat -p 2>&1; echo ''; echo '=== COLA ACTIVA ==='; lpstat -o 2>&1 || echo 'Sin trabajos pendientes'",
+              0x8b5cf6, 3, false);
+          add("Top procesos (CPU / RAM)",
+              "Muestra los 15 procesos con mayor consumo de CPU y memoria en tiempo real.",
+              "Sistema", "Zsh / Bash", "diag_processes", "", 0xec4899, 4, false);
+          add("Salud de disco (SMART) y batería",
+              "Consulta estado SMART del disco y ciclos/condición de la batería (MacBook).",
+              "Salud", "Zsh / Bash", "bash",
+              "echo '=== SALUD DISCO (SMART) ==='; diskutil info / | grep -E 'Device / Media Name|File System|SMART Status|Disk Size|Container Free Space'; echo ''; echo '=== BATERIA ==='; pmset -g batt 2>/dev/null || true; system_profiler SPPowerDataType 2>/dev/null | grep -E 'Cycle Count|Condition|Maximum Capacity' || true",
+              0x22c55e, 1, false);
+          add("Reiniciar Finder y Dock",
+              "Reinicia Finder y el Dock sin cerrar aplicaciones abiertas ni reiniciar el Mac.",
+              "Sistema", "Zsh / Bash", "bash",
+              "killall Finder Dock 2>/dev/null; echo '[OK] Finder y Dock reiniciados correctamente.'",
+              0x6366f1, 6, true);
+          add("Test de conectividad (Ping 8.8.8.8)",
+              "Verifica latencia y pérdida de paquetes hacia Internet (4 paquetes).",
+              "Red", "Zsh / Bash", "diag_ping", "8.8.8.8", 0x14b8a6, 2, false);
+          add("Info de hardware y macOS",
+              "Versión exacta de macOS, arquitectura, tiempo encendido y espacio raíz.",
+              "Sistema", "Zsh / Bash", "diag_sysinfo", "", 0x3b82f6, 5, false);
+          add("Actualizar agente Torobyte",
+              "Descarga e instala silenciosamente la última versión disponible en este Mac.",
+              "Agente", "Agente", "remote_update", "", 0x0ea5e9, 7, true);
+        } else if (os_k == 3) {
+          // Native Linux (Bash)
+          add("Espacio en discos y memoria",
+              "Muestra uso de particiones montadas y memoria RAM/Swap disponible.",
+              "Disco", "Bash", "bash", "df -h; echo ''; free -h", 0xf59e0b, 1, false);
+          add("Top procesos (CPU / RAM)",
+              "Muestra los 15 procesos con mayor consumo en el equipo Linux.",
+              "Sistema", "Bash", "diag_processes", "", 0xec4899, 4, false);
+          add("Diagnóstico Red / IPs",
+              "Lista interfaces de red e IPs activas.",
+              "Red", "Bash", "diag_net", "", 0x0284c7, 2, false);
+          add("Info del sistema y servicios fallidos",
+              "Kernel, uptime y unidades systemd con fallo.",
+              "Sistema", "Bash", "bash",
+              "uname -a; uptime; systemctl --failed --no-pager 2>/dev/null || true",
+              0x3b82f6, 5, false);
+        } else {
+          // Native Windows (PowerShell / CMD)
+          add("Mantención completa Windows",
+              "Limpia temporales, Prefetch, Papelera, caché DNS/ARP y verifica Spooler.",
+              "Mantenimiento", "PowerShell", "maint_full", "", 0x0ea5e9, 0, false);
+          add("Espacio en todos los discos",
+              "Lista todas las unidades locales con espacio usado y libre en GB.",
+              "Disco", "PowerShell", "powershell",
+              "Get-PSDrive -PSProvider FileSystem | Where-Object {$_.Used -ne $null} | Select-Object Name,@{N='Usado_GB';E={[math]::Round($_.Used/1GB,1)}},@{N='Libre_GB';E={[math]::Round($_.Free/1GB,1)}} | Format-Table -AutoSize",
+              0xf59e0b, 1, false);
+          add("Vaciar caché DNS (Flush DNS)",
+              "Limpia la caché de resolución de nombres con ipconfig /flushdns.",
+              "Red", "CMD", "shell", "ipconfig /flushdns", 0x10b981, 2, false);
+          add("Reiniciar Spooler de impresión",
+              "Reinicia la cola de impresión de Windows para destrabar documentos atascados.",
+              "Impresión", "PowerShell", "powershell",
+              "Restart-Service -Name Spooler -Force; Get-Service Spooler | Format-Table Name,Status,StartType -AutoSize",
+              0x8b5cf6, 3, true);
+          add("Diagnóstico Red / IPs",
+              "Muestra adaptadores de red, IPs, puerta de enlace y servidores DNS.",
+              "Red", "CMD", "diag_net", "", 0x0284c7, 2, false);
+          add("Top procesos (CPU / RAM)",
+              "Muestra los 15 procesos con mayor uso de CPU y memoria RAM en tiempo real.",
+              "Sistema", "PowerShell", "diag_processes", "", 0xec4899, 4, false);
+          add("Servicios automáticos caídos",
+              "Detecta servicios configurados en inicio automático que estén detenidos.",
+              "Sistema", "PowerShell", "powershell",
+              "$s=Get-Service | Where-Object {$_.StartType -eq 'Automatic' -and $_.Status -ne 'Running'} | Select-Object -First 15 Name,DisplayName,Status; if($s){$s | Format-Table -AutoSize}else{Write-Output '[OK] Todos los servicios automáticos están activos.'}",
+              0xf97316, 5, false);
+          add("Verificar salud de Windows (DISM)",
+              "Ejecuta DISM /CheckHealth para detectar archivos de sistema dañados.",
+              "Salud", "PowerShell", "powershell",
+              "DISM /Online /Cleanup-Image /CheckHealth", 0x22c55e, 5, false);
+          add("Reiniciar Explorador de Windows",
+              "Reinicia la barra de tareas y escritorio sin cerrar los programas abiertos.",
+              "Sistema", "PowerShell", "powershell",
+              "Stop-Process -Name explorer -Force; Start-Process explorer; Write-Output '[OK] Explorador de Windows reiniciado.'",
+              0x6366f1, 6, true);
+          add("Test de conectividad (Ping 8.8.8.8)",
+              "Verifica latencia y pérdida de paquetes hacia Internet (4 paquetes).",
+              "Red", "CMD", "diag_ping", "8.8.8.8", 0x14b8a6, 2, false);
+          add("Info del sistema Windows",
+              "Edición, compilación, memoria física y fabricante del equipo.",
+              "Sistema", "CMD", "diag_sysinfo", "", 0x3b82f6, 5, false);
+          add("Actualizar agente Torobyte",
+              "Descarga e instala silenciosamente la última versión disponible en este PC.",
+              "Agente", "Agente", "remote_update", "", 0x0ea5e9, 7, true);
+        }
+        return rows;
+      };
       ui_->main->set_ab_diag_os_name(UiText(os_name));
+      ui_->main->set_ab_diag_os_kind(diag_os_kind);
+      ui_->main->set_ab_diag_shell_mode(diag_os_kind == 1 ? 0 : 2);
+      ui_->main->set_ab_diag_exec_status(0);
+      ui_->main->set_ab_diag_exec_progress(0);
+      ui_->main->set_ab_diag_exec_title("");
       ui_->main->set_ab_diag_app_version(UiText(app_ver));
       ui_->main->set_ab_diag_hostname(UiText(hostname));
       ui_->main->set_ab_diag_user_ip(UiText(user_ip));
       ui_->main->set_ab_diag_metrics_text(UiText(metrics));
+      ui_->ab_scripts_model->set_vector(build_native_diag_rows(diag_os_kind));
       ui_->main->set_ab_diag_modal_open(true);
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
       auto alive = ui_->account_alive;
-      std::thread([this, alive, host, port, token] {
+      std::thread([this, alive, host, port, token, diag_os_kind, build_native_diag_rows] {
         auto scripts = account::FetchSavedScripts(host, port, token);
-        slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts)] {
+        slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts), diag_os_kind, build_native_diag_rows] {
           if (!alive->load() || !ui_) return;
-          std::vector<ui::AbScriptRow> rows;
+          auto rows = build_native_diag_rows(diag_os_kind);
+          const slint::Color custom_col = slint::Color::from_rgb_uint8(0x64, 0x74, 0x8b);
           for (const auto& s : scripts) {
-            rows.push_back({UiText(s.name), UiText(s.command_type), UiText(s.command_text)});
+            std::string ct = s.command_type;
+            std::transform(ct.begin(), ct.end(), ct.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            // Filter out incompatible custom scripts (e.g. PowerShell scripts on macOS/Linux)
+            if (diag_os_kind != 1 && ct == "powershell") continue;
+            if (diag_os_kind == 1 && ct == "bash") continue;
+            rows.push_back({UiText(s.name), UiText(s.command_text), UiText("Personalizado"),
+                            UiText(s.command_type), UiText(s.command_type), UiText(s.command_text),
+                            custom_col, 8, false});
           }
           ui_->ab_scripts_model->set_vector(rows);
         });
@@ -12840,11 +12991,28 @@ void GuiApplication::InitAccountSession() {
                                                             slint::SharedString cmd_arg) {
       if (!ui_) return;
       ui_->main->set_ab_diag_busy(true);
+      ui_->main->set_ab_diag_exec_status(1);
+      ui_->main->set_ab_diag_exec_progress(35);
+      if (std::string(ui_->main->get_ab_diag_exec_title()).empty()) {
+        ui_->main->set_ab_diag_exec_title(cmd_type);
+      }
       ui_->main->set_ab_diag_output(UiText("Ejecutando comando en segundo plano en el equipo remoto…"));
+      auto alive = ui_->account_alive;
+      std::thread([this, alive] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(900));
+        slint::invoke_from_event_loop([this, alive] {
+          if (alive->load() && ui_ && ui_->main->get_ab_diag_busy() &&
+              ui_->main->get_ab_diag_exec_progress() < 75) {
+            ui_->main->set_ab_diag_exec_progress(75);
+          }
+        });
+      }).detach();
       run_remote_cmd_async(std::string(dev_id), std::string(cmd_type), std::string(cmd_arg),
                            [this](bool ok, const std::string& output) {
                              if (!ui_) return;
                              ui_->main->set_ab_diag_busy(false);
+                             ui_->main->set_ab_diag_exec_status(ok ? 2 : 3);
+                             ui_->main->set_ab_diag_exec_progress(100);
                              ui_->main->set_ab_diag_output(
                                  UiText(output.empty()
                                             ? (ok ? "✓ Comando completado sin salida." : "Error al ejecutar comando.")
