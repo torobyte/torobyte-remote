@@ -14508,22 +14508,45 @@ void GuiApplication::RefreshAddressBook() {
                   ShowMacBrandedNotification("Torobyte Remoto", dev_name, is_online);
 #elif defined(_WIN32)
                   std::thread([dev_name, is_online] {
-                    std::string safe = dev_name;
-                    for (char& c : safe) { if (c == '\'' || c == '"' || c == '`') c = ' '; }
-                    const std::string title = is_online ? "Torobyte Remoto · En línea" : "Torobyte Remoto · Desconectado";
-                    const std::string body = is_online ? (safe + " se conectó al servidor") : (safe + " se desconectó");
-                    const std::string ps =
-                        "powershell -NoProfile -WindowStyle Hidden -Command \""
+                    auto ps_escape = [](const std::string& in) {
+                      std::string out;
+                      out.reserve(in.size() + 16);
+                      for (unsigned char c : in) {
+                        if (c == '\'' || c == '"' || c == '`' || c == '$') out.push_back(' ');
+                        else if (c >= 32 && c < 127) out.push_back(static_cast<char>(c));
+                        else out.push_back(' ');
+                      }
+                      return out;
+                    };
+                    const std::string safe = ps_escape(dev_name);
+                    // Use explicit PowerShell [char] Unicode escapes so cmd.exe codepage never garbles Spanish accents.
+                    const std::string title_expr = is_online
+                        ? "'Torobyte Remoto - En l' + [char]0x00ED + 'nea'"
+                        : "'Torobyte Remoto - Desconectado'";
+                    const std::string body_expr = is_online
+                        ? ("'" + safe + " se conect' + [char]0x00F3 + ' al servidor'")
+                        : ("'" + safe + " se desconect' + [char]0x00F3");
+                    const std::string ps_cmd =
+                        "powershell.exe -NoProfile -WindowStyle Hidden -Command \""
                         "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; "
                         "$n = New-Object System.Windows.Forms.NotifyIcon; "
-                        "$exe = (Get-Process -Id $PID).Path; "
-                        "try { $n.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Get-Process -Name 'Torobyte*' -EA SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)) } catch { $n.Icon = [System.Drawing.SystemIcons]::Application }; "
+                        "try { $p = (Get-Process -Name 'Torobyte*','crossdesk*' -EA SilentlyContinue | Select-Object -First 1 -ExpandProperty Path); if ($p) { $n.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($p) } } catch {}; "
                         "if (-not $n.Icon) { $n.Icon = [System.Drawing.SystemIcons]::Application }; "
                         "$n.Visible = $true; "
-                        "$n.ShowBalloonTip(4500, '" + title + "', '" + body + "', "
-                        "[System.Windows.Forms.ToolTipIcon]::None); "
+                        "$t = " + title_expr + "; $b = " + body_expr + "; "
+                        "$n.ShowBalloonTip(4500, $t, $b, [System.Windows.Forms.ToolTipIcon]::None); "
                         "Start-Sleep -Seconds 5; $n.Dispose()\"";
-                    std::system(ps.c_str());
+                    STARTUPINFOA si{};
+                    si.cb = sizeof(si);
+                    si.dwFlags = STARTF_USESHOWWINDOW;
+                    si.wShowWindow = SW_HIDE;
+                    PROCESS_INFORMATION pi{};
+                    std::string mutable_cmd = ps_cmd;
+                    if (CreateProcessA(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE,
+                                       CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                      CloseHandle(pi.hThread);
+                      CloseHandle(pi.hProcess);
+                    }
                   }).detach();
 #endif
                 }

@@ -345,6 +345,7 @@ export component AddressBookPanel inherits Rectangle {
     private property <length> diag-resize-start-w: 1120px;
     private property <length> diag-resize-start-h: 690px;
     private property <bool> diag-copied-flash: false;
+    private property <string> diag-hover-desc: "";
 
     // Background File Explorer modal state
     in-out property <bool> files-modal-open: false;
@@ -2101,106 +2102,109 @@ export component AddressBookPanel inherits Rectangle {
     // ==================== MODAL: DIAGNOSTICS & REMOTE CONSOLE ====================
     if root.diag-modal-open: Rectangle {
         width: parent.width; height: parent.height;
-        background: #040914cc;
+        background: #040914bb;
         z: 65;
         TouchArea {}
         diag-modal-box := Rectangle {
             width: root.diag-maximized
-                ? (parent.width - 12px)
-                : min(parent.width - 20px, max(780px, root.diag-custom-w));
+                ? (parent.width - 8px)
+                : min(parent.width - 14px, max(680px, root.diag-custom-w));
             height: root.diag-maximized
-                ? (parent.height - 12px)
-                : min(parent.height - 20px, max(540px, root.diag-custom-h));
+                ? (parent.height - 8px)
+                : min(parent.height - 14px, max(480px, root.diag-custom-h));
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: #091222;
-            border-radius: 14px;
+            background: AbTheme.canvas;
+            border-radius: 12px;
             border-width: 1px;
-            border-color: #1f3557;
+            border-color: AbTheme.border;
             clip: true;
 
             VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
+                padding: 9px;
+                spacing: 8px;
 
-                // 1) UNIFIED TOP EXECUTIVE HEADER BAR (Matches mockup)
+                // 1) COMPACT UNIFIED TOP HEADER BAR (Zero overflow at any width!)
                 Rectangle {
-                    height: 80px;
-                    border-radius: 12px;
-                    background: #0f1c33;
+                    height: 66px;
+                    border-radius: 10px;
+                    background: AbTheme.surface;
                     border-width: 1px;
-                    border-color: #1e3558;
+                    border-color: AbTheme.border;
+                    clip: true;
                     HorizontalLayout {
-                        padding-left: 12px; padding-right: 10px; padding-top: 8px; padding-bottom: 8px;
-                        spacing: 12px;
+                        padding-left: 10px; padding-right: 8px; padding-top: 6px; padding-bottom: 6px;
+                        spacing: 8px;
 
-                        // Device Icon + Name + ID + En linea + OS + App version
+                        // Device Icon + Name + ID + En linea
                         HorizontalLayout {
-                            spacing: 10px;
-                            width: 248px;
+                            spacing: 8px;
+                            horizontal-stretch: 1.15;
                             Rectangle {
-                                width: 52px; height: 52px; y: (parent.height - self.height) / 2;
-                                border-radius: 11px;
-                                background: #162947;
-                                border-width: 1px; border-color: #26436e;
+                                width: 38px; height: 38px; y: (parent.height - self.height) / 2;
+                                border-radius: 9px;
+                                background: AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border-subtle;
                                 Text {
                                     text: FontAwesomeIcons.display;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 22px;
-                                    color: #38bdf8;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                                    color: #0ea5e9;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
                             }
                             VerticalLayout {
-                                horizontal-stretch: 1; alignment: center; spacing: 2px;
-                                Text {
-                                    text: root.diag-hostname != "" && root.diag-hostname != "—" ? root.diag-hostname : root.diag-device-name;
-                                    font-size: 13.5px; font-weight: 800; color: #f8fafc; overflow: elide;
-                                }
+                                horizontal-stretch: 1; alignment: center; spacing: 1px;
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Text {
-                                        text: "ID: " + root.diag-device-id;
-                                        font-size: 10px; color: #94a3b8; vertical-alignment: center;
+                                        text: root.diag-hostname != "" && root.diag-hostname != "—" ? root.diag-hostname : root.diag-device-name;
+                                        font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                     }
                                     Rectangle {
-                                        width: 58px; height: 16px; border-radius: 8px;
-                                        background: #10b98126; border-width: 1px; border-color: #10b98166;
+                                        width: 54px; height: 15px; y: (parent.height - self.height) / 2;
+                                        border-radius: 7.5px;
+                                        background: #10b98124; border-width: 1px; border-color: #10b98166;
                                         Text {
                                             text: "● En línea";
-                                            font-size: 8.5px; font-weight: 800; color: #34d399;
+                                            font-size: 8px; font-weight: 800; color: #10b981;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
                                     }
                                 }
                                 Text {
-                                    text: root.diag-os-name + (root.diag-app-version != "" ? " · v" + root.diag-app-version : "");
-                                    font-size: 10px; color: #94a3b8; overflow: elide;
+                                    text: "ID " + root.diag-device-id + " · " + root.diag-os-name;
+                                    font-size: 9.5px; color: AbTheme.text-muted; overflow: elide;
+                                }
+                                Text {
+                                    text: (root.diag-user-ip != "" ? root.diag-user-ip : "") + (root.diag-app-version != "" ? " · v" + root.diag-app-version : "");
+                                    font-size: 9px; color: AbTheme.text-muted; overflow: elide;
                                 }
                             }
                         }
 
-                        // 3 Inline KPI Boxes (CPU / RAM / Disco)
+                        // 3 Compact KPI Boxes (Never truncated!)
                         HorizontalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 8px;
+                            horizontal-stretch: 1.35;
+                            spacing: 6px;
 
                             // CPU
                             Rectangle {
-                                horizontal-stretch: 0.85; border-radius: 9px;
-                                background: #0c172b; border-width: 1px; border-color: #1c3152;
+                                horizontal-stretch: 0.85; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                 VerticalLayout {
-                                    padding: 8px; spacing: 4px; alignment: center;
+                                    padding: 6px; spacing: 3px; alignment: center;
                                     HorizontalLayout {
-                                        spacing: 5px;
-                                        Text { text: FontAwesomeIcons.microchip; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px; color: #38bdf8; vertical-alignment: center; }
-                                        Text { text: "CPU"; font-size: 10px; font-weight: 700; color: #94a3b8; vertical-alignment: center; }
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.microchip; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #0ea5e9; vertical-alignment: center; }
+                                        Text { text: "CPU"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
                                     }
-                                    Text { text: root.diag-cpu-pct + "%"; font-size: 15px; font-weight: 800; color: #f8fafc; }
+                                    Text { text: root.diag-cpu-pct + "%"; font-size: 13px; font-weight: 800; color: AbTheme.text-primary; }
                                     Rectangle {
-                                        height: 5px; border-radius: 3px; background: #1e293b;
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
                                         Rectangle {
-                                            x: 0; y: 0; height: parent.height; border-radius: 3px;
-                                            width: parent.width * max(0.03, min(1.0, root.diag-cpu-pct / 100.0));
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-cpu-pct / 100.0));
                                             background: root.diag-cpu-pct >= 85 ? #ef4444 : #0ea5e9;
                                         }
                                     }
@@ -2209,21 +2213,22 @@ export component AddressBookPanel inherits Rectangle {
 
                             // RAM
                             Rectangle {
-                                horizontal-stretch: 1.15; border-radius: 9px;
-                                background: #0c172b; border-width: 1px; border-color: #1c3152;
+                                horizontal-stretch: 1.0; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                 VerticalLayout {
-                                    padding: 8px; spacing: 4px; alignment: center;
+                                    padding: 6px; spacing: 3px; alignment: center;
                                     HorizontalLayout {
-                                        spacing: 5px;
-                                        Text { text: FontAwesomeIcons.memory; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px; color: #818cf8; vertical-alignment: center; }
-                                        Text { text: "RAM"; font-size: 10px; font-weight: 700; color: #94a3b8; vertical-alignment: center; }
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.memory; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #8b5cf6; vertical-alignment: center; }
+                                        Text { text: "RAM"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                        Text { text: root.diag-ram-pct + "%"; font-size: 9.5px; font-weight: 800; color: root.diag-ram-pct >= 85 ? #f59e0b : #8b5cf6; horizontal-stretch: 1; horizontal-alignment: right; }
                                     }
-                                    Text { text: root.diag-ram-detail; font-size: 12px; font-weight: 800; color: #f8fafc; overflow: elide; }
+                                    Text { text: root.diag-ram-detail; font-size: 10px; font-weight: 700; color: AbTheme.text-primary; overflow: elide; }
                                     Rectangle {
-                                        height: 5px; border-radius: 3px; background: #1e293b;
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
                                         Rectangle {
-                                            x: 0; y: 0; height: parent.height; border-radius: 3px;
-                                            width: parent.width * max(0.03, min(1.0, root.diag-ram-pct / 100.0));
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-ram-pct / 100.0));
                                             background: root.diag-ram-pct >= 85 ? #f59e0b : #8b5cf6;
                                         }
                                     }
@@ -2232,48 +2237,41 @@ export component AddressBookPanel inherits Rectangle {
 
                             // Disco
                             Rectangle {
-                                horizontal-stretch: 1.15; border-radius: 9px;
-                                background: #0c172b; border-width: 1px; border-color: #1c3152;
+                                horizontal-stretch: 1.0; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                 VerticalLayout {
-                                    padding: 8px; spacing: 4px; alignment: center;
+                                    padding: 6px; spacing: 3px; alignment: center;
                                     HorizontalLayout {
-                                        spacing: 5px;
-                                        Text { text: FontAwesomeIcons.hard-drive; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px; color: #38bdf8; vertical-alignment: center; }
-                                        Text { text: "Disco"; font-size: 10px; font-weight: 700; color: #94a3b8; vertical-alignment: center; }
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.hard-drive; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #0ea5e9; vertical-alignment: center; }
+                                        Text { text: "Disco"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                        Text { text: root.diag-disk-pct + "%"; font-size: 9.5px; font-weight: 800; color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9); horizontal-stretch: 1; horizontal-alignment: right; }
                                     }
-                                    Text { text: root.diag-disk-detail; font-size: 12px; font-weight: 800; color: #f8fafc; overflow: elide; }
+                                    Text { text: root.diag-disk-detail; font-size: 10px; font-weight: 700; color: AbTheme.text-primary; overflow: elide; }
                                     Rectangle {
-                                        height: 5px; border-radius: 3px; background: #1e293b;
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
                                         Rectangle {
-                                            x: 0; y: 0; height: parent.height; border-radius: 3px;
-                                            width: parent.width * max(0.03, min(1.0, root.diag-disk-pct / 100.0));
-                                            background: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 80 ? #f59e0b : #0ea5e9);
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-disk-pct / 100.0));
+                                            background: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9);
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Right Meta (IP / Usuario / Agente) + Expand & Close Buttons
-                        VerticalLayout {
-                            width: 158px; alignment: center; spacing: 2px;
-                            Text { text: root.diag-user-ip != "" ? root.diag-user-ip : "IP local activa"; font-size: 10px; color: #cbd5e1; overflow: elide; }
-                            Text {
-                                text: "Agente: " + (root.diag-os-kind == 2 ? "macOS" : (root.diag-os-kind == 3 ? "Linux" : "Windows"));
-                                font-size: 10px; font-weight: 700; color: #38bdf8; overflow: elide;
-                            }
-                        }
+                        // Expand + Close buttons (always cleanly inside right edge!)
                         HorizontalLayout {
-                            spacing: 6px;
+                            spacing: 5px;
                             Rectangle {
-                                width: 32px; height: 32px; y: (parent.height - self.height) / 2;
-                                border-radius: 8px;
-                                background: diag-max-ta.has-hover ? #1e3a5f : #142642;
-                                border-width: 1px; border-color: #2b4a78;
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-max-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
                                 Text {
                                     text: root.diag-maximized ? FontAwesomeIcons.compress : FontAwesomeIcons.expand;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
-                                    color: #e2e8f0;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                    color: AbTheme.text-primary;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
                                 diag-max-ta := TouchArea {
@@ -2282,14 +2280,14 @@ export component AddressBookPanel inherits Rectangle {
                                 }
                             }
                             Rectangle {
-                                width: 32px; height: 32px; y: (parent.height - self.height) / 2;
-                                border-radius: 8px;
-                                background: diag-close-ta.has-hover ? #ef444455 : #142642;
-                                border-width: 1px; border-color: #2b4a78;
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-close-ta.has-hover ? #ef444433 : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
                                 Text {
                                     text: FontAwesomeIcons.xmark;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
-                                    color: #f8fafc;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                    color: AbTheme.text-primary;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
                                 diag-close-ta := TouchArea {
@@ -2301,37 +2299,36 @@ export component AddressBookPanel inherits Rectangle {
                     }
                 }
 
-                // 2) AMBER HEALTH ALERT BANNER (Matches mockup)
+                // 2) COMPACT HEALTH ALERT BANNER
                 if root.diag-disk-pct >= 80 || root.diag-ram-pct >= 80 || root.diag-cpu-pct >= 85: Rectangle {
-                    height: 44px;
-                    border-radius: 10px;
-                    background: @linear-gradient(90deg, #2b1d0e 0%, #1d1a16 60%, #121c2e 100%);
+                    height: 38px;
+                    border-radius: 9px;
+                    background: UiSurface.dark-mode ? #291c0e : #fffbeb;
                     border-width: 1px;
                     border-color: #f59e0b88;
                     HorizontalLayout {
-                        padding-left: 14px; padding-right: 10px; spacing: 10px;
+                        padding-left: 10px; padding-right: 8px; spacing: 8px;
                         Text {
                             text: FontAwesomeIcons.bolt;
-                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
                             color: #f59e0b; vertical-alignment: center;
                         }
                         Text {
                             text: root.diag-disk-pct >= 85
-                                ? "Alerta de salud: Disco crítico (" + root.diag-disk-pct + "%)"
+                                ? "Alerta: Disco crítico (" + root.diag-disk-pct + "%)"
                                 : (root.diag-ram-pct >= 80
-                                    ? "Alerta de salud: Memoria RAM alta (" + root.diag-ram-pct + "%)"
-                                    : "Alerta de salud: CPU elevada (" + root.diag-cpu-pct + "%)");
-                            font-size: 11.5px; font-weight: 800; color: #fbbf24; vertical-alignment: center;
+                                    ? "Alerta: RAM alta (" + root.diag-ram-pct + "%)"
+                                    : "Alerta: CPU alta (" + root.diag-cpu-pct + "%)");
+                            font-size: 11px; font-weight: 800; color: UiSurface.dark-mode ? #fbbf24 : #b45309; vertical-alignment: center;
                         }
-                        Text { text: "|"; font-size: 12px; color: #475569; vertical-alignment: center; }
                         Text {
-                            text: "Recomendación: ejecuta Mantención completa para liberar espacio y optimizar el rendimiento.";
-                            font-size: 11px; color: #cbd5e1; vertical-alignment: center;
+                            text: "Ejecuta Mantención completa para optimizar.";
+                            font-size: 10.5px; color: AbTheme.text-muted; vertical-alignment: center;
                             horizontal-stretch: 1; overflow: elide;
                         }
                         AbButton {
-                            width: 152px; height: 30px; y: (parent.height - self.height) / 2;
-                            font-size: 11px; primary: true; text: "Mantención ahora";
+                            width: 126px; height: 26px; y: (parent.height - self.height) / 2;
+                            font-size: 10.5px; primary: true; text: "Mantención ahora";
                             enabled: !root.diag-busy;
                             clicked => {
                                 root.diag-confirm-title = root.diag-os-kind == 2 ? "Mantención completa macOS" : "Mantención completa Windows";
@@ -2350,51 +2347,59 @@ export component AddressBookPanel inherits Rectangle {
                     }
                 }
 
-                // 3) MAIN 2-COLUMN WORKSPACE (Left: Centro de diagnóstico | Right: Detalle técnico)
+                // 3) MAIN 2-COLUMN WORKSPACE (Left: Icon Rail + Compact Commands | Right: Technical Output)
                 HorizontalLayout {
                     vertical-stretch: 1;
-                    spacing: 10px;
+                    spacing: 8px;
 
-                    // === LEFT PANEL: Centro de diagnóstico ===
+                    // === LEFT PANEL: Centro de diagnóstico (Icon-only Category Rail + Ultra-Compact Commands!) ===
                     Rectangle {
-                        horizontal-stretch: 1.0;
-                        border-radius: 12px;
-                        background: #0f1c33;
+                        horizontal-stretch: 1.05;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
                         border-width: 1px;
-                        border-color: #1e3558;
+                        border-color: AbTheme.border;
+                        clip: true;
                         VerticalLayout {
-                            padding: 12px; spacing: 10px;
+                            padding: 9px; spacing: 7px;
 
-                            // Panel Header
+                            // Header + Active Category Badge
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 7px;
                                 Text {
                                     text: FontAwesomeIcons.wrench;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 18px;
-                                    color: #38bdf8; vertical-alignment: center;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                    color: #0ea5e9; vertical-alignment: center;
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 1px;
-                                    Text { text: "Centro de diagnóstico"; font-size: 13.5px; font-weight: 800; color: #f8fafc; }
+                                Text {
+                                    text: "Centro de diagnóstico";
+                                    font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                Rectangle {
+                                    width: 96px; height: 20px; y: (parent.height - self.height) / 2;
+                                    border-radius: 10px; background: AbTheme.accent-chip;
                                     Text {
-                                        text: root.diag-os-kind == 2
-                                            ? "Herramientas nativas macOS (Zsh / Bash) de limpieza y optimización."
-                                            : (root.diag-os-kind == 3
-                                                ? "Herramientas nativas Linux (Bash) de diagnóstico y sistema."
-                                                : "Ejecuta herramientas de mantenimiento, limpieza y optimización.");
-                                        font-size: 10px; color: #94a3b8; overflow: elide;
+                                        text: root.diag-cat-index == 0 ? "Mantenimiento"
+                                            : root.diag-cat-index == 1 ? "Sistema"
+                                            : root.diag-cat-index == 2 ? "Red"
+                                            : root.diag-cat-index == 3 ? "Impresión"
+                                            : root.diag-cat-index == 4 ? "Disco"
+                                            : root.diag-cat-index == 5 ? "Seguridad" : "Personalizado";
+                                        font-size: 9.5px; font-weight: 800; color: AbTheme.text-accent;
+                                        horizontal-alignment: center; vertical-alignment: center;
                                     }
                                 }
                             }
 
-                            // Category Sidebar + Searchable Command List
+                            // Icon-Only Category Rail (34px) + Compact Command Column
                             HorizontalLayout {
                                 vertical-stretch: 1;
-                                spacing: 10px;
+                                spacing: 7px;
 
-                                // Left Category Navigation
+                                // Slim 34px Vertical Icon Rail (saves +95px of horizontal space!)
                                 VerticalLayout {
-                                    width: 126px;
+                                    width: 34px;
                                     spacing: 4px;
                                     alignment: start;
 
@@ -2407,61 +2412,62 @@ export component AddressBookPanel inherits Rectangle {
                                         { label: "Seguridad", icon: FontAwesomeIcons.lock },
                                         { label: "Personalizado", icon: FontAwesomeIcons.code },
                                     ]: Rectangle {
-                                        height: 32px;
+                                        width: 34px; height: 32px;
                                         border-radius: 8px;
-                                        background: root.diag-cat-index == cidx ? #0284c7 : (cat-ta.has-hover ? #162947 : transparent);
+                                        background: root.diag-cat-index == cidx ? #0284c7 : (cat-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt);
+                                        border-width: 1px;
+                                        border-color: root.diag-cat-index == cidx ? #38bdf8 : AbTheme.border-subtle;
                                         cat-ta := TouchArea {
                                             mouse-cursor: pointer;
+                                            changed has-hover => {
+                                                if self.has-hover { root.diag-hover-desc = "Categoría: " + cat.label; }
+                                            }
                                             clicked => {
                                                 root.diag-cat-index = cidx;
                                                 root.diag-filter-changed(cidx, root.diag-search-query);
                                             }
                                         }
-                                        HorizontalLayout {
-                                            padding-left: 10px; padding-right: 8px; spacing: 8px;
-                                            Text {
-                                                text: cat.icon;
-                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
-                                                color: root.diag-cat-index == cidx ? white : #64748b;
-                                                vertical-alignment: center;
-                                            }
-                                            Text {
-                                                text: cat.label;
-                                                font-size: 11px; font-weight: root.diag-cat-index == cidx ? 800 : 600;
-                                                color: root.diag-cat-index == cidx ? white : #cbd5e1;
-                                                vertical-alignment: center; overflow: elide;
-                                            }
+                                        Text {
+                                            text: cat.icon;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                            color: root.diag-cat-index == cidx ? white : AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
                                         }
                                     }
                                 }
 
-                                // Right Search Bar + Filtered Command Cards
+                                // Right Search Bar + Compact Command Rows + Hover Description Strip
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    spacing: 8px;
+                                    spacing: 6px;
 
                                     AbInput {
                                         text <=> root.diag-search-query;
-                                        placeholder: "Buscar comando o acción...";
+                                        placeholder: "Buscar comando...";
                                         edited(v) => { root.diag-filter-changed(root.diag-cat-index, v); }
                                     }
 
                                     ScrollView {
                                         vertical-stretch: 1;
                                         VerticalLayout {
-                                            spacing: 6px; alignment: start;
+                                            spacing: 4px; alignment: start;
                                             if root.diag-scripts.length == 0: Text {
-                                                text: "No hay comandos en esta categoría o búsqueda.";
-                                                font-size: 11px; color: #64748b;
+                                                text: "No hay comandos en esta categoría.";
+                                                font-size: 10.5px; color: AbTheme.text-muted;
                                             }
                                             for sc in root.diag-scripts: Rectangle {
-                                                height: 50px;
-                                                border-radius: 9px;
-                                                background: card-ta.has-hover ? #162b4d : #11213b;
+                                                height: 36px;
+                                                border-radius: 8px;
+                                                background: card-ta.has-hover ? AbTheme.surface : AbTheme.canvas-alt;
                                                 border-width: 1px;
-                                                border-color: card-ta.has-hover ? #38bdf8 : #1e3558;
+                                                border-color: card-ta.has-hover ? sc.accent : AbTheme.border-subtle;
                                                 card-ta := TouchArea {
                                                     mouse-cursor: pointer;
+                                                    changed has-hover => {
+                                                        if self.has-hover {
+                                                            root.diag-hover-desc = sc.description != "" ? sc.description : sc.command-text;
+                                                        }
+                                                    }
                                                     clicked => {
                                                         if !root.diag-busy {
                                                             root.diag-confirm-title = sc.name;
@@ -2477,10 +2483,10 @@ export component AddressBookPanel inherits Rectangle {
                                                     }
                                                 }
                                                 HorizontalLayout {
-                                                    padding-left: 9px; padding-right: 9px; spacing: 9px;
+                                                    padding-left: 7px; padding-right: 6px; spacing: 7px;
                                                     Rectangle {
-                                                        width: 32px; height: 32px; y: (parent.height - self.height) / 2;
-                                                        border-radius: 8px;
+                                                        width: 24px; height: 24px; y: (parent.height - self.height) / 2;
+                                                        border-radius: 6px;
                                                         background: sc.accent.with-alpha(0.18);
                                                         Text {
                                                             text: sc.icon-kind == 0 ? FontAwesomeIcons.wrench
@@ -2492,25 +2498,19 @@ export component AddressBookPanel inherits Rectangle {
                                                                 : sc.icon-kind == 6 ? FontAwesomeIcons.power-off
                                                                 : sc.icon-kind == 7 ? FontAwesomeIcons.circle-arrow-up
                                                                 : FontAwesomeIcons.terminal;
-                                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
                                                             color: sc.accent;
                                                             horizontal-alignment: center; vertical-alignment: center;
                                                         }
                                                     }
-                                                    VerticalLayout {
-                                                        horizontal-stretch: 1; alignment: center; spacing: 2px;
-                                                        Text {
-                                                            text: sc.name;
-                                                            font-size: 11.5px; font-weight: 800; color: #f8fafc; overflow: elide;
-                                                        }
-                                                        Text {
-                                                            text: sc.description != "" ? sc.description : sc.command-text;
-                                                            font-size: 9.5px; color: #94a3b8; overflow: elide;
-                                                        }
+                                                    Text {
+                                                        text: sc.name;
+                                                        font-size: 11px; font-weight: 700; color: AbTheme.text-primary;
+                                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                                     }
                                                     AbButton {
-                                                        width: 78px; height: 28px; y: (parent.height - self.height) / 2;
-                                                        font-size: 10.5px; primary: true; text: "▶ Ejecutar";
+                                                        width: 30px; height: 24px; y: (parent.height - self.height) / 2;
+                                                        font-size: 10px; primary: true; text: "▶";
                                                         enabled: !root.diag-busy;
                                                         clicked => {
                                                             root.diag-confirm-title = sc.name;
@@ -2528,6 +2528,25 @@ export component AddressBookPanel inherits Rectangle {
                                             }
                                         }
                                     }
+
+                                    // Compact Hover Info Strip
+                                    Rectangle {
+                                        height: 28px; border-radius: 7px;
+                                        background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                        HorizontalLayout {
+                                            padding-left: 8px; padding-right: 8px; spacing: 6px;
+                                            Text {
+                                                text: FontAwesomeIcons.circle-info;
+                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px;
+                                                color: #0ea5e9; vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: root.diag-hover-desc != "" ? root.diag-hover-desc : "Pasa el mouse por un comando para ver su descripción.";
+                                                font-size: 9.5px; color: AbTheme.text-muted;
+                                                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2535,30 +2554,31 @@ export component AddressBookPanel inherits Rectangle {
 
                     // === RIGHT PANEL: Detalle técnico y salida de comandos ===
                     Rectangle {
-                        horizontal-stretch: 1.05;
-                        border-radius: 12px;
-                        background: #0f1c33;
+                        horizontal-stretch: 1.0;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
                         border-width: 1px;
-                        border-color: #1e3558;
+                        border-color: AbTheme.border;
+                        clip: true;
                         VerticalLayout {
-                            padding: 12px; spacing: 9px;
+                            padding: 9px; spacing: 7px;
 
                             // Header + Copy Button
                             HorizontalLayout {
-                                spacing: 10px;
+                                spacing: 7px;
                                 Text {
                                     text: FontAwesomeIcons.code;
-                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 17px;
-                                    color: #38bdf8; vertical-alignment: center;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                    color: #0ea5e9; vertical-alignment: center;
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 1px;
-                                    Text { text: "Detalle técnico y salida de comandos"; font-size: 13.5px; font-weight: 800; color: #f8fafc; }
-                                    Text { text: "Resultado en tiempo real, registros, estado y reportes."; font-size: 10px; color: #94a3b8; overflow: elide; }
+                                Text {
+                                    text: "Detalle técnico y salida";
+                                    font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                 }
                                 AbButton {
-                                    width: 82px; height: 28px; y: (parent.height - self.height) / 2;
-                                    font-size: 10.5px;
+                                    width: 72px; height: 24px; y: (parent.height - self.height) / 2;
+                                    font-size: 10px;
                                     text: root.diag-copied-flash ? "✓ Copiado" : "Copiar";
                                     clicked => {
                                         root.diag-copy-output();
@@ -2567,17 +2587,17 @@ export component AddressBookPanel inherits Rectangle {
                                 }
                             }
 
-                            // 5 Sub-Tabs Strip (Matches mockup)
+                            // 5 Compact Sub-Tabs (Zero overflow!)
                             HorizontalLayout {
-                                spacing: 5px;
+                                spacing: 4px;
                                 AbButton {
-                                    horizontal-stretch: 1.1; height: 28px; font-size: 10px;
-                                    primary: root.diag-active-tab == 0; text: "Salida consola";
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 0; text: "Consola";
                                     clicked => { root.diag-active-tab = 0; }
                                 }
                                 AbButton {
-                                    horizontal-stretch: 1.0; height: 28px; font-size: 10px;
-                                    primary: root.diag-active-tab == 1; text: "Info equipo";
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 1; text: "Equipo";
                                     enabled: !root.diag-busy;
                                     clicked => {
                                         root.diag-active-tab = 1;
@@ -2586,7 +2606,7 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                                 AbButton {
-                                    horizontal-stretch: 0.9; height: 28px; font-size: 10px;
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
                                     primary: root.diag-active-tab == 2; text: "Procesos";
                                     enabled: !root.diag-busy;
                                     clicked => {
@@ -2596,8 +2616,8 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                                 AbButton {
-                                    horizontal-stretch: 0.9; height: 28px; font-size: 10px;
-                                    primary: root.diag-active-tab == 3; text: "Red / IPs";
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 3; text: "Red";
                                     enabled: !root.diag-busy;
                                     clicked => {
                                         root.diag-active-tab = 3;
@@ -2606,24 +2626,24 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                                 AbButton {
-                                    horizontal-stretch: 1.05; height: 28px; font-size: 10px;
-                                    primary: root.diag-active-tab == 4; text: "Consola libre";
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 4; text: ">_ Libre";
                                     clicked => { root.diag-active-tab = 4; }
                                 }
                             }
 
-                            // Interactive Shell Bar when "Consola libre" is selected
+                            // Interactive Shell Bar when ">_ Libre" is selected
                             if root.diag-active-tab == 4: HorizontalLayout {
-                                spacing: 6px;
+                                spacing: 5px;
                                 AbButton {
-                                    width: 82px; height: 30px; font-size: 10px;
+                                    width: 72px; height: 28px; font-size: 9.5px;
                                     text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD" : "Bash");
                                     clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
                                 }
                                 AbInput {
                                     horizontal-stretch: 1;
                                     text <=> root.diag-shell-input;
-                                    placeholder: "Escribe un comando remoto...";
+                                    placeholder: "Comando remoto...";
                                     accepted => {
                                         if root.diag-shell-input != "" && !root.diag-busy {
                                             root.diag-copied-flash = false;
@@ -2635,7 +2655,7 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                                 AbButton {
-                                    width: 72px; height: 30px; font-size: 10.5px; primary: true; text: root.diag-busy ? "…" : "Ejecutar";
+                                    width: 34px; height: 28px; font-size: 10px; primary: true; text: root.diag-busy ? "…" : "▶";
                                     enabled: !root.diag-busy && root.diag-shell-input != "";
                                     clicked => {
                                         root.diag-copied-flash = false;
@@ -2647,44 +2667,41 @@ export component AddressBookPanel inherits Rectangle {
                                 }
                             }
 
-                            // Dark Terminal Box with Execution Status Header + Progress Bar + Report Strip + Console Log
+                            // Dark Terminal Box with Execution Header + Progress Bar + Report Strip + Console Log
                             Rectangle {
                                 vertical-stretch: 1;
-                                border-radius: 10px;
+                                border-radius: 9px;
                                 background: #08101d;
                                 border-width: 1px;
                                 border-color: #1c3152;
                                 VerticalLayout {
-                                    padding: 10px; spacing: 8px;
+                                    padding: 9px; spacing: 7px;
 
-                                    // Execution Status Header (Matches mockup)
                                     if root.diag-exec-status > 0: VerticalLayout {
-                                        spacing: 6px;
+                                        spacing: 5px;
                                         HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: 7px;
                                             Rectangle {
-                                                width: 22px; height: 22px; border-radius: 11px;
+                                                width: 20px; height: 20px; border-radius: 10px;
                                                 background: root.diag-exec-status == 2 ? #10b98133 : (root.diag-exec-status == 3 ? #ef444433 : #0ea5e933);
                                                 Text {
                                                     text: root.diag-exec-status == 2 ? FontAwesomeIcons.check : (root.diag-exec-status == 3 ? FontAwesomeIcons.xmark : FontAwesomeIcons.hourglass-half);
-                                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
                                                     color: root.diag-exec-status == 2 ? #34d399 : (root.diag-exec-status == 3 ? #f87171 : #38bdf8);
                                                     horizontal-alignment: center; vertical-alignment: center;
                                                 }
                                             }
                                             Text {
-                                                text: (root.diag-exec-status == 1 ? "Ejecutando: " : "Resultado: ") + (root.diag-exec-title != "" ? root.diag-exec-title : "Acción remota");
-                                                font-size: 12px; font-weight: 800; color: #f8fafc;
+                                                text: root.diag-exec-title != "" ? root.diag-exec-title : "Acción remota";
+                                                font-size: 11px; font-weight: 800; color: #f8fafc;
                                                 vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                             }
                                             Rectangle {
-                                                width: 88px; height: 20px; border-radius: 10px;
+                                                width: 78px; height: 18px; border-radius: 9px;
                                                 background: root.diag-exec-status == 2 ? #10b98126 : (root.diag-exec-status == 3 ? #ef444426 : #0ea5e926);
-                                                border-width: 1px;
-                                                border-color: root.diag-exec-status == 2 ? #10b98166 : (root.diag-exec-status == 3 ? #ef444466 : #0ea5e966);
                                                 Text {
                                                     text: root.diag-exec-status == 2 ? "Completado" : (root.diag-exec-status == 3 ? "Error" : "En curso…");
-                                                    font-size: 9.5px; font-weight: 800;
+                                                    font-size: 9px; font-weight: 800;
                                                     color: root.diag-exec-status == 2 ? #34d399 : (root.diag-exec-status == 3 ? #f87171 : #38bdf8);
                                                     horizontal-alignment: center; vertical-alignment: center;
                                                 }
@@ -2701,52 +2718,50 @@ export component AddressBookPanel inherits Rectangle {
                                         }
                                     }
 
-                                    // Compact Visual Maintenance Report KPIs (when maint_full completed)
                                     if root.diag-report-open: HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: 5px;
                                         Rectangle {
-                                            horizontal-stretch: 1; height: 42px; border-radius: 8px;
+                                            horizontal-stretch: 1; height: 38px; border-radius: 7px;
                                             background: #10b9811a; border-width: 1px; border-color: #10b98155;
                                             VerticalLayout {
-                                                padding: 6px; alignment: center;
-                                                Text { text: "LIBERADO"; font-size: 8.5px; font-weight: 800; color: #34d399; }
-                                                Text { text: root.diag-report-freed; font-size: 13px; font-weight: 800; color: #34d399; }
+                                                padding: 5px; alignment: center;
+                                                Text { text: "LIBERADO"; font-size: 8px; font-weight: 800; color: #34d399; }
+                                                Text { text: root.diag-report-freed; font-size: 12px; font-weight: 800; color: #34d399; }
                                             }
                                         }
                                         Rectangle {
-                                            horizontal-stretch: 1.2; height: 42px; border-radius: 8px;
+                                            horizontal-stretch: 1.2; height: 38px; border-radius: 7px;
                                             background: #0ea5e91a; border-width: 1px; border-color: #0ea5e955;
                                             VerticalLayout {
-                                                padding: 6px; alignment: center;
-                                                Text { text: "DISCO LIBRE"; font-size: 8.5px; font-weight: 800; color: #38bdf8; }
-                                                Text { text: root.diag-report-free-disk; font-size: 11.5px; font-weight: 800; color: #f8fafc; overflow: elide; }
+                                                padding: 5px; alignment: center;
+                                                Text { text: "DISCO LIBRE"; font-size: 8px; font-weight: 800; color: #38bdf8; }
+                                                Text { text: root.diag-report-free-disk; font-size: 10.5px; font-weight: 800; color: #f8fafc; overflow: elide; }
                                             }
                                         }
                                         Rectangle {
-                                            horizontal-stretch: 0.9; height: 42px; border-radius: 8px;
+                                            horizontal-stretch: 0.85; height: 38px; border-radius: 7px;
                                             background: #142238; border-width: 1px; border-color: #253d63;
                                             VerticalLayout {
-                                                padding: 6px; alignment: center;
-                                                Text { text: "TAREAS"; font-size: 8.5px; font-weight: 800; color: #94a3b8; }
-                                                Text { text: root.diag-report-tasks; font-size: 12px; font-weight: 800; color: #f8fafc; }
+                                                padding: 5px; alignment: center;
+                                                Text { text: "TAREAS"; font-size: 8px; font-weight: 800; color: #94a3b8; }
+                                                Text { text: root.diag-report-tasks; font-size: 11px; font-weight: 800; color: #f8fafc; }
                                             }
                                         }
                                     }
 
-                                    // Monospace Console Log Output
                                     ScrollView {
                                         vertical-stretch: 1;
                                         VerticalLayout {
-                                            padding: 4px; spacing: 4px;
+                                            padding: 3px; spacing: 4px;
                                             Text {
-                                                text: root.diag-output != "" ? root.diag-output : "Selecciona cualquier comando del panel izquierdo para ver su ejecución y resultado detallado en tiempo real aquí.";
-                                                font-size: 11px;
+                                                text: root.diag-output != "" ? root.diag-output : "Selecciona un comando a la izquierda para ver su salida técnica aquí en tiempo real.";
+                                                font-size: 10.5px;
                                                 color: root.diag-exec-status == 2 ? #86efac : (root.diag-exec-status == 3 ? #fca5a5 : #cbd5e1);
                                                 wrap: word-wrap;
                                             }
                                             if root.diag-report-open && root.diag-report-startup != "": Text {
-                                                text: "Programas al inicio: " + root.diag-report-startup;
-                                                font-size: 10px; color: #94a3b8; wrap: word-wrap;
+                                                text: "Inicio: " + root.diag-report-startup;
+                                                font-size: 9.5px; color: #94a3b8; wrap: word-wrap;
                                             }
                                         }
                                     }
@@ -2756,133 +2771,120 @@ export component AddressBookPanel inherits Rectangle {
                     }
                 }
 
-                // 4) BOTTOM 2-COLUMN SUMMARY BAR (Últimas actividades + Indicadores de estado)
+                // 4) COMPACT BOTTOM 2-COLUMN BAR
                 HorizontalLayout {
-                    height: 98px;
-                    spacing: 10px;
+                    height: 82px;
+                    spacing: 8px;
 
-                    // Left: Últimas actividades en el equipo
+                    // Left: Últimas actividades
                     Rectangle {
                         horizontal-stretch: 1.05;
-                        border-radius: 12px;
-                        background: #0f1c33;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
                         border-width: 1px;
-                        border-color: #1e3558;
+                        border-color: AbTheme.border;
+                        clip: true;
                         VerticalLayout {
-                            padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 5px;
+                            padding-left: 10px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 4px;
                             HorizontalLayout {
-                                spacing: 6px;
-                                Text { text: FontAwesomeIcons.clock; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #38bdf8; vertical-alignment: center; }
-                                Text { text: "Últimas actividades en el equipo"; font-size: 11.5px; font-weight: 800; color: #f8fafc; vertical-alignment: center; }
+                                spacing: 5px;
+                                Text { text: FontAwesomeIcons.clock; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #0ea5e9; vertical-alignment: center; }
+                                Text { text: "Últimas actividades"; font-size: 11px; font-weight: 800; color: AbTheme.text-primary; vertical-alignment: center; }
                             }
                             if root.diag-activities.length == 0: Text {
-                                text: "Aún no se han ejecutado comandos en esta sesión.";
-                                font-size: 10.5px; color: #64748b; vertical-alignment: center; vertical-stretch: 1;
+                                text: "Sin ejecuciones recientes en esta sesión.";
+                                font-size: 10px; color: AbTheme.text-muted; vertical-alignment: center; vertical-stretch: 1;
                             }
                             for act in root.diag-activities: HorizontalLayout {
-                                height: 20px; spacing: 8px;
-                                Rectangle {
-                                    width: 16px; height: 16px; y: (parent.height - self.height) / 2;
-                                    border-radius: 8px;
-                                    background: act.status-kind == 2 ? #10b98133 : (act.status-kind == 3 ? #ef444433 : #0ea5e933);
-                                    Text {
-                                        text: act.status-kind == 2 ? FontAwesomeIcons.check : (act.status-kind == 3 ? FontAwesomeIcons.xmark : FontAwesomeIcons.hourglass-half);
-                                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 8px;
-                                        color: act.status-kind == 2 ? #34d399 : (act.status-kind == 3 ? #f87171 : #38bdf8);
-                                        horizontal-alignment: center; vertical-alignment: center;
-                                    }
+                                height: 17px; spacing: 6px;
+                                Text {
+                                    text: act.status-kind == 2 ? FontAwesomeIcons.check : (act.status-kind == 3 ? FontAwesomeIcons.xmark : FontAwesomeIcons.hourglass-half);
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
+                                    color: act.status-kind == 2 ? #10b981 : (act.status-kind == 3 ? #ef4444 : #0ea5e9);
+                                    vertical-alignment: center;
                                 }
                                 Text {
                                     text: act.title;
-                                    font-size: 10.5px; font-weight: 700; color: #e2e8f0;
+                                    font-size: 10px; font-weight: 700; color: AbTheme.text-primary;
                                     vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                 }
-                                Rectangle {
-                                    width: 74px; height: 17px; y: (parent.height - self.height) / 2;
-                                    border-radius: 8px;
-                                    background: act.status-kind == 2 ? #10b98124 : (act.status-kind == 3 ? #ef444424 : #0ea5e924);
-                                    Text {
-                                        text: act.status-label;
-                                        font-size: 9px; font-weight: 700;
-                                        color: act.status-kind == 2 ? #34d399 : (act.status-kind == 3 ? #f87171 : #38bdf8);
-                                        horizontal-alignment: center; vertical-alignment: center;
-                                    }
+                                Text {
+                                    text: act.status-label;
+                                    font-size: 9px; font-weight: 800;
+                                    color: act.status-kind == 2 ? #10b981 : (act.status-kind == 3 ? #ef4444 : #0ea5e9);
+                                    vertical-alignment: center;
                                 }
                                 Text {
                                     text: act.time-label;
-                                    font-size: 9.5px; color: #94a3b8; vertical-alignment: center;
+                                    font-size: 9px; color: AbTheme.text-muted; vertical-alignment: center;
                                 }
                             }
                         }
                     }
 
-                    // Right: Indicadores de estado (4 tiles)
+                    // Right: Indicadores de estado (4 compact tiles)
                     Rectangle {
                         horizontal-stretch: 1.0;
-                        border-radius: 12px;
-                        background: #0f1c33;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
                         border-width: 1px;
-                        border-color: #1e3558;
+                        border-color: AbTheme.border;
+                        clip: true;
                         VerticalLayout {
-                            padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 6px;
+                            padding-left: 10px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 5px;
                             HorizontalLayout {
-                                spacing: 6px;
-                                Text { text: FontAwesomeIcons.bolt; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px; color: #38bdf8; vertical-alignment: center; }
-                                Text { text: "Indicadores de estado"; font-size: 11.5px; font-weight: 800; color: #f8fafc; vertical-alignment: center; }
+                                spacing: 5px;
+                                Text { text: FontAwesomeIcons.bolt; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #0ea5e9; vertical-alignment: center; }
+                                Text { text: "Indicadores de estado"; font-size: 11px; font-weight: 800; color: AbTheme.text-primary; vertical-alignment: center; }
                             }
                             HorizontalLayout {
-                                vertical-stretch: 1; spacing: 8px;
-
-                                // Rendimiento
+                                vertical-stretch: 1; spacing: 6px;
                                 Rectangle {
-                                    horizontal-stretch: 1; border-radius: 9px;
-                                    background: #0b1629; border-width: 1px; border-color: #1c3152;
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                     VerticalLayout {
-                                        padding: 7px; alignment: center; spacing: 2px;
-                                        Text { text: "Rendimiento"; font-size: 9.5px; color: #94a3b8; }
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Rendimiento"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
                                         Text {
                                             text: root.diag-cpu-pct >= 85 || root.diag-ram-pct >= 88 ? "Alto" : "Normal";
-                                            font-size: 12px; font-weight: 800;
-                                            color: root.diag-cpu-pct >= 85 || root.diag-ram-pct >= 88 ? #fbbf24 : #34d399;
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-cpu-pct >= 85 || root.diag-ram-pct >= 88 ? #f59e0b : #10b981;
                                         }
                                     }
                                 }
-                                // Espacio en disco
                                 Rectangle {
-                                    horizontal-stretch: 1; border-radius: 9px;
-                                    background: #0b1629; border-width: 1px; border-color: #1c3152;
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                     VerticalLayout {
-                                        padding: 7px; alignment: center; spacing: 2px;
-                                        Text { text: "Espacio en disco"; font-size: 9.5px; color: #94a3b8; }
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Disco"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
                                         Text {
-                                            text: root.diag-disk-pct + "% usado";
-                                            font-size: 12px; font-weight: 800;
-                                            color: root.diag-disk-pct >= 90 ? #f87171 : (root.diag-disk-pct >= 75 ? #fbbf24 : #38bdf8);
+                                            text: root.diag-disk-pct + "%";
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9);
                                         }
                                     }
                                 }
-                                // Salud del sistema
                                 Rectangle {
-                                    horizontal-stretch: 1; border-radius: 9px;
-                                    background: #0b1629; border-width: 1px; border-color: #1c3152;
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                     VerticalLayout {
-                                        padding: 7px; alignment: center; spacing: 2px;
-                                        Text { text: "Salud del sistema"; font-size: 9.5px; color: #94a3b8; }
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Salud"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
                                         Text {
                                             text: root.diag-disk-pct >= 90 ? "Crítica" : (root.diag-ram-pct >= 85 || root.diag-disk-pct >= 80 ? "Atención" : "Óptima");
-                                            font-size: 12px; font-weight: 800;
-                                            color: root.diag-disk-pct >= 90 ? #f87171 : (root.diag-ram-pct >= 85 || root.diag-disk-pct >= 80 ? #fbbf24 : #34d399);
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-ram-pct >= 85 || root.diag-disk-pct >= 80 ? #f59e0b : #10b981);
                                         }
                                     }
                                 }
-                                // Conexión
                                 Rectangle {
-                                    horizontal-stretch: 1; border-radius: 9px;
-                                    background: #0b1629; border-width: 1px; border-color: #1c3152;
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
                                     VerticalLayout {
-                                        padding: 7px; alignment: center; spacing: 2px;
-                                        Text { text: "Conexión"; font-size: 9.5px; color: #94a3b8; }
-                                        Text { text: "En línea"; font-size: 12px; font-weight: 800; color: #38bdf8; }
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Conexión"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
+                                        Text { text: "En línea"; font-size: 11px; font-weight: 800; color: #0ea5e9; }
                                     }
                                 }
                             }
@@ -2891,15 +2893,15 @@ export component AddressBookPanel inherits Rectangle {
                 }
             }
 
-            // Bottom-Right Resize Grip (drag to resize modal freely!)
+            // Bottom-Right Resize Grip
             if !root.diag-maximized: Rectangle {
-                width: 18px; height: 18px;
+                width: 16px; height: 16px;
                 x: parent.width - self.width - 2px;
                 y: parent.height - self.height - 2px;
                 background: transparent;
                 Text {
                     text: "◢";
-                    font-size: 11px; color: resize-ta.has-hover ? #38bdf8 : #475569;
+                    font-size: 10px; color: resize-ta.has-hover ? #0ea5e9 : AbTheme.text-muted;
                     horizontal-alignment: center; vertical-alignment: center;
                 }
                 resize-ta := TouchArea {
@@ -2909,8 +2911,8 @@ export component AddressBookPanel inherits Rectangle {
                             root.diag-resize-start-w = diag-modal-box.width;
                             root.diag-resize-start-h = diag-modal-box.height;
                         } else if ev.kind == PointerEventKind.move && self.pressed {
-                            root.diag-custom-w = max(780px, root.diag-resize-start-w + (self.mouse-x - self.pressed-x) * 2);
-                            root.diag-custom-h = max(540px, root.diag-resize-start-h + (self.mouse-y - self.pressed-y) * 2);
+                            root.diag-custom-w = max(680px, root.diag-resize-start-w + (self.mouse-x - self.pressed-x) * 2);
+                            root.diag-custom-h = max(480px, root.diag-resize-start-h + (self.mouse-y - self.pressed-y) * 2);
                         }
                     }
                 }
