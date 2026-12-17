@@ -56,6 +56,10 @@ permissions:
   actions: read
   contents: write
 
+concurrency:
+  group: torobyte-remote-${{ startsWith(github.ref_name, 'mac-arm64-') && 'mac-arm64' || (startsWith(github.ref_name, 'mac-x64-') && 'mac-x64' || (startsWith(github.ref_name, 'win') && 'win' || (startsWith(github.ref_name, 'android-') && 'android' || 'desktop'))) }}
+  cancel-in-progress: true
+
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   XMAKE_MIN_VERSION: "3.1.1"
