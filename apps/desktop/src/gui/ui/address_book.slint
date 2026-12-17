@@ -2239,7 +2239,7 @@ export component AddressBookPanel inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     Text {
-                                        text: root.diag-hostname != "" && root.diag-hostname != "—" ? root.diag-hostname : root.diag-device-name;
+                                        text: root.diag-device-name != "" ? root.diag-device-name : root.diag-hostname;
                                         font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
                                         vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                     }
@@ -2255,7 +2255,9 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                                 Text {
-                                    text: "ID " + root.diag-device-id + " · " + root.diag-os-name;
+                                    text: "ID " + root.diag-device-id
+                                        + (root.diag-hostname != "" && root.diag-hostname != "—" && root.diag-hostname != root.diag-device-name ? " · " + root.diag-hostname : "")
+                                        + " · " + root.diag-os-name;
                                     font-size: 9.5px; color: AbTheme.text-muted; overflow: elide;
                                 }
                                 Text {
@@ -2961,6 +2963,75 @@ export component AddressBookPanel inherits Rectangle {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Centered Modern Execution Progress Popup Overlay while command is running
+            if root.diag-busy && !root.diag-confirm-open: Rectangle {
+                width: parent.width; height: parent.height;
+                z: 75;
+                background: #00000080;
+                TouchArea {}
+                Rectangle {
+                    width: min(400px, parent.width - 48px);
+                    height: 158px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: AbTheme.surface;
+                    border-width: 1px;
+                    border-color: #0ea5e9;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000066;
+                    VerticalLayout {
+                        padding: 20px; spacing: 12px; alignment: center;
+                        HorizontalLayout {
+                            spacing: 12px; alignment: start;
+                            Rectangle {
+                                width: 38px; height: 38px; border-radius: 10px;
+                                background: #0ea5e922;
+                                border-width: 1px; border-color: #0ea5e966;
+                                Text {
+                                    text: FontAwesomeIcons.gear;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                                    color: #38bdf8;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                Text {
+                                    text: root.diag-confirm-title != "" ? (root.diag-confirm-title + " en ejecución…") : "Diagnóstico en ejecución…";
+                                    font-size: 13px; font-weight: 800; color: AbTheme.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: "Ejecutando silenciosamente en " + (root.diag-device-name != "" ? root.diag-device-name : "el equipo remoto") + "…";
+                                    font-size: 11px; color: AbTheme.text-muted;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        // Animated progress bar
+                        Rectangle {
+                            height: 8px; border-radius: 4px;
+                            background: AbTheme.canvas-alt;
+                            border-width: 1px; border-color: AbTheme.border-subtle;
+                            clip: true;
+                            Rectangle {
+                                width: parent.width * 0.42;
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: @linear-gradient(90deg, #0284c7 0%, #38bdf8 50%, #0284c7 100%);
+                                x: (parent.width + self.width) * (Math.mod(animation-tick() / 1ms, 1300) / 1300.0) - self.width;
+                            }
+                        }
+                        Text {
+                            text: "Por favor espera, los resultados aparecerán automáticamente al finalizar.";
+                            font-size: 10.5px; color: AbTheme.text-muted;
+                            horizontal-alignment: center;
                         }
                     }
                 }

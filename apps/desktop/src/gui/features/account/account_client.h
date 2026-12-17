@@ -421,6 +421,9 @@ bool ReportCommandResult(const std::string& host, int port,
                          const std::string& status, const std::string& output,
                          int exit_code);
 
+// Non-blocking TCP reachability probe (used for automatic same-LAN IP detection).
+bool ProbeTcpPort(const std::string& ip, int port, int timeout_ms = 180);
+
 }  // namespace crossdesk::account
 
 #endif  // CROSSDESK_GUI_FEATURES_ACCOUNT_CLIENT_H_

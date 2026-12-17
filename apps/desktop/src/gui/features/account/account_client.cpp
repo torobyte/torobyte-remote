@@ -1570,4 +1570,62 @@ WolResult TriggerWakeOnLan(const std::string& host, int port,
   return out;
 }
 
+bool ProbeTcpPort(const std::string& ip, int port, int timeout_ms) {
+  if (ip.empty() || port <= 0 || port > 65535) return false;
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<uint16_t>(port));
+  if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) != 1) return false;
+
+#ifdef _WIN32
+  SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd == INVALID_SOCKET) return false;
+  u_long nonblock = 1;
+  ioctlsocket(fd, FIONBIO, &nonblock);
+  int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+  bool ok = (rc == 0);
+  if (!ok && WSAGetLastError() == WSAEWOULDBLOCK) {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    if (::select(0, nullptr, &wfds, nullptr, &tv) > 0) {
+      int err = 0;
+      int len = sizeof(err);
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) == 0 && err == 0) {
+        ok = true;
+      }
+    }
+  }
+  closesocket(fd);
+  return ok;
+#else
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return false;
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+  int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+  bool ok = (rc == 0);
+  if (!ok && errno == EINPROGRESS) {
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    if (::select(fd + 1, nullptr, &wfds, nullptr, &tv) > 0) {
+      int err = 0;
+      socklen_t len = sizeof(err);
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) {
+        ok = true;
+      }
+    }
+  }
+  ::close(fd);
+  return ok;
+#endif
+}
+
 }  // namespace crossdesk::account

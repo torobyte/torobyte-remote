@@ -67,6 +67,7 @@ class SupportCallManager {
   bool IsRtcMode() const { return rtc_mode_.load(); }
   bool IsMicEnabled() const { return mic_enabled_.load(); }
   bool IsCamEnabled() const { return cam_enabled_.load(); }
+  float GetMicLevel() const { return mic_level_.load(); }
 
   // Polled periodically from the UI tick (~16 ms) while active.
   void Poll(const SendPacketFn& send_packet);
@@ -97,6 +98,7 @@ class SupportCallManager {
   std::atomic<bool> rtc_mode_{false};
   std::atomic<bool> mic_enabled_{true};
   std::atomic<bool> cam_enabled_{false};
+  std::atomic<float> mic_level_{0.0f};
   std::atomic<int> bg_mode_{0};
 
   int audio_sample_rate_ = 24000;

@@ -844,6 +844,7 @@ void SupportCallManager::Stop() {
     rtc_mode_.store(false);
     mic_enabled_.store(false);
     cam_enabled_.store(false);
+    mic_level_.store(0.0f);
     CloseCamera();
     CloseAudio();
     std::lock_guard lock(frame_mutex_);
@@ -855,6 +856,7 @@ void SupportCallManager::Stop() {
 
 void SupportCallManager::SetMicEnabled(bool enabled) {
   mic_enabled_.store(enabled);
+  if (!enabled) mic_level_.store(0.0f);
 }
 
 bool SupportCallManager::SetCamEnabled(bool enabled) {
@@ -1140,7 +1142,11 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
       const int got = SDL_GetAudioStreamData(capture_stream_, pcm.data(), chunk_bytes);
       if (got < chunk_bytes) break;
       ++sent_chunks;
-      if (!mic_enabled_.load()) continue;
+      if (!mic_enabled_.load()) { mic_level_.store(0.0f); continue; }
+      double sq = 0.0;
+      for (int16_t s : pcm) sq += static_cast<double>(s) * static_cast<double>(s);
+      const float lvl = std::clamp(static_cast<float>(std::sqrt(sq / pcm.size()) / 4200.0), 0.0f, 1.0f);
+      mic_level_.store(mic_level_.load() * 0.45f + lvl * 0.55f);
       ProcessVoicePcm(pcm.data(), pcm.size(), hp_in, hp_out, gate_gain);
       const auto adpcm = EncodeImaAdpcmBlock(pcm.data(), pcm.size());
       nlohmann::json pkt{
@@ -1219,7 +1225,11 @@ void SupportCallManager::PollRtc(const SendAudioPcmFn& send_audio,
       const int got = SDL_GetAudioStreamData(capture_stream_, pcm.data(), chunk_bytes);
       if (got < chunk_bytes) break;
       ++sent_chunks;
-      if (!mic_enabled_.load()) continue;
+      if (!mic_enabled_.load()) { mic_level_.store(0.0f); continue; }
+      double sq = 0.0;
+      for (int16_t s : pcm) sq += static_cast<double>(s) * static_cast<double>(s);
+      const float lvl = std::clamp(static_cast<float>(std::sqrt(sq / pcm.size()) / 4200.0), 0.0f, 1.0f);
+      mic_level_.store(mic_level_.load() * 0.45f + lvl * 0.55f);
       ProcessVoicePcm(pcm.data(), pcm.size(), hp_in, hp_out, gate_gain);
       if (send_audio) send_audio(pcm.data(), pcm.size());
     }

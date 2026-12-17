@@ -918,6 +918,10 @@ export component StreamWindow inherits Window {
     callback toggle-remote-input-block;
     callback toggle-recording;
     callback open-diagnostics;
+    callback run-session-diag(string, string);
+    in property <bool> session-diag-busy: false;
+    in property <string> session-diag-title: "";
+    in property <string> session-diag-output: "";
     in property <bool> reconnecting-active: false;
     in property <string> reconnecting-title: "";
     in property <string> reconnecting-detail: "";
@@ -1012,8 +1016,13 @@ export component StreamWindow inherits Window {
     private property <length> actions-menu-height: min(372px, max(220px, video.height - 16px));
     private property <length> actions-menu-x: min(max(4px, actions-button.absolute-position.x + actions-button.width - root.actions-menu-width), video.width - root.actions-menu-width - 4px);
     private property <length> actions-menu-y: 6px;
+    in-out property <bool> diag-menu-open: false;
+    private property <length> diag-menu-width: min(332px, video.width - 8px);
+    private property <length> diag-menu-height: min(440px, max(260px, video.height - 16px));
+    private property <length> diag-menu-x: min(max(4px, diagnostics-button.absolute-position.x + diagnostics-button.width - root.diag-menu-width), video.width - root.diag-menu-width - 4px);
+    private property <length> diag-menu-y: 6px;
     private property <bool> control-menu-open:
-        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.privacy-menu-open || root.actions-menu-open || root.win-logon-open;
+        root.video-menu-open || root.disconnect-menu-open || root.print-menu-open || root.privacy-menu-open || root.actions-menu-open || root.diag-menu-open || root.win-logon-open;
     out property <bool> local-input-active: root.modal-visible || root.control-menu-open;
     changed control-menu-open => {
         root.keyboard-focus-changed(!root.control-menu-open && !root.modal-visible && input-focus.has-focus);
@@ -1089,6 +1098,7 @@ export component StreamWindow inherits Window {
         root.print-menu-open = false;
         root.privacy-menu-open = false;
         root.actions-menu-open = false;
+        root.diag-menu-open = false;
         root.reboot-confirm-armed = false;
         root.shutdown-confirm-armed = false;
     }
@@ -1267,11 +1277,14 @@ export component StreamWindow inherits Window {
         let over-actions-menu = root.actions-menu-open
             && pointer-x >= root.actions-menu-x && pointer-x <= root.actions-menu-x + root.actions-menu-width
             && pointer-y >= root.actions-menu-y && pointer-y <= root.actions-menu-y + root.actions-menu-height;
+        let over-diag-menu = root.diag-menu-open
+            && pointer-x >= root.diag-menu-x && pointer-x <= root.diag-menu-x + root.diag-menu-width
+            && pointer-y >= root.diag-menu-y && pointer-y <= root.diag-menu-y + root.diag-menu-height;
         let over-file-panel = root.file-transfer-visible
             && pointer-x >= root.file-panel-x && pointer-x <= root.file-panel-x + root.file-panel-width
             && pointer-y >= root.file-panel-y && pointer-y <= root.file-panel-y + root.file-panel-height;
         return over-stats
-            || over-video-menu || over-disconnect-menu || over-print-menu || over-privacy-menu || over-actions-menu || over-file-panel;
+            || over-video-menu || over-disconnect-menu || over-print-menu || over-privacy-menu || over-actions-menu || over-diag-menu || over-file-panel;
     }
 
     // Observe the whole client area, including child controls and drags across its edges.
@@ -1648,10 +1661,12 @@ export component StreamWindow inherits Window {
                     icon: FontAwesomeIcons.code;
                     has-accent: true;
                     accent-color: UiSurface.dark-mode ? #22d3ee : #0891b2;
+                    selected: root.diag-menu-open;
                     tooltip: root.is-english ? "Diagnostics & Maintenance Center" : "Centro de diagnósticos y mantención";
                     clicked => {
+                        let opening = !root.diag-menu-open;
                         root.close-control-menus();
-                        root.open-diagnostics();
+                        root.diag-menu-open = opening;
                     }
                 }
                 actions-button := ControlBarButton {
@@ -2779,6 +2794,119 @@ export component StreamWindow inherits Window {
                             : (root.is-english ? "Choose background image…" : "Elegir imagen de fondo…");
                         text-size: 11px;
                         clicked => { root.pick-privacy-image(); }
+                    }
+                }
+            }
+
+            if root.diag-menu-open: StreamControlSurface {
+                x: root.diag-menu-x;
+                y: root.diag-menu-y;
+                width: root.diag-menu-width;
+                height: root.diag-menu-height;
+                z: 20;
+                background: UiSurface.surface;
+                outline-color: UiSurface.edge;
+                border-radius: 12px;
+                clip: true;
+                TouchArea {}
+                VerticalLayout {
+                    x: 12px; y: 10px;
+                    width: parent.width - 24px;
+                    height: parent.height - 20px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        height: 22px; spacing: 8px;
+                        Text {
+                            text: root.is-english ? "Diagnostics & Maintenance" : "Centro de Diagnóstico Rápido";
+                            color: UiSurface.text-strong; font-size: 12.5px; font-weight: 800;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                        if root.session-diag-busy: Text {
+                            text: "Ejecutando…";
+                            color: #38bdf8; font-size: 10.5px; font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.session-diag-busy: Rectangle {
+                        height: 6px; border-radius: 3px;
+                        background: UiSurface.surface-subtle; clip: true;
+                        Rectangle {
+                            width: parent.width * 0.42; height: parent.height; border-radius: 3px;
+                            background: @linear-gradient(90deg, #0284c7 0%, #38bdf8 50%, #0284c7 100%);
+                            x: (parent.width + self.width) * (Math.mod(animation-tick() / 1ms, 1300) / 1300.0) - self.width;
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 5px; alignment: start; padding-right: 6px;
+                            PrimaryButton {
+                                height: 30px; text-size: 11.5px;
+                                enabled: !root.session-diag-busy;
+                                text: "Mantención completa y aceleración";
+                                clicked => { root.run-session-diag("maint_full", "Mantención completa"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Programas congelados / en ejecución";
+                                clicked => { root.run-session-diag("frozen_list", "Programas congelados"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Destrabar programas congelados";
+                                clicked => { root.run-session-diag("unfreeze_apps", "Destrabar programas"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Vaciar caché DNS (Flush DNS)";
+                                clicked => { root.run-session-diag("flush_dns", "Vaciar caché DNS"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Reiniciar cola de impresión";
+                                clicked => { root.run-session-diag("restart_spooler", "Cola de impresión"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Reiniciar Explorador / Finder";
+                                clicked => { root.run-session-diag("restart_shell", "Reiniciar Explorador / Finder"); }
+                            }
+                            SecondaryButton {
+                                height: 28px; text-size: 11px;
+                                enabled: !root.session-diag-busy;
+                                text: "Diagnóstico Red / IPs y Discos";
+                                clicked => { root.run-session-diag("diag_net", "Diagnóstico Red / IPs"); }
+                            }
+                            if root.session-diag-output != "": Rectangle {
+                                height: max(64px, min(140px, sdiag-out-txt.preferred-height + 14px));
+                                border-radius: 8px;
+                                background: UiSurface.dark-mode ? #07101f : #f1f5f9;
+                                border-width: 1px; border-color: UiSurface.edge;
+                                clip: true;
+                                sdiag-out-txt := Text {
+                                    x: 8px; y: 6px; width: parent.width - 16px;
+                                    text: root.session-diag-output;
+                                    font-size: 10px; color: UiSurface.text;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.fullscreen-enabled: SecondaryButton {
+                        height: 26px; text-size: 10.5px;
+                        text: "Abrir centro completo en ventana principal";
+                        clicked => {
+                            root.diag-menu-open = false;
+                            root.open-diagnostics();
+                        }
                     }
                 }
             }

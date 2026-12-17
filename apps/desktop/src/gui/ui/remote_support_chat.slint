@@ -49,6 +49,7 @@ export component RemoteSupportChatWindow inherits Window {
     in property <int> call-state: 0;
     in property <bool> call-incoming-video: false;
     in property <bool> call-mic-enabled: true;
+    in property <float> call-mic-level: 0.0;
     in property <bool> call-cam-enabled: false;
     in property <bool> call-has-remote-video: false;
     in property <bool> call-has-local-video: false;
@@ -338,9 +339,21 @@ export component RemoteSupportChatWindow inherits Window {
                     spacing: 10px;
                     alignment: center;
                     Rectangle {
-                        width: 34px; height: 34px; border-radius: 17px;
+                        width: 36px; height: 36px; border-radius: 18px;
+                        clip: true;
                         background: root.call-mic-enabled ? #1e293b : #dc2626;
-                        border-width: 1px; border-color: root.call-mic-enabled ? #334155 : #ef4444;
+                        border-width: 1.5px;
+                        border-color: !root.call-mic-enabled ? #ef4444
+                            : root.call-mic-level > 0.08 ? #22c55e : #334155;
+                        // Fishbowl ("pecera") live microphone level fill
+                        if root.call-mic-enabled: Rectangle {
+                            x: 0px;
+                            width: parent.width;
+                            height: parent.height * clamp(root.call-mic-level, 0.0, 1.0);
+                            y: parent.height - self.height;
+                            background: @linear-gradient(180deg, #4ade80cc 0%, #16a34acc 100%);
+                            animate height { duration: 75ms; easing: ease-out; }
+                        }
                         Text {
                             text: root.call-mic-enabled ? FontAwesomeIcons.microphone : FontAwesomeIcons.microphone-slash;
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;

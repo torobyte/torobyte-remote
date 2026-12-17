@@ -4931,6 +4931,80 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     ui_->main->show();
     ui_->main->invoke_ab_open_diag_device(UiText(peer), UiText(dname));
   });
+  stream->on_run_session_diag([this, &view](slint::SharedString action_id, slint::SharedString label) {
+    if (!ui_ || !ui_->account_session || !view.session) return;
+    const std::string peer = StripNineDigits(view.session->remote_id_);
+    if (peer.size() != 9) return;
+    const std::string act(action_id);
+    const std::string lbl(label);
+    const bool is_mac = (view.session->remote_platform_ == HostPlatform::MacOS);
+    std::string cmd_type = act;
+    std::string cmd_arg;
+    if (act == "frozen_list") {
+      cmd_type = is_mac ? "bash" : "powershell";
+      cmd_arg = is_mac
+          ? "ps -axo pid,stat,pcpu,pmem,comm | awk 'NR==1{printf \"%-7s %-9s %-6s %s\\n\",\"PID\",\"ESTADO\",\"CPU%\",\"PROGRAMA\"; next} $5 ~ /\\.app\\/Contents\\/MacOS\\// || $2 ~ /[TUZ]/ { n=$5; sub(/^.*\\//,\"\",n); st=($2 ~ /[TUZ]/ || $3+0>=95)?\"CONGELADO\":\"OK\"; printf \"%-7s %-9s %-6s %s\\n\",$1,st,$3,n }' | head -n 16"
+          : "$ps=Get-Process | Where-Object {$_.MainWindowHandle -ne 0} | Sort-Object @{E={$_.Responding}},@{E={$_.WS};Descending=$true} | Select-Object -First 15; $ps | Select-Object Id,ProcessName,@{N='Estado';E={if($_.Responding){'OK'}else{'CONGELADO'}}} | Format-Table -AutoSize";
+    } else if (act == "unfreeze_apps") {
+      cmd_type = is_mac ? "bash" : "powershell";
+      cmd_arg = is_mac
+          ? "HUNG=$(ps -axo pid,stat,comm | awk '$2 ~ /[TU]/ && $3 ~ /\\.app\\/Contents\\/MacOS\\// {print $1 \"|\" $3}'); if [ -z \"$HUNG\" ]; then echo '[OK] Sin apps congeladas.'; else echo \"$HUNG\" | while IFS='|' read -r P C; do kill -9 \"$P\" 2>/dev/null; APP=$(echo \"$C\" | sed 's/\\.app\\/.*/.app/'); [ -d \"$APP\" ] && open \"$APP\"; echo \"[OK] Reiniciado: $(basename \"$C\")\"; done; fi"
+          : "$h=@(Get-Process | Where-Object {$_.MainWindowHandle -ne 0 -and -not $_.Responding}); if($h.Count -eq 0){Write-Output '[OK] Sin programas congelados.'}else{foreach($p in $h){$e='';try{$e=$p.Path}catch{}; Stop-Process -Id $p.Id -Force -EA SilentlyContinue; Start-Sleep -Milliseconds 600; if($e -and (Test-Path $e)){Start-Process $e -EA SilentlyContinue}; Write-Output \"[OK] Reiniciado: $($p.ProcessName)\"}}";
+    } else if (act == "flush_dns") {
+      cmd_type = is_mac ? "bash" : "shell";
+      cmd_arg = is_mac ? "dscacheutil -flushcache && echo '[OK] Caché DNS vaciada.'" : "ipconfig /flushdns";
+    } else if (act == "restart_spooler") {
+      cmd_type = is_mac ? "bash" : "powershell";
+      cmd_arg = is_mac ? "lpstat -p 2>&1" : "Restart-Service -Name Spooler -Force; Write-Output '[OK] Spooler reiniciado.'";
+    } else if (act == "restart_shell") {
+      cmd_type = is_mac ? "bash" : "powershell";
+      cmd_arg = is_mac ? "killall Finder Dock 2>/dev/null; echo '[OK] Finder y Dock reiniciados.'" : "Stop-Process -Name explorer -Force; Start-Process explorer; Write-Output '[OK] Explorador reiniciado.'";
+    }
+    const auto [host, port] = ActiveAccountServer();
+    const std::string token = ui_->account_session->token;
+    auto alive = ui_->account_alive;
+    auto win = view.window;
+    win->set_session_diag_busy(true);
+    win->set_session_diag_title(UiText(lbl));
+    win->set_session_diag_output(UiText("Ejecutando «" + lbl + "» en segundo plano…"));
+    std::thread([alive, win, host, port, token, peer, cmd_type, cmd_arg, lbl] {
+      auto q = account::EnqueueRemoteCommand(host, port, token, peer, cmd_type, cmd_arg);
+      if (!q.ok) {
+        slint::invoke_from_event_loop([alive, win, msg = q.error.message] {
+          if (!alive->load()) return;
+          win->set_session_diag_busy(false);
+          win->set_session_diag_output(UiText(
+              "Error: " + (msg.empty() ? std::string("No se pudo enviar el comando.") : msg)));
+        });
+        return;
+      }
+      const int64_t target_id = q.created_id;
+      for (int attempt = 0; attempt < 45 && alive->load(); ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        auto cmds = account::FetchDeviceCommands(host, port, token, peer);
+        for (const auto& c : cmds) {
+          if ((target_id <= 0 || c.id == target_id) &&
+              (c.status == "completed" || c.status == "failed")) {
+            std::string clean_out = c.output;
+            const auto jpos = clean_out.find("TOROBYTE_MAINT_JSON:");
+            if (jpos != std::string::npos) clean_out = clean_out.substr(0, jpos);
+            if (clean_out.size() > 600) clean_out = clean_out.substr(0, 600) + "…";
+            slint::invoke_from_event_loop([alive, win, clean_out, ok = (c.status == "completed"), lbl] {
+              if (!alive->load()) return;
+              win->set_session_diag_busy(false);
+              win->set_session_diag_output(UiText(clean_out.empty() ? (ok ? "[OK] " + lbl + " completado." : "Error ejecutando comando.") : clean_out));
+            });
+            return;
+          }
+        }
+      }
+      slint::invoke_from_event_loop([alive, win] {
+        if (!alive->load()) return;
+        win->set_session_diag_busy(false);
+        win->set_session_diag_output(UiText("Tiempo de espera agotado."));
+      });
+    }).detach();
+  });
   stream->on_toggle_recording([this, &view] {
     const auto& props = view.session;
     if (!props || !props->recorder_) return;
@@ -6215,7 +6289,13 @@ bool GuiApplication::RequestPersonalPasswordChange(
   std::string request_id;
   {
     std::lock_guard<std::mutex> lock(password_change_mutex_);
-    if (personal_password_pending_) {
+    // Sync the same personal password to Direct IP (LAN) mode so ID & Local IP share credentials
+  if (lan_ && !personal_password.empty() && personal_password.size() >= 6) {
+    try {
+      lan_->SetPassword(personal_password);
+    } catch (...) {}
+  }
+  if (personal_password_pending_) {
       return true;
     }
     request_id =
@@ -8782,6 +8862,7 @@ void GuiApplication::SyncMainWindow() {
       chat_win->set_call_state(host_call_state);
       chat_win->set_call_incoming_video(host_call_incoming_video);
       chat_win->set_call_mic_enabled(host_support_call_.IsMicEnabled());
+      chat_win->set_call_mic_level(host_support_call_.GetMicLevel());
       chat_win->set_call_cam_enabled(host_support_call_.IsCamEnabled());
       chat_win->set_call_bg_mode(static_cast<int>(host_support_call_.GetVideoBgMode()));
       chat_win->set_call_status_text(UiText(host_call_status));
@@ -14599,6 +14680,43 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
   if (password.empty() && thumbnail_) {
     password = thumbnail_->LoadConnectionPassword(
         remote_id, Thumbnail::ConnectionOrigin::Foreground);
+  }
+  // Auto-detect same-LAN subnet: if remote IP shares our /24 and responds on TCP 52888 in <150ms,
+  // connect directly over Local LAN IP (zero cloud relay) using the same personal/saved password!
+  if (LanAvailable() && !found->ip_local.empty() && !password.empty() &&
+      found->ip_local.find(':') == std::string::npos &&
+      found->ip_local.rfind("127.", 0) != 0) {
+    auto subnet24 = [](const std::string& ip) -> std::string {
+      const auto p = ip.rfind('.');
+      return p == std::string::npos ? "" : ip.substr(0, p + 1);
+    };
+    const std::string target_net = subnet24(found->ip_local);
+    bool same_lan = false;
+    if (!target_net.empty()) {
+      for (const auto& iface : lan_->interfaces()) {
+        if (iface.address == found->ip_local) { same_lan = false; break; }
+        if (subnet24(iface.address) == target_net) same_lan = true;
+      }
+    }
+    if (same_lan) {
+      const std::string target_ip = found->ip_local;
+      auto alive = ui_->account_alive;
+      std::thread([this, alive, target_ip, remote_id, password] {
+        const bool lan_reachable = account::ProbeTcpPort(target_ip, 52888, 180);
+        slint::invoke_from_event_loop([this, alive, lan_reachable, target_ip, remote_id, password] {
+          if (!alive->load() || !ui_) return;
+          if (lan_reachable && LanAvailable()) {
+            LOG_INFO("Auto-LAN detected: connecting directly to {}:52888 instead of cloud ID {}",
+                     target_ip, remote_id);
+            ui_->main->set_ab_status_text(UiText("⚡ Red local detectada · Conectando directo por IP " + target_ip + "…"));
+            ConnectLan(target_ip, 52888, password, true, false);
+          } else {
+            ConnectTo(remote_id, password.c_str(), !password.empty());
+          }
+        });
+      }).detach();
+      return;
+    }
   }
   ConnectTo(remote_id, password.c_str(), !password.empty());
 }
