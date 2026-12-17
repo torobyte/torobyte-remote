@@ -12,6 +12,8 @@
 #include <queue>
 
 #include "rd_log.h"
+#include "thumbnail/stb_image.h"
+#include "thumbnail/stb_image_write.h"
 
 namespace crossdesk {
 #ifdef __APPLE__
@@ -22,8 +24,8 @@ namespace {
 
 constexpr int kCallSampleRate = 24000;     // Wideband 24 kHz voice clarity
 constexpr int kAudioFrameSamples = 480;  // 20 ms at 24 kHz -> 246 bytes IMA-ADPCM
-constexpr int kCamOutWidth = 240;        // Crisp 4:3 webcam that always stays under 64 KB WebRTC DC limit
-constexpr int kCamOutHeight = 180;
+constexpr int kCamOutWidth = 480;        // Crisp 4:3 HD webcam (~14-24 KB JPEG, full 24-bit color)
+constexpr int kCamOutHeight = 360;
 
 // IMA-ADPCM tables (16-bit wideband voice at 4:1 compression, crystal clear & zero external deps)
 constexpr int kImaIndexTable[16] = {
@@ -198,62 +200,40 @@ std::vector<uint8_t> Base64Decode(const std::string& input) {
   return out;
 }
 
-// Fast 5-bit quantized QOI-lite codec for tiny webcam frames (~5-12 KB for 192x144).
-std::vector<uint8_t> CompressRgbFrame(const uint8_t* rgb, int width, int height) {
-  const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+static void StbiCallJpgWrite(void* ctx, void* data, int size) {
+  auto* out = static_cast<std::vector<uint8_t>*>(ctx);
+  if (!out || !data || size <= 0) return;
+  const auto* p = static_cast<const uint8_t*>(data);
+  out->insert(out->end(), p, p + size);
+}
+
+// High-quality 24-bit JPEG webcam encoder (~12-26 KB for 480x360, zero banding).
+std::vector<uint8_t> CompressRgbFrame(const uint8_t* rgb, int width, int height,
+                                      int quality = 80) {
   std::vector<uint8_t> out;
-  out.reserve(pixels);
-  std::array<uint32_t, 64> index{};
-  uint8_t pr = 0, pg = 0, pb = 0;
-  size_t run = 0;
-  for (size_t i = 0; i < pixels; ++i) {
-    // 5-bit quantization (0xF8) keeps webcam frames compact (< 38 KB) so DataChannel never drops them.
-    const uint8_t r = static_cast<uint8_t>(rgb[i * 3 + 0] & 0xF8);
-    const uint8_t g = static_cast<uint8_t>(rgb[i * 3 + 1] & 0xF8);
-    const uint8_t b = static_cast<uint8_t>(rgb[i * 3 + 2] & 0xF8);
-    if (r == pr && g == pg && b == pb) {
-      ++run;
-      if (run == 62 || i + 1 == pixels) {
-        out.push_back(static_cast<uint8_t>(0xC0 | (run - 1)));
-        run = 0;
-      }
-      continue;
-    }
-    if (run > 0) {
-      out.push_back(static_cast<uint8_t>(0xC0 | (run - 1)));
-      run = 0;
-    }
-    const uint32_t key = (static_cast<uint32_t>(r) << 16) |
-                         (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
-    const size_t h = (static_cast<size_t>(r) * 3 + static_cast<size_t>(g) * 5 +
-                      static_cast<size_t>(b) * 7) & 63;
-    if (index[h] == key) {
-      out.push_back(static_cast<uint8_t>(h));
-    } else {
-      index[h] = key;
-      const int dr = (static_cast<int>(r) - static_cast<int>(pr)) >> 2;
-      const int dg = (static_cast<int>(g) - static_cast<int>(pg)) >> 2;
-      const int db = (static_cast<int>(b) - static_cast<int>(pb)) >> 2;
-      if (dr >= -2 && dr <= 1 && dg >= -2 && dg <= 1 && db >= -2 && db <= 1) {
-        out.push_back(static_cast<uint8_t>(
-            0x40 | ((dr + 2) << 4) | ((dg + 2) << 2) | (db + 2)));
-      } else {
-        out.push_back(0xFE);
-        out.push_back(r);
-        out.push_back(g);
-        out.push_back(b);
-      }
-    }
-    pr = r;
-    pg = g;
-    pb = b;
-  }
+  out.reserve(24576);
+  stbi_write_jpg_to_func(StbiCallJpgWrite, &out, width, height, 3, rgb, quality);
   return out;
 }
 
 bool DecompressRgbFrame(const std::vector<uint8_t>& in, int width, int height,
                         std::vector<uint8_t>& out_rgb) {
-  if (width <= 0 || height <= 0 || width > 640 || height > 480) return false;
+  if (width <= 0 || height <= 0 || width > 1280 || height > 720) return false;
+  // Auto-detect standard JPEG (magic 0xFF 0xD8) for crisp full-color frames
+  if (in.size() >= 4 && in[0] == 0xFF && in[1] == 0xD8) {
+    int dw = 0, dh = 0, comp = 0;
+    unsigned char* decoded = stbi_load_from_memory(
+        in.data(), static_cast<int>(in.size()), &dw, &dh, &comp, 3);
+    if (!decoded || dw <= 0 || dh <= 0) {
+      if (decoded) stbi_image_free(decoded);
+      return false;
+    }
+    const size_t bytes = static_cast<size_t>(dw) * static_cast<size_t>(dh) * 3;
+    out_rgb.assign(decoded, decoded + bytes);
+    stbi_image_free(decoded);
+    return true;
+  }
+  // Backward-compatible legacy QOI-lite decoder for older clients
   const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
   out_rgb.resize(pixels * 3);
   std::array<uint32_t, 64> index{};
@@ -311,17 +291,34 @@ bool DecompressRgbFrame(const std::vector<uint8_t>& in, int width, int height,
   return px == pixels;
 }
 
+// Smooth bilinear RGB24 downscaler (eliminates jagged aliasing on webcam frames).
 void DownscaleRgb24(const uint8_t* src, int src_w, int src_h, int src_pitch,
                     uint8_t* dst, int dst_w, int dst_h) {
+  if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return;
+  const float x_ratio = static_cast<float>(src_w - 1) / std::max(1, dst_w - 1);
+  const float y_ratio = static_cast<float>(src_h - 1) / std::max(1, dst_h - 1);
   for (int y = 0; y < dst_h; ++y) {
-    const int sy = (y * src_h) / dst_h;
-    const uint8_t* row = src + static_cast<size_t>(sy) * static_cast<size_t>(src_pitch);
+    const float fy = y * y_ratio;
+    const int y0 = std::min(static_cast<int>(fy), src_h - 1);
+    const int y1 = std::min(y0 + 1, src_h - 1);
+    const float wy = fy - static_cast<float>(y0);
+    const uint8_t* row0 = src + static_cast<size_t>(y0) * static_cast<size_t>(src_pitch);
+    const uint8_t* row1 = src + static_cast<size_t>(y1) * static_cast<size_t>(src_pitch);
     uint8_t* drow = dst + static_cast<size_t>(y) * static_cast<size_t>(dst_w) * 3;
     for (int x = 0; x < dst_w; ++x) {
-      const int sx = (x * src_w) / dst_w;
-      drow[x * 3 + 0] = row[sx * 3 + 0];
-      drow[x * 3 + 1] = row[sx * 3 + 1];
-      drow[x * 3 + 2] = row[sx * 3 + 2];
+      const float fx = x * x_ratio;
+      const int x0 = std::min(static_cast<int>(fx), src_w - 1);
+      const int x1 = std::min(x0 + 1, src_w - 1);
+      const float wx = fx - static_cast<float>(x0);
+      const float w00 = (1.0f - wx) * (1.0f - wy);
+      const float w10 = wx * (1.0f - wy);
+      const float w01 = (1.0f - wx) * wy;
+      const float w11 = wx * wy;
+      for (int c = 0; c < 3; ++c) {
+        const float v = row0[x0 * 3 + c] * w00 + row0[x1 * 3 + c] * w10 +
+                        row1[x0 * 3 + c] * w01 + row1[x1 * 3 + c] * w11;
+        drow[x * 3 + c] = static_cast<uint8_t>(std::clamp(v + 0.5f, 0.0f, 255.0f));
+      }
     }
   }
 }
@@ -1059,7 +1056,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
     }
   }
 
-  // 2. Capture & send webcam frame at ~16 fps (400x300) if camera is active.
+  // 2. Capture & send webcam frame at ~20 fps (480x360 HD JPEG) if camera is active.
   //    Rate-limit BEFORE color conversion, downscaling, and background blur so the UI thread never stalls.
   if (camera_ && cam_enabled_.load()) {
     Uint64 ts = 0;
@@ -1067,7 +1064,7 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
     if (raw) {
       const auto now = std::chrono::steady_clock::now();
       const bool due = (last_video_send_.time_since_epoch().count() == 0 ||
-                        now - last_video_send_ >= std::chrono::milliseconds(62));
+                        now - last_video_send_ >= std::chrono::milliseconds(50));
       if (!due) {
         SDL_ReleaseCameraFrame(camera_, raw);
       } else {
@@ -1094,24 +1091,10 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
           if (send_packet) {
             int send_w = kCamOutWidth;
             int send_h = kCamOutHeight;
-            auto compressed = CompressRgbFrame(scaled.data(), send_w, send_h);
+            auto compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 80);
             // Guarantee Base64 JSON packet stays safely under 64 KB WebRTC DataChannel cap.
             if (compressed.size() > 38000) {
-              const int hw = send_w / 2;
-              const int hh = send_h / 2;
-              std::vector<uint8_t> half(static_cast<size_t>(hw) * static_cast<size_t>(hh) * 3);
-              for (int y = 0; y < hh; ++y) {
-                for (int x = 0; x < hw; ++x) {
-                  const size_t src = (static_cast<size_t>(y * 2) * send_w + (x * 2)) * 3;
-                  const size_t dst = (static_cast<size_t>(y) * hw + x) * 3;
-                  half[dst + 0] = scaled[src + 0];
-                  half[dst + 1] = scaled[src + 1];
-                  half[dst + 2] = scaled[src + 2];
-                }
-              }
-              send_w = hw;
-              send_h = hh;
-              compressed = CompressRgbFrame(half.data(), send_w, send_h);
+              compressed = CompressRgbFrame(scaled.data(), send_w, send_h, 62);
             }
             nlohmann::json pkt{
                 {"type", "torobyte_call_video"},
@@ -1148,8 +1131,8 @@ void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_payload) {
     }
   }
   if (pcm.empty()) return;
-  // Tight low-latency jitter buffer: cap queued audio at ~220 ms so voice never drifts out of sync.
-  if (SDL_GetAudioStreamAvailable(playback_stream_) > (kCallSampleRate * 2 * 22) / 100) {
+  // Smooth low-latency jitter buffer: cap queued audio at ~320 ms so voice stays fluid without stutter.
+  if (SDL_GetAudioStreamAvailable(playback_stream_) > (kCallSampleRate * 2 * 32) / 100) {
     SDL_ClearAudioStream(playback_stream_);
   }
   SDL_PutAudioStreamData(playback_stream_, pcm.data(),

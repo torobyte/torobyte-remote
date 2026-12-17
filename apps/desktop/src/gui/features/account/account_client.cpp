@@ -657,17 +657,20 @@ bool PostCallRoomSignal(const std::string& host, int port,
                         const std::string& peer_id,
                         const std::string& kind,
                         const nlohmann::json& payload) {
+  std::string clean_host = CleanServerHost(host);
+  if (clean_host.empty()) clean_host = "remoto.torobyte.com";
+  if (port <= 0 || port > 65535) port = 9099;
   thread_local std::string cached_host;
   thread_local int cached_port = 0;
   thread_local std::unique_ptr<httplib::SSLClient> cached_cli;
-  if (!cached_cli || cached_host != host || cached_port != port) {
-    cached_cli = std::make_unique<httplib::SSLClient>(host, port);
+  if (!cached_cli || cached_host != clean_host || cached_port != port) {
+    cached_cli = std::make_unique<httplib::SSLClient>(clean_host, port);
     cached_cli->enable_server_certificate_verification(false);
     cached_cli->set_connection_timeout(4, 0);
     cached_cli->set_read_timeout(5, 0);
     cached_cli->set_write_timeout(5, 0);
     cached_cli->set_keep_alive(true);
-    cached_host = host;
+    cached_host = clean_host;
     cached_port = port;
   }
   nlohmann::json body = {{"peer_id", peer_id}, {"kind", kind}, {"payload", payload}};
@@ -686,17 +689,20 @@ std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
                                               int64_t since_seq,
                                               int64_t* out_seq) {
   std::vector<CallRoomEvent> out;
+  std::string clean_host = CleanServerHost(host);
+  if (clean_host.empty()) clean_host = "remoto.torobyte.com";
+  if (port <= 0 || port > 65535) port = 9099;
   thread_local std::string cached_host;
   thread_local int cached_port = 0;
   thread_local std::unique_ptr<httplib::SSLClient> cached_cli;
-  if (!cached_cli || cached_host != host || cached_port != port) {
-    cached_cli = std::make_unique<httplib::SSLClient>(host, port);
+  if (!cached_cli || cached_host != clean_host || cached_port != port) {
+    cached_cli = std::make_unique<httplib::SSLClient>(clean_host, port);
     cached_cli->enable_server_certificate_verification(false);
     cached_cli->set_connection_timeout(4, 0);
     cached_cli->set_read_timeout(12, 0);
     cached_cli->set_write_timeout(5, 0);
     cached_cli->set_keep_alive(true);
-    cached_host = host;
+    cached_host = clean_host;
     cached_port = port;
   }
   const std::string path = "/api/account/call/room/" + room_id +
@@ -718,7 +724,7 @@ std::vector<CallRoomEvent> PollCallRoomEvents(const std::string& host, int port,
       if (!ej.is_object()) continue;
       CallRoomEvent ev;
       ev.seq = ej.value("seq", int64_t{0});
-      ev.from_peer = ej.value("from", "");
+      ev.from_peer = ej.value("from_peer", ej.value("from", std::string{}));
       ev.kind = ej.value("kind", "");
       if (ej.contains("payload")) ev.payload = ej["payload"];
       out.push_back(std::move(ev));
@@ -980,6 +986,11 @@ std::vector<RelayChatMessage> LoadLocalChatHistory(
       rec.sender_name = m.value("sender_name", std::string{});
       rec.text = m.value("text", std::string{});
       rec.created_at = m.value("created_at", int64_t{0});
+      if (rec.text.rfind("__TB_CALL__:", 0) == 0 ||
+          rec.text.rfind("__TB_CALL_END__:", 0) == 0) {
+        pruned = true;
+        continue;
+      }
       if (rec.created_at > 0 && rec.created_at < cutoff) {
         pruned = true;
         continue;
@@ -1005,6 +1016,8 @@ void SaveLocalChatHistory(const std::string& cache_path,
   kept.reserve(messages.size());
   for (const auto& m : messages) {
     if (m.text.empty()) continue;
+    if (m.text.rfind("__TB_CALL__:", 0) == 0 ||
+        m.text.rfind("__TB_CALL_END__:", 0) == 0) continue;
     if (m.created_at > 0 && m.created_at < cutoff) continue;
     kept.push_back(m);
   }

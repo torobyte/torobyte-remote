@@ -8218,7 +8218,7 @@ void GuiApplication::SyncMainWindow() {
           host_support_call_.Start(true, with_video);
           {
             std::lock_guard lock(host_call_mutex_);
-            host_call_state_ = 1;
+            host_call_state_ = 2;
             host_call_incoming_video_ = with_video;
             host_call_peer_id_ = peer;
             host_call_status_text_ =
@@ -8244,15 +8244,21 @@ void GuiApplication::SyncMainWindow() {
               for (const auto& ev : evs) {
                 if (ev.from_peer == my_id) continue;
                 if (ev.kind == "accept") {
-                  std::lock_guard lock(host_call_mutex_);
-                  host_call_state_ = 3;
-                  host_call_status_text_ = "En llamada";
+                  {
+                    std::lock_guard lock(host_call_mutex_);
+                    host_call_state_ = 2;
+                    host_call_status_text_ = "En llamada";
+                  }
+                  if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                 } else if (ev.kind == "end") {
                   ui_->standalone_call_active.store(false);
-                  std::lock_guard lock(host_call_mutex_);
-                  host_call_state_ = 0;
-                  host_call_status_text_.clear();
+                  {
+                    std::lock_guard lock(host_call_mutex_);
+                    host_call_state_ = 0;
+                    host_call_status_text_.clear();
+                  }
                   host_call_stop_pending_.store(true);
+                  if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                   return;
                 } else if (ev.kind == "audio") {
                   host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
@@ -8278,7 +8284,7 @@ void GuiApplication::SyncMainWindow() {
             host_support_call_.Start(true, with_video);
             {
               std::lock_guard lock(host_call_mutex_);
-              host_call_state_ = 3;
+              host_call_state_ = 2;
               host_call_status_text_ = "En llamada";
             }
             auto alive = ui_->account_alive;
@@ -8294,10 +8300,13 @@ void GuiApplication::SyncMainWindow() {
                   if (ev.from_peer == my_id) continue;
                   if (ev.kind == "end") {
                     ui_->standalone_call_active.store(false);
-                    std::lock_guard lock(host_call_mutex_);
-                    host_call_state_ = 0;
-                    host_call_status_text_.clear();
+                    {
+                      std::lock_guard lock(host_call_mutex_);
+                      host_call_state_ = 0;
+                      host_call_status_text_.clear();
+                    }
                     host_call_stop_pending_.store(true);
+                    if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                     return;
                   } else if (ev.kind == "audio") {
                     host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
@@ -8494,7 +8503,7 @@ void GuiApplication::SyncMainWindow() {
               auto alive = ui_->account_alive;
               std::thread([this, alive, host, port, room, my_id] {
                 while (alive->load() && ui_ && ui_->standalone_call_active.load()) {
-                  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                  std::this_thread::sleep_for(std::chrono::milliseconds(25));
                   nlohmann::json batch_items = nlohmann::json::array();
                   {
                     std::lock_guard<std::mutex> lk(ui_->standalone_call_send_mu);
@@ -12907,6 +12916,16 @@ void GuiApplication::InitAccountSession() {
               "Impresión", "Zsh / Bash", "bash",
               "echo '=== IMPRESORAS ==='; lpstat -p 2>&1; echo ''; echo '=== COLA ACTIVA ==='; lpstat -o 2>&1 || echo 'Sin trabajos pendientes'",
               0x8b5cf6, 3, false);
+          add("Programas en ejecución / congelados",
+              "Detecta aplicaciones abiertas y congeladas en macOS (estado T/U o CPU bloqueada) para reiniciarlas.",
+              "Sistema", "Zsh / Bash", "bash",
+              "echo '=== PROGRAMAS EN EJECUCION (macOS) ==='; ps -axo pid,stat,pcpu,pmem,comm | awk 'NR==1{printf \"%-7s %-9s %-6s %-6s %s\\n\",\"PID\",\"ESTADO\",\"CPU%\",\"RAM%\",\"PROGRAMA\"; next} $5 ~ /\\.app\\/Contents\\/MacOS\\// || $2 ~ /[TUZ]/ || $3+0 >= 25.0 { n=$5; sub(/^.*\\//,\"\",n); st=($2 ~ /[TUZ]/ || $3+0 >= 95.0)?\"CONGELADO\":\"OK\"; printf \"%-7s %-9s %-6s %-6s %s\\n\",$1,st,$3,$4,n }' | head -n 22",
+              0xf43f5e, 4, false);
+          add("Destrabar programas congelados",
+              "Fuerza el cierre y reinicia automáticamente cualquier aplicación congelada en macOS.",
+              "Sistema", "Zsh / Bash", "bash",
+              "HUNG=$(ps -axo pid,stat,comm | awk '$2 ~ /[TU]/ && $3 ~ /\\.app\\/Contents\\/MacOS\\// {print $1 \"|\" $3}'); if [ -z \"$HUNG\" ]; then echo '[OK] No se detectaron aplicaciones congeladas en macOS.'; else echo \"$HUNG\" | while IFS='|' read -r PID CMD; do NAME=$(basename \"$CMD\"); APP=$(echo \"$CMD\" | sed 's/\\.app\\/.*/.app/'); echo \"[!] Forzando cierre de $NAME (PID $PID)...\"; kill -9 \"$PID\" 2>/dev/null || true; sleep 1; if [ -d \"$APP\" ]; then open \"$APP\" 2>/dev/null && echo \"[OK] $NAME reiniciado correctamente.\"; else echo \"[OK] $NAME cerrado correctamente.\"; fi; done; fi",
+              0xef4444, 6, true);
           add("Top procesos (CPU / RAM)",
               "Muestra los 15 procesos con mayor consumo de CPU y memoria en tiempo real.",
               "Sistema", "Zsh / Bash", "diag_processes", "", 0xec4899, 4, false);
@@ -12966,6 +12985,16 @@ void GuiApplication::InitAccountSession() {
           add("Diagnóstico Red / IPs",
               "Muestra adaptadores de red, IPs, puerta de enlace y servidores DNS.",
               "Red", "CMD", "diag_net", "", 0x0284c7, 2, false);
+          add("Programas en ejecución / congelados",
+              "Detecta aplicaciones en ejecución y marca cuáles están congeladas (sin responder) con su PID y RAM.",
+              "Sistema", "PowerShell", "powershell",
+              "$ps=Get-Process | Where-Object {$_.MainWindowHandle -ne 0 -or $_.WS -gt 80MB} | Sort-Object @{E={$_.Responding}},@{E={$_.WS};Descending=$true} | Select-Object -First 20; $f=@($ps | Where-Object {-not $_.Responding}).Count; Write-Output \"=== PROGRAMAS EN EJECUCION ($($ps.Count) listados | $f congelados) ===\"; $ps | Select-Object @{N='PID';E={$_.Id}},@{N='Programa';E={$_.ProcessName}},@{N='Estado';E={if($_.Responding){'OK'}else{'CONGELADO'}}},@{N='RAM_MB';E={[math]::Round($_.WS/1MB,1)}},@{N='Ventana';E={$_.MainWindowTitle}} | Format-Table -AutoSize",
+              0xf43f5e, 4, false);
+          add("Destrabar programas congelados",
+              "Detecta programas sin responder, fuerza su cierre y los vuelve a abrir automáticamente.",
+              "Sistema", "PowerShell", "powershell",
+              "$hung=@(Get-Process | Where-Object {$_.MainWindowHandle -ne 0 -and -not $_.Responding}); if($hung.Count -eq 0){Write-Output '[OK] No se detectaron programas congelados o sin responder.'}else{foreach($p in $hung){$exe='';try{$exe=$p.Path}catch{}; Write-Output \"[!] Forzando cierre de $($p.ProcessName) (PID $($p.Id))...\"; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 700; if($exe -and (Test-Path $exe)){Start-Process -FilePath $exe -ErrorAction SilentlyContinue; Write-Output \"[OK] $($p.ProcessName) reiniciado correctamente.\"}else{Write-Output \"[OK] $($p.ProcessName) cerrado correctamente.\"}}}",
+              0xef4444, 6, true);
           add("Top procesos (CPU / RAM)",
               "Muestra los 15 procesos con mayor uso de CPU y memoria RAM en tiempo real.",
               "Sistema", "PowerShell", "diag_processes", "", 0xec4899, 4, false);
@@ -13540,7 +13569,7 @@ void GuiApplication::InitAccountSession() {
         host_support_call_.Start(true, true);
         {
           std::lock_guard lock(host_call_mutex_);
-          host_call_state_ = 1;
+          host_call_state_ = 2;
           host_call_incoming_video_ = true;
           host_call_peer_id_ = peer;
           host_call_status_text_ = "Llamando por video…";
@@ -13563,15 +13592,21 @@ void GuiApplication::InitAccountSession() {
             for (const auto& ev : evs) {
               if (ev.from_peer == my_id) continue;
               if (ev.kind == "accept") {
-                std::lock_guard lock(host_call_mutex_);
-                host_call_state_ = 3;
-                host_call_status_text_ = "En llamada";
+                {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_state_ = 2;
+                  host_call_status_text_ = "En llamada";
+                }
+                if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
               } else if (ev.kind == "end") {
                 ui_->standalone_call_active.store(false);
-                std::lock_guard lock(host_call_mutex_);
-                host_call_state_ = 0;
-                host_call_status_text_.clear();
+                {
+                  std::lock_guard lock(host_call_mutex_);
+                  host_call_state_ = 0;
+                  host_call_status_text_.clear();
+                }
                 host_call_stop_pending_.store(true);
+                if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                 return;
               } else if (ev.kind == "audio") {
                 host_support_call_.OnRemoteAudioPacket(ev.payload.value("d", std::string{}));
@@ -13888,6 +13923,8 @@ void GuiApplication::OpenStandaloneChat(const std::string& raw_peer_id,
             host_chat_messages_.clear();
             for (const auto& m : merged) {
               if (m.id > chat_relay_last_id_) chat_relay_last_id_ = m.id;
+              if (m.text.rfind("__TB_CALL__:", 0) == 0 ||
+                  m.text.rfind("__TB_CALL_END__:", 0) == 0) continue;
               const bool from_local = (!my_id.empty() && m.sender_id == my_id);
               const std::string sender_disp =
                   from_local ? (english ? "You" : "Tú")
@@ -14002,7 +14039,7 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
                   ui_->standalone_call_peer_id = peer;
                   {
                     std::lock_guard lock(host_call_mutex_);
-                    host_call_state_ = 2;
+                    host_call_state_ = 1;
                     host_call_incoming_video_ = with_video;
                     host_call_peer_id_ = peer;
                     host_call_status_text_ =
@@ -14010,6 +14047,7 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
                                    : ("Llamada de voz entrante de " + sender_disp);
                   }
                   OpenStandaloneChat(peer, sender_disp);
+                  if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                 }
               }
               continue;
@@ -14044,6 +14082,8 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
               host_chat_peer_name_ = sender_disp;
               host_chat_messages_.clear();
               for (const auto& h : account::LoadLocalChatHistory(cache_path_, peer)) {
+                if (h.text.rfind("__TB_CALL__:", 0) == 0 ||
+                    h.text.rfind("__TB_CALL_END__:", 0) == 0) continue;
                 const bool fl = (h.sender_id == my_id);
                 host_chat_messages_.push_back({
                     fl ? (english ? "You" : "Tú")

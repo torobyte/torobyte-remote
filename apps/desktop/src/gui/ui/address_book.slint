@@ -345,7 +345,9 @@ export component AddressBookPanel inherits Rectangle {
     private property <length> diag-resize-start-w: 1120px;
     private property <length> diag-resize-start-h: 690px;
     private property <bool> diag-copied-flash: false;
+    private property <string> diag-hover-title: "";
     private property <string> diag-hover-desc: "";
+    private property <bool> diag-hover-visible: false;
 
     // Background File Explorer modal state
     in-out property <bool> files-modal-open: false;
@@ -2420,7 +2422,13 @@ export component AddressBookPanel inherits Rectangle {
                                         cat-ta := TouchArea {
                                             mouse-cursor: pointer;
                                             changed has-hover => {
-                                                if self.has-hover { root.diag-hover-desc = "Categoría: " + cat.label; }
+                                                if self.has-hover {
+                                                    root.diag-hover-title = cat.label;
+                                                    root.diag-hover-desc = "Filtrar comandos de la categoría " + cat.label + ".";
+                                                    root.diag-hover-visible = true;
+                                                } else {
+                                                    root.diag-hover-visible = false;
+                                                }
                                             }
                                             clicked => {
                                                 root.diag-cat-index = cidx;
@@ -2465,7 +2473,11 @@ export component AddressBookPanel inherits Rectangle {
                                                     mouse-cursor: pointer;
                                                     changed has-hover => {
                                                         if self.has-hover {
+                                                            root.diag-hover-title = sc.name;
                                                             root.diag-hover-desc = sc.description != "" ? sc.description : sc.command-text;
+                                                            root.diag-hover-visible = true;
+                                                        } else {
+                                                            root.diag-hover-visible = false;
                                                         }
                                                     }
                                                     clicked => {
@@ -2525,25 +2537,6 @@ export component AddressBookPanel inherits Rectangle {
                                                         }
                                                     }
                                                 }
-                                            }
-                                        }
-                                    }
-
-                                    // Compact Hover Info Strip
-                                    Rectangle {
-                                        height: 28px; border-radius: 7px;
-                                        background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
-                                        HorizontalLayout {
-                                            padding-left: 8px; padding-right: 8px; spacing: 6px;
-                                            Text {
-                                                text: FontAwesomeIcons.circle-info;
-                                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px;
-                                                color: #0ea5e9; vertical-alignment: center;
-                                            }
-                                            Text {
-                                                text: root.diag-hover-desc != "" ? root.diag-hover-desc : "Pasa el mouse por un comando para ver su descripción.";
-                                                font-size: 9.5px; color: AbTheme.text-muted;
-                                                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                             }
                                         }
                                     }
@@ -2889,6 +2882,44 @@ export component AddressBookPanel inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Floating Tooltip Popup Overlay (zero layout reflow — never resizes window)
+            if root.diag-hover-visible && root.diag-hover-desc != "" && !root.diag-confirm-open: Rectangle {
+                width: min(390px, parent.width - 36px);
+                height: diag-tip-col.preferred-height + 16px;
+                x: 18px;
+                y: parent.height - self.height - 16px;
+                z: 80;
+                border-radius: 10px;
+                background: AbTheme.surface;
+                border-width: 1px;
+                border-color: #0ea5e9;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000055;
+                diag-tip-col := VerticalLayout {
+                    x: 12px; y: 8px;
+                    width: parent.width - 24px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: FontAwesomeIcons.circle-info;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                            color: #0ea5e9; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.diag-hover-title;
+                            font-size: 11px; font-weight: 700; color: AbTheme.text-primary;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                    }
+                    Text {
+                        text: root.diag-hover-desc;
+                        font-size: 10.5px; color: AbTheme.text-muted;
+                        wrap: word-wrap;
                     }
                 }
             }
