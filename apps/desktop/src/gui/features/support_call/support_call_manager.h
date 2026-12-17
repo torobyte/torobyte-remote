@@ -32,6 +32,8 @@ enum class VideoBgMode : int {
 class SupportCallManager {
  public:
   using SendPacketFn = std::function<void(const std::string& json_payload)>;
+  using SendAudioPcmFn = std::function<void(const int16_t* pcm_48k_mono, size_t samples)>;
+  using SendVideoNv12Fn = std::function<void(const uint8_t* nv12, size_t size, int width, int height)>;
 
   SupportCallManager() = default;
   ~SupportCallManager();
@@ -40,6 +42,8 @@ class SupportCallManager {
   SupportCallManager& operator=(const SupportCallManager&) = delete;
 
   bool Start(bool enable_mic, bool enable_cam);
+  // Native WebRTC mode: 48 kHz mono PCM (Opus 10ms = 480 samples) + 640x480 NV12 (H.264 @ 24fps).
+  bool StartRtc(bool enable_mic, bool enable_cam);
   bool StartCameraPreview();
   void Stop();
 
@@ -60,15 +64,21 @@ class SupportCallManager {
   bool HasCustomBackground() const;
 
   bool IsActive() const { return active_.load(); }
+  bool IsRtcMode() const { return rtc_mode_.load(); }
   bool IsMicEnabled() const { return mic_enabled_.load(); }
   bool IsCamEnabled() const { return cam_enabled_.load(); }
 
   // Polled periodically from the UI tick (~16 ms) while active.
   void Poll(const SendPacketFn& send_packet);
+  // Native WebRTC poll: emits 10ms 48 kHz PCM frames (Opus) + 640x480 NV12 frames (H.264).
+  void PollRtc(const SendAudioPcmFn& send_audio, const SendVideoNv12Fn& send_video);
 
   // Feed an incoming audio or video packet received over the control channel.
   void OnRemoteAudioPacket(const std::string& b64_ulaw);
   void OnRemoteVideoPacket(int width, int height, const std::string& b64_qoi);
+  // Feed decoded native WebRTC 48 kHz mono PCM audio / NV12 video directly from MiniRTC.
+  void OnRemotePcmAudio(const int16_t* pcm, size_t samples);
+  void OnRemoteNv12Video(const uint8_t* nv12, size_t size, int width, int height);
 
   bool CopyLatestLocalFrame(WebcamFrameRgb& out, uint64_t& last_seq) const;
   bool CopyLatestRemoteFrame(WebcamFrameRgb& out, uint64_t& last_seq) const;
@@ -84,9 +94,13 @@ class SupportCallManager {
   void ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, int width, int height);
 
   std::atomic<bool> active_{false};
+  std::atomic<bool> rtc_mode_{false};
   std::atomic<bool> mic_enabled_{true};
   std::atomic<bool> cam_enabled_{false};
   std::atomic<int> bg_mode_{0};
+
+  int audio_sample_rate_ = 24000;
+  std::mutex playback_mutex_;
 
   SDL_AudioStream* capture_stream_ = nullptr;
   SDL_AudioStream* playback_stream_ = nullptr;

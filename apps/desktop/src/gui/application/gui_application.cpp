@@ -1515,12 +1515,129 @@ struct GuiApplication::SlintUi {
   std::atomic<uint64_t> standalone_call_gen{0};
   std::string standalone_call_room;
   std::string standalone_call_peer_id;
+struct StandaloneRtcCall {
+  std::atomic<bool> alive{true};
+  std::atomic<bool> connected{false};
+  std::atomic<bool> end_notified{false};
+  bool is_host = false;
+  std::string local_user_id;
+  std::string join_target;
+  std::string room;
+  std::string my_id;
+  std::string server_host;
+  int server_port = 9099;
+  bool with_video = true;
+  MiniRtcParams rtc_params{};
+  MiniRtcPeerPtr* peer = nullptr;
+  std::mutex peer_mu;
+  SupportCallManager* call_mgr = nullptr;
+  std::function<void()> on_connected;
+  std::function<void()> on_remote_end;
+
+  static void OnSignalStatus(MiniRtcSignalStatus status, const char*, size_t, void* ud) {
+    auto* self = static_cast<StandaloneRtcCall*>(ud);
+    if (!self || !self->alive.load()) return;
+    if (status == MiniRtcSignalStatus::MiniRtcSignalConnected) {
+      if (self->is_host) {
+        const std::string host = self->server_host;
+        const int port = self->server_port;
+        const std::string room = self->room;
+        const std::string my_id = self->my_id;
+        const std::string tid = self->local_user_id;
+        const bool vid = self->with_video;
+        std::thread([host, port, room, my_id, tid, vid] {
+          account::PostCallRoomSignal(host, port, room, my_id, "rtc_ready",
+                                      {{"tid", tid}, {"video", vid}});
+        }).detach();
+      } else {
+        std::lock_guard lk(self->peer_mu);
+        if (self->peer && !self->join_target.empty()) {
+          MiniRtcJoinConnection(self->peer, self->join_target.c_str());
+        }
+      }
+    }
+  }
+
+  static void OnConnectionStatus(MiniRtcConnectionStatus status, const char*, size_t, void* ud) {
+    auto* self = static_cast<StandaloneRtcCall*>(ud);
+    if (!self || !self->alive.load()) return;
+    if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      self->connected.store(true);
+      if (self->on_connected) self->on_connected();
+    } else if (status == MiniRtcConnectionStatus::MiniRtcConnectionClosed ||
+               status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
+               status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected) {
+      if (self->connected.exchange(false) && !self->end_notified.exchange(true)) {
+        if (self->on_remote_end) self->on_remote_end();
+      }
+    }
+  }
+
+  static void OnReceiveAudio(const char* data, size_t size, const char*, size_t,
+                             const char*, size_t, void* ud) {
+    auto* self = static_cast<StandaloneRtcCall*>(ud);
+    if (!self || !self->alive.load() || !self->call_mgr || !data || size < 2) return;
+    self->call_mgr->OnRemotePcmAudio(reinterpret_cast<const int16_t*>(data),
+                                     size / sizeof(int16_t));
+  }
+
+  static void OnReceiveVideo(const MiniRtcVideoFrame* frame, const char*, size_t,
+                             const char*, size_t, void* ud) {
+    auto* self = static_cast<StandaloneRtcCall*>(ud);
+    if (!self || !self->alive.load() || !self->call_mgr || !frame || !frame->data || frame->size == 0)
+      return;
+    self->call_mgr->OnRemoteNv12Video(reinterpret_cast<const uint8_t*>(frame->data),
+                                      frame->size, static_cast<int>(frame->width),
+                                      static_cast<int>(frame->height));
+  }
+
+  static void OnReceiveData(const char* data, size_t size, const char*, size_t,
+                            const char*, size_t, void* ud) {
+    auto* self = static_cast<StandaloneRtcCall*>(ud);
+    if (!self || !self->alive.load() || !data || size == 0) return;
+    std::string msg(data, size);
+    if (msg.find("\"end\"") != std::string::npos && !self->end_notified.exchange(true)) {
+      if (self->on_remote_end) self->on_remote_end();
+    }
+  }
+};
+
+void StopStandaloneRtcCallAsync(std::shared_ptr<StandaloneRtcCall>& slot, bool notify_peer) {
+  auto ctx = std::move(slot);
+  slot.reset();
+  if (!ctx) return;
+  ctx->alive.store(false);
+  if (notify_peer && ctx->connected.load()) {
+    std::lock_guard lk(ctx->peer_mu);
+    if (ctx->peer) {
+      const char* end_json = "{\"action\":\"end\"}";
+      MiniRtcSendReliableDataFrame(ctx->peer, end_json, std::strlen(end_json), "call_ctrl");
+    }
+  }
+  ctx->connected.store(false);
+  std::thread([ctx = std::move(ctx)] {
+    MiniRtcPeerPtr* p = nullptr;
+    {
+      std::lock_guard lk(ctx->peer_mu);
+      p = ctx->peer;
+      ctx->peer = nullptr;
+    }
+    if (p) {
+      if (!ctx->join_target.empty()) {
+        MiniRtcLeaveConnection(p, ctx->join_target.c_str());
+      }
+      MiniRtcDestroyPeer(&p);
+    }
+  }).detach();
+}
+
   std::mutex standalone_call_send_mu;
   std::deque<nlohmann::json> standalone_call_audio_q;
   std::atomic<bool> standalone_call_audio_sender_running{false};
   std::mutex standalone_call_video_mu;
   std::optional<nlohmann::json> standalone_call_latest_video;
   std::atomic<bool> standalone_call_video_sender_running{false};
+  std::shared_ptr<StandaloneRtcCall> standalone_rtc_call;
   std::vector<account::FolderInfo> account_folders;
   std::vector<account::UserInfo> account_technicians;
   std::shared_ptr<slint::VectorModel<ui::AddressBookFolder>> ab_owned_model =
@@ -8209,6 +8326,7 @@ void GuiApplication::SyncMainWindow() {
     if (host_call_stop_pending_.exchange(false) ||
         (host_call_state == 0 && host_support_call_.IsActive()) ||
         (host_call_state != 0 && !has_standalone_call && ConnectedControllers().empty())) {
+      if (ui_) ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
       EndHostSupportCall(false);
       host_call_state = 0;
       host_call_incoming_video = false;
@@ -8249,16 +8367,17 @@ void GuiApplication::SyncMainWindow() {
               return;
             }
           }
-          // Native standalone audio/video call over /api/account/call/room (NO remote desktop, NO browser link!)
+          // Native WebRTC standalone audio/video call (Opus 48kHz + H.264 640x480 over UDP/TURN — NO remote desktop, NO browser!)
           const std::string my_id = StripNineDigits(std::string(client_id_));
           if (my_id.size() != 9) return;
+          ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
           const std::string room = "tbc_" + my_id + "_" + peer + "_" + std::to_string(std::time(nullptr));
           ui_->standalone_call_room = room;
           ui_->standalone_call_peer_id = peer;
           ui_->standalone_call_active.store(true);
           const uint64_t gen = ++ui_->standalone_call_gen;
           ApplySavedCallVideoConfig(host_support_call_);
-          host_support_call_.Start(true, with_video);
+          host_support_call_.StartRtc(true, with_video);
           {
             std::lock_guard lock(host_call_mutex_);
             host_call_state_ = 2;
@@ -8286,11 +8405,84 @@ void GuiApplication::SyncMainWindow() {
               auto evs = account::PollCallRoomEvents(host, port, room, my_id, seq, &seq);
               for (const auto& ev : evs) {
                 if (ev.from_peer == my_id) continue;
-                if (ev.kind == "accept") {
+                if (ev.kind == "rtc_ready") {
+                  const std::string tid = ev.payload.value("tid", std::string{});
+                  if (!tid.empty()) {
+                    slint::invoke_from_event_loop([this, alive, tid, room, my_id, host, port, gen] {
+                      if (!alive->load() || !ui_ || !ui_->standalone_call_active.load() ||
+                          ui_->standalone_call_gen.load() != gen) return;
+                      ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
+                      auto ctx = std::make_shared<SlintUi::StandaloneRtcCall>();
+                      ctx->is_host = false;
+                      ctx->local_user_id = "C-CALL-" + my_id + "-" + std::to_string(std::time(nullptr) % 10000);
+                      ctx->join_target = tid;
+                      ctx->room = room;
+                      ctx->my_id = my_id;
+                      ctx->server_host = host;
+                      ctx->server_port = port;
+                      ctx->call_mgr = &host_support_call_;
+                      ctx->on_connected = [this, alive] {
+                        if (!alive->load()) return;
+                        {
+                          std::lock_guard lock(host_call_mutex_);
+                          host_call_state_ = 2;
+                          host_call_status_text_ = "En llamada (HD)";
+                        }
+                        if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+                      };
+                      ctx->on_remote_end = [this, alive] {
+                        if (!alive->load() || !ui_) return;
+                        ui_->standalone_call_active.store(false);
+                        {
+                          std::lock_guard lock(host_call_mutex_);
+                          host_call_state_ = 0;
+                          host_call_status_text_.clear();
+                        }
+                        host_call_stop_pending_.store(true);
+                        if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+                      };
+                      std::memcpy(&ctx->rtc_params, &params_, sizeof(MiniRtcParams));
+                      ctx->rtc_params.user_id = ctx->local_user_id.c_str();
+                      ctx->rtc_params.native_video_output = false;
+                      ctx->rtc_params.hardware_acceleration = true;
+                      ctx->rtc_params.enable_srtp = true;
+                      ctx->rtc_params.turn_mode = MiniRtcTurnMode::MiniRtcTurnAutoUdpTcp;
+                      ctx->rtc_params.direct_start_bitrate_bps = 2'500'000;
+                      ctx->rtc_params.relay_start_bitrate_bps = 1'500'000;
+                      ctx->rtc_params.disable_receiver_padding_probing = true;
+                      ctx->rtc_params.video_content_type = MiniRtcVideoContentType::RealtimeVideo;
+                      ctx->rtc_params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
+                      ctx->rtc_params.video_frame_rate = 24;
+                      ctx->rtc_params.video_degradation_preference =
+                          MiniRtcVideoDegradationPreference::MaintainFrameRate;
+                      ctx->rtc_params.on_signal_status = SlintUi::StandaloneRtcCall::OnSignalStatus;
+                      ctx->rtc_params.on_signal_message = nullptr;
+                      ctx->rtc_params.on_signal_exchange = nullptr;
+                      ctx->rtc_params.on_connection_status = SlintUi::StandaloneRtcCall::OnConnectionStatus;
+                      ctx->rtc_params.on_net_status_report = nullptr;
+                      ctx->rtc_params.on_receive_audio_buffer = SlintUi::StandaloneRtcCall::OnReceiveAudio;
+                      ctx->rtc_params.on_receive_video_frame = SlintUi::StandaloneRtcCall::OnReceiveVideo;
+                      ctx->rtc_params.on_receive_video_buffer = nullptr;
+                      ctx->rtc_params.on_receive_data_buffer = SlintUi::StandaloneRtcCall::OnReceiveData;
+                      ctx->rtc_params.user_data = ctx.get();
+                      ctx->peer = MiniRtcCreatePeerWithSignalingProxy(
+                          &ctx->rtc_params, dll_log_path_.c_str(), MiniRtcVideoCodec::H264,
+                          config_center_->GetSignalingProxy().c_str());
+                      if (ctx->peer) {
+                        MiniRtcAddVideoStream(ctx->peer, "call_cam");
+                        MiniRtcAddAudioStreamWithContentType(ctx->peer, "call_voice",
+                                                             MiniRtcAudioContentType::Speech);
+                        MiniRtcAddDataStream(ctx->peer, "call_ctrl", true);
+                        ui_->standalone_rtc_call = ctx;
+                        MiniRtcInit(ctx->peer);
+                      }
+                    });
+                  }
+                } else if (ev.kind == "accept") {
                   {
                     std::lock_guard lock(host_call_mutex_);
                     host_call_state_ = 2;
-                    host_call_status_text_ = "En llamada";
+                    host_call_status_text_ = "Conectando audio y video…";
                   }
                   if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
                 } else if (ev.kind == "end") {
@@ -8321,16 +8513,83 @@ void GuiApplication::SyncMainWindow() {
             const std::string room = ui_->standalone_call_room;
             const std::string my_id = StripNineDigits(std::string(client_id_));
             const auto [host, port] = ActiveAccountServer();
+            ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
             ui_->standalone_call_active.store(true);
             const uint64_t gen = ++ui_->standalone_call_gen;
             ApplySavedCallVideoConfig(host_support_call_);
-            host_support_call_.Start(true, with_video);
+            host_support_call_.StartRtc(true, with_video);
             {
               std::lock_guard lock(host_call_mutex_);
               host_call_state_ = 2;
-              host_call_status_text_ = "En llamada";
+              host_call_status_text_ = "Conectando audio y video…";
             }
             auto alive = ui_->account_alive;
+            // Spin up native WebRTC host peer (Opus 48kHz + H.264 640x480 over UDP/TURN)
+            auto ctx = std::make_shared<SlintUi::StandaloneRtcCall>();
+            ctx->is_host = true;
+            const std::string pin = std::to_string(100000 + (std::time(nullptr) * 7919 + std::rand()) % 899999);
+            ctx->local_user_id = "CALLH-" + room + "@" + pin;
+            ctx->room = room;
+            ctx->my_id = my_id;
+            ctx->server_host = host;
+            ctx->server_port = port;
+            ctx->with_video = with_video;
+            ctx->call_mgr = &host_support_call_;
+            ctx->on_connected = [this, alive] {
+              if (!alive->load()) return;
+              {
+                std::lock_guard lock(host_call_mutex_);
+                host_call_state_ = 2;
+                host_call_status_text_ = "En llamada (HD)";
+              }
+              if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+            };
+            ctx->on_remote_end = [this, alive] {
+              if (!alive->load() || !ui_) return;
+              ui_->standalone_call_active.store(false);
+              {
+                std::lock_guard lock(host_call_mutex_);
+                host_call_state_ = 0;
+                host_call_status_text_.clear();
+              }
+              host_call_stop_pending_.store(true);
+              if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+            };
+            std::memcpy(&ctx->rtc_params, &params_, sizeof(MiniRtcParams));
+            ctx->rtc_params.user_id = ctx->local_user_id.c_str();
+            ctx->rtc_params.native_video_output = false;
+            ctx->rtc_params.hardware_acceleration = true;
+            ctx->rtc_params.enable_srtp = true;
+            ctx->rtc_params.turn_mode = MiniRtcTurnMode::MiniRtcTurnAutoUdpTcp;
+            ctx->rtc_params.direct_start_bitrate_bps = 2'500'000;
+            ctx->rtc_params.relay_start_bitrate_bps = 1'500'000;
+            ctx->rtc_params.disable_receiver_padding_probing = true;
+            ctx->rtc_params.video_content_type = MiniRtcVideoContentType::RealtimeVideo;
+            ctx->rtc_params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
+            ctx->rtc_params.video_frame_rate = 24;
+            ctx->rtc_params.video_degradation_preference =
+                MiniRtcVideoDegradationPreference::MaintainFrameRate;
+            ctx->rtc_params.on_signal_status = SlintUi::StandaloneRtcCall::OnSignalStatus;
+            ctx->rtc_params.on_signal_message = nullptr;
+            ctx->rtc_params.on_signal_exchange = nullptr;
+            ctx->rtc_params.on_connection_status = SlintUi::StandaloneRtcCall::OnConnectionStatus;
+            ctx->rtc_params.on_net_status_report = nullptr;
+            ctx->rtc_params.on_receive_audio_buffer = SlintUi::StandaloneRtcCall::OnReceiveAudio;
+            ctx->rtc_params.on_receive_video_frame = SlintUi::StandaloneRtcCall::OnReceiveVideo;
+            ctx->rtc_params.on_receive_video_buffer = nullptr;
+            ctx->rtc_params.on_receive_data_buffer = SlintUi::StandaloneRtcCall::OnReceiveData;
+            ctx->rtc_params.user_data = ctx.get();
+            ctx->peer = MiniRtcCreatePeerWithSignalingProxy(
+                &ctx->rtc_params, dll_log_path_.c_str(), MiniRtcVideoCodec::H264,
+                config_center_->GetSignalingProxy().c_str());
+            if (ctx->peer) {
+              MiniRtcAddVideoStream(ctx->peer, "call_cam");
+              MiniRtcAddAudioStreamWithContentType(ctx->peer, "call_voice",
+                                                   MiniRtcAudioContentType::Speech);
+              MiniRtcAddDataStream(ctx->peer, "call_ctrl", true);
+              ui_->standalone_rtc_call = ctx;
+              MiniRtcInit(ctx->peer);
+            }
             std::thread([host, port, room, my_id, with_video] {
               account::PostCallRoomSignal(host, port, room, my_id, "accept", {{"video", with_video}});
             }).detach();
@@ -8375,6 +8634,7 @@ void GuiApplication::SyncMainWindow() {
             ++ui_->standalone_call_gen;
             ui_->standalone_call_room.clear();
             ui_->standalone_call_peer_id.clear();
+            ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, true);
             host_support_call_.Stop();
             {
               std::lock_guard lock(host_call_mutex_);
@@ -8526,6 +8786,34 @@ void GuiApplication::SyncMainWindow() {
       chat_win->set_call_bg_mode(static_cast<int>(host_support_call_.GetVideoBgMode()));
       chat_win->set_call_status_text(UiText(host_call_status));
       if (host_support_call_.IsActive()) {
+        if (host_support_call_.IsRtcMode()) {
+          auto rtc = ui_->standalone_rtc_call;
+          if (rtc && rtc->connected.load()) {
+            host_support_call_.PollRtc(
+                [rtc](const int16_t* pcm, size_t samples) {
+                  std::lock_guard lk(rtc->peer_mu);
+                  if (!rtc->peer || !rtc->connected.load()) return;
+                  MiniRtcAudioFrame af{};
+                  af.data = reinterpret_cast<const char*>(pcm);
+                  af.size = samples * sizeof(int16_t);
+                  af.captured_timestamp = 0;
+                  MiniRtcSendAudioFrame(rtc->peer, &af, "call_voice");
+                },
+                [rtc](const uint8_t* nv12, size_t size, int w, int h) {
+                  std::lock_guard lk(rtc->peer_mu);
+                  if (!rtc->peer || !rtc->connected.load()) return;
+                  MiniRtcVideoFrame vf{};
+                  vf.data = reinterpret_cast<const char*>(nv12);
+                  vf.size = size;
+                  vf.width = static_cast<uint32_t>(w);
+                  vf.height = static_cast<uint32_t>(h);
+                  MiniRtcSendVideoFrame(rtc->peer, &vf, "call_cam");
+                });
+          } else {
+            // Keep local camera preview smooth while ringing / connecting WebRTC
+            host_support_call_.PollRtc(nullptr, nullptr);
+          }
+        } else {
         host_support_call_.Poll([this](const std::string& payload) {
           if (ui_ && ui_->standalone_call_active.load() && !ui_->standalone_call_room.empty()) {
             auto parsed = nlohmann::json::parse(payload, nullptr, false);
@@ -8617,6 +8905,7 @@ void GuiApplication::SyncMainWindow() {
             SendControllerData(target, payload.data(), payload.size(), control_data_label_.c_str());
           }
         });
+        }
         auto rgb_to_img = [](const WebcamFrameRgb& f) -> slint::Image {
           if (f.width <= 0 || f.height <= 0 ||
               f.rgb.size() < static_cast<size_t>(f.width) * static_cast<size_t>(f.height) * 3) {
@@ -13636,13 +13925,14 @@ void GuiApplication::InitAccountSession() {
       OpenStandaloneChat(peer, dname);
       const std::string my_id = StripNineDigits(std::string(client_id_));
       if (my_id.size() == 9) {
+        ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
         const std::string room = "tbc_" + my_id + "_" + peer + "_" + std::to_string(std::time(nullptr));
         ui_->standalone_call_room = room;
         ui_->standalone_call_peer_id = peer;
         ui_->standalone_call_active.store(true);
         const uint64_t gen = ++ui_->standalone_call_gen;
         ApplySavedCallVideoConfig(host_support_call_);
-        host_support_call_.Start(true, true);
+        host_support_call_.StartRtc(true, true);
         {
           std::lock_guard lock(host_call_mutex_);
           host_call_state_ = 2;
@@ -13667,11 +13957,84 @@ void GuiApplication::InitAccountSession() {
             auto evs = account::PollCallRoomEvents(host, port, room, my_id, seq, &seq);
             for (const auto& ev : evs) {
               if (ev.from_peer == my_id) continue;
-              if (ev.kind == "accept") {
+              if (ev.kind == "rtc_ready") {
+                const std::string tid = ev.payload.value("tid", std::string{});
+                if (!tid.empty()) {
+                  slint::invoke_from_event_loop([this, alive, tid, room, my_id, host, port, gen] {
+                    if (!alive->load() || !ui_ || !ui_->standalone_call_active.load() ||
+                        ui_->standalone_call_gen.load() != gen) return;
+                    ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
+                    auto ctx = std::make_shared<SlintUi::StandaloneRtcCall>();
+                    ctx->is_host = false;
+                    ctx->local_user_id = "C-CALL-" + my_id + "-" + std::to_string(std::time(nullptr) % 10000);
+                    ctx->join_target = tid;
+                    ctx->room = room;
+                    ctx->my_id = my_id;
+                    ctx->server_host = host;
+                    ctx->server_port = port;
+                    ctx->call_mgr = &host_support_call_;
+                    ctx->on_connected = [this, alive] {
+                      if (!alive->load()) return;
+                      {
+                        std::lock_guard lock(host_call_mutex_);
+                        host_call_state_ = 2;
+                        host_call_status_text_ = "En llamada (HD)";
+                      }
+                      if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+                    };
+                    ctx->on_remote_end = [this, alive] {
+                      if (!alive->load() || !ui_) return;
+                      ui_->standalone_call_active.store(false);
+                      {
+                        std::lock_guard lock(host_call_mutex_);
+                        host_call_state_ = 0;
+                        host_call_status_text_.clear();
+                      }
+                      host_call_stop_pending_.store(true);
+                      if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
+                    };
+                    std::memcpy(&ctx->rtc_params, &params_, sizeof(MiniRtcParams));
+                    ctx->rtc_params.user_id = ctx->local_user_id.c_str();
+                    ctx->rtc_params.native_video_output = false;
+                    ctx->rtc_params.hardware_acceleration = true;
+                    ctx->rtc_params.enable_srtp = true;
+                    ctx->rtc_params.turn_mode = MiniRtcTurnMode::MiniRtcTurnAutoUdpTcp;
+                    ctx->rtc_params.direct_start_bitrate_bps = 2'500'000;
+                    ctx->rtc_params.relay_start_bitrate_bps = 1'500'000;
+                    ctx->rtc_params.disable_receiver_padding_probing = true;
+                    ctx->rtc_params.video_content_type = MiniRtcVideoContentType::RealtimeVideo;
+                    ctx->rtc_params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
+                    ctx->rtc_params.video_frame_rate = 24;
+                    ctx->rtc_params.video_degradation_preference =
+                        MiniRtcVideoDegradationPreference::MaintainFrameRate;
+                    ctx->rtc_params.on_signal_status = SlintUi::StandaloneRtcCall::OnSignalStatus;
+                    ctx->rtc_params.on_signal_message = nullptr;
+                    ctx->rtc_params.on_signal_exchange = nullptr;
+                    ctx->rtc_params.on_connection_status = SlintUi::StandaloneRtcCall::OnConnectionStatus;
+                    ctx->rtc_params.on_net_status_report = nullptr;
+                    ctx->rtc_params.on_receive_audio_buffer = SlintUi::StandaloneRtcCall::OnReceiveAudio;
+                    ctx->rtc_params.on_receive_video_frame = SlintUi::StandaloneRtcCall::OnReceiveVideo;
+                    ctx->rtc_params.on_receive_video_buffer = nullptr;
+                    ctx->rtc_params.on_receive_data_buffer = SlintUi::StandaloneRtcCall::OnReceiveData;
+                    ctx->rtc_params.user_data = ctx.get();
+                    ctx->peer = MiniRtcCreatePeerWithSignalingProxy(
+                        &ctx->rtc_params, dll_log_path_.c_str(), MiniRtcVideoCodec::H264,
+                        config_center_->GetSignalingProxy().c_str());
+                    if (ctx->peer) {
+                      MiniRtcAddVideoStream(ctx->peer, "call_cam");
+                      MiniRtcAddAudioStreamWithContentType(ctx->peer, "call_voice",
+                                                           MiniRtcAudioContentType::Speech);
+                      MiniRtcAddDataStream(ctx->peer, "call_ctrl", true);
+                      ui_->standalone_rtc_call = ctx;
+                      MiniRtcInit(ctx->peer);
+                    }
+                  });
+                }
+              } else if (ev.kind == "accept") {
                 {
                   std::lock_guard lock(host_call_mutex_);
                   host_call_state_ = 2;
-                  host_call_status_text_ = "En llamada";
+                  host_call_status_text_ = "Conectando audio y video…";
                 }
                 if (on_urgent_ui_wakeup_) on_urgent_ui_wakeup_();
               } else if (ev.kind == "end") {
@@ -14090,6 +14453,7 @@ void GuiApplication::PollChatRelayIfNeeded(bool force) {
                 ++ui_->standalone_call_gen;
                 ui_->standalone_call_room.clear();
                 ui_->standalone_call_peer_id.clear();
+                ui_->StopStandaloneRtcCallAsync(ui_->standalone_rtc_call, false);
                 {
                   std::lock_guard lock(host_call_mutex_);
                   host_call_state_ = 0;

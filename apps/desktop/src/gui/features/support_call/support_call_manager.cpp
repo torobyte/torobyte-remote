@@ -22,10 +22,70 @@ bool SegmentPersonMaskMac(const uint8_t* rgb24, int width, int height,
 #endif
 namespace {
 
-constexpr int kCallSampleRate = 24000;     // Wideband 24 kHz voice clarity
-constexpr int kAudioFrameSamples = 480;  // 20 ms at 24 kHz -> 246 bytes IMA-ADPCM
-constexpr int kCamOutWidth = 400;        // Crisp 4:3 HD webcam (~9-14 KB JPEG, smooth 15 fps)
+constexpr int kCallSampleRate = 24000;     // Legacy wideband 24 kHz IMA-ADPCM
+constexpr int kRtcSampleRate = 48000;      // Native WebRTC Opus 48 kHz mono (10ms = 480 samples)
+constexpr int kAudioFrameSamples = 480;    // 20 ms @ 24 kHz OR 10 ms @ 48 kHz
+constexpr int kCamOutWidth = 400;          // Legacy DataChannel webcam
 constexpr int kCamOutHeight = 300;
+constexpr int kRtcCamWidth = 640;          // Native WebRTC H.264 HD webcam (640x480 @ 24 fps)
+constexpr int kRtcCamHeight = 480;
+
+// Fast BT.601 RGB24 -> packed NV12 conversion for MiniRTC H.264 encoder.
+void Rgb24ToNv12(const uint8_t* rgb, int w, int h, std::vector<uint8_t>& nv12) {
+  const size_t y_size = static_cast<size_t>(w) * static_cast<size_t>(h);
+  nv12.resize(y_size + y_size / 2);
+  uint8_t* y_plane = nv12.data();
+  uint8_t* uv_plane = nv12.data() + y_size;
+  for (int y = 0; y < h; ++y) {
+    const uint8_t* row = rgb + static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
+    uint8_t* yrow = y_plane + static_cast<size_t>(y) * static_cast<size_t>(w);
+    for (int x = 0; x < w; ++x) {
+      const int r = row[x * 3 + 0];
+      const int g = row[x * 3 + 1];
+      const int b = row[x * 3 + 2];
+      const int yy = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+      yrow[x] = static_cast<uint8_t>(std::clamp(yy, 0, 255));
+    }
+  }
+  for (int y = 0; y < h; y += 2) {
+    const uint8_t* row0 = rgb + static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
+    const uint8_t* row1 = rgb + static_cast<size_t>(y + 1) * static_cast<size_t>(w) * 3;
+    uint8_t* uvrow = uv_plane + static_cast<size_t>(y / 2) * static_cast<size_t>(w);
+    for (int x = 0; x < w; x += 2) {
+      const int r = (row0[x * 3 + 0] + row0[(x + 1) * 3 + 0] + row1[x * 3 + 0] + row1[(x + 1) * 3 + 0]) >> 2;
+      const int g = (row0[x * 3 + 1] + row0[(x + 1) * 3 + 1] + row1[x * 3 + 1] + row1[(x + 1) * 3 + 1]) >> 2;
+      const int b = (row0[x * 3 + 2] + row0[(x + 1) * 3 + 2] + row1[x * 3 + 2] + row1[(x + 1) * 3 + 2]) >> 2;
+      const int u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+      const int v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+      uvrow[x + 0] = static_cast<uint8_t>(std::clamp(u, 0, 255));
+      uvrow[x + 1] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+    }
+  }
+}
+
+// Fast BT.601 packed NV12 -> RGB24 conversion for Slint Image rendering.
+void Nv12ToRgb24(const uint8_t* nv12, int w, int h, std::vector<uint8_t>& rgb) {
+  const size_t y_size = static_cast<size_t>(w) * static_cast<size_t>(h);
+  rgb.resize(y_size * 3);
+  const uint8_t* y_plane = nv12;
+  const uint8_t* uv_plane = nv12 + y_size;
+  for (int y = 0; y < h; ++y) {
+    const uint8_t* yrow = y_plane + static_cast<size_t>(y) * static_cast<size_t>(w);
+    const uint8_t* uvrow = uv_plane + static_cast<size_t>(y / 2) * static_cast<size_t>(w);
+    uint8_t* dst = rgb.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
+    for (int x = 0; x < w; ++x) {
+      const int c = static_cast<int>(yrow[x]) - 16;
+      const int d = static_cast<int>(uvrow[(x & ~1) + 0]) - 128;
+      const int e = static_cast<int>(uvrow[(x & ~1) + 1]) - 128;
+      const int r = (298 * c + 409 * e + 128) >> 8;
+      const int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+      const int b = (298 * c + 516 * d + 128) >> 8;
+      dst[x * 3 + 0] = static_cast<uint8_t>(std::clamp(r, 0, 255));
+      dst[x * 3 + 1] = static_cast<uint8_t>(std::clamp(g, 0, 255));
+      dst[x * 3 + 2] = static_cast<uint8_t>(std::clamp(b, 0, 255));
+    }
+  }
+}
 
 // IMA-ADPCM tables (16-bit wideband voice at 4:1 compression, crystal clear & zero external deps)
 constexpr int kImaIndexTable[16] = {
@@ -582,7 +642,7 @@ bool SupportCallManager::OpenAudio() {
   SDL_AudioSpec spec{};
   spec.format = SDL_AUDIO_S16;
   spec.channels = 1;
-  spec.freq = kCallSampleRate;
+  spec.freq = audio_sample_rate_;
 
   if (!playback_stream_) {
     SDL_AudioDeviceID play_id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
@@ -640,6 +700,7 @@ bool SupportCallManager::OpenAudio() {
 }
 
 void SupportCallManager::CloseAudio() {
+  std::lock_guard plk(playback_mutex_);
   if (capture_stream_) {
     SDL_DestroyAudioStream(capture_stream_);
     capture_stream_ = nullptr;
@@ -722,6 +783,10 @@ bool SupportCallManager::Start(bool enable_mic, bool enable_cam) {
     std::lock_guard lock(frame_mutex_);
     last_error_.clear();
   }
+  if (rtc_mode_.exchange(false) || audio_sample_rate_ != kCallSampleRate) {
+    CloseAudio();
+    audio_sample_rate_ = kCallSampleRate;
+  }
   mic_enabled_.store(enable_mic);
   OpenAudio();
   if (enable_cam) {
@@ -732,7 +797,31 @@ bool SupportCallManager::Start(bool enable_mic, bool enable_cam) {
   }
   active_.store(true);
   last_video_send_ = {};
-  LOG_INFO("SupportCall: started (mic={}, cam={})", mic_enabled_.load(), cam_enabled_.load());
+  LOG_INFO("SupportCall: started legacy (mic={}, cam={})", mic_enabled_.load(), cam_enabled_.load());
+  return true;
+}
+
+bool SupportCallManager::StartRtc(bool enable_mic, bool enable_cam) {
+  {
+    std::lock_guard lock(frame_mutex_);
+    last_error_.clear();
+  }
+  if (!rtc_mode_.exchange(true) || audio_sample_rate_ != kRtcSampleRate) {
+    CloseAudio();
+    audio_sample_rate_ = kRtcSampleRate;
+  }
+  mic_enabled_.store(enable_mic);
+  OpenAudio();
+  if (enable_cam) {
+    cam_enabled_.store(OpenCamera());
+  } else {
+    cam_enabled_.store(false);
+    CloseCamera();
+  }
+  active_.store(true);
+  last_video_send_ = {};
+  LOG_INFO("SupportCall: started native WebRTC 48kHz Opus + 640x480 H.264 (mic={}, cam={})",
+           mic_enabled_.load(), cam_enabled_.load());
   return true;
 }
 
@@ -751,15 +840,17 @@ bool SupportCallManager::StartCameraPreview() {
 }
 
 void SupportCallManager::Stop() {
-  if (!active_.exchange(false)) return;
-  mic_enabled_.store(false);
-  cam_enabled_.store(false);
-  CloseCamera();
-  CloseAudio();
-  std::lock_guard lock(frame_mutex_);
-  local_frame_ = {};
-  remote_frame_ = {};
-  LOG_INFO("SupportCall: stopped");
+  if (active_.exchange(false)) {
+    rtc_mode_.store(false);
+    mic_enabled_.store(false);
+    cam_enabled_.store(false);
+    CloseCamera();
+    CloseAudio();
+    std::lock_guard lock(frame_mutex_);
+    local_frame_ = {};
+    remote_frame_ = {};
+    LOG_INFO("SupportCall: stopped");
+  }
 }
 
 void SupportCallManager::SetMicEnabled(bool enabled) {
@@ -1012,6 +1103,10 @@ void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, i
       std::lock_guard lock(frame_mutex_);
       if (custom_bg_rgb_.size() == pixels * 3) {
         bg_buf = custom_bg_rgb_;
+      } else if (custom_bg_rgb_.size() == static_cast<size_t>(kCamOutWidth) * static_cast<size_t>(kCamOutHeight) * 3) {
+        bg_buf.resize(pixels * 3);
+        DownscaleRgb24(custom_bg_rgb_.data(), kCamOutWidth, kCamOutHeight,
+                       kCamOutWidth * 3, bg_buf.data(), w, h);
       }
     }
     if (bg_buf.size() != pixels * 3) {
@@ -1108,6 +1203,106 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
       }
     }
   }
+}
+
+void SupportCallManager::PollRtc(const SendAudioPcmFn& send_audio,
+                                 const SendVideoNv12Fn& send_video) {
+  if (!active_.load()) return;
+
+  // 1. Drain captured microphone audio in exact 10 ms 48 kHz chunks (480 samples = 960 bytes for Opus).
+  if (capture_stream_) {
+    static thread_local float hp_in = 0.0f, hp_out = 0.0f, gate_gain = 1.0f;
+    std::array<int16_t, kAudioFrameSamples> pcm{};
+    const int chunk_bytes = kAudioFrameSamples * static_cast<int>(sizeof(int16_t));
+    int sent_chunks = 0;
+    while (SDL_GetAudioStreamAvailable(capture_stream_) >= chunk_bytes && sent_chunks < 8) {
+      const int got = SDL_GetAudioStreamData(capture_stream_, pcm.data(), chunk_bytes);
+      if (got < chunk_bytes) break;
+      ++sent_chunks;
+      if (!mic_enabled_.load()) continue;
+      ProcessVoicePcm(pcm.data(), pcm.size(), hp_in, hp_out, gate_gain);
+      if (send_audio) send_audio(pcm.data(), pcm.size());
+    }
+  }
+
+  // 2. Capture & send HD webcam frame at ~24 fps (640x480 NV12 -> MiniRTC H.264 hardware/software RTP).
+  if (camera_ && cam_enabled_.load()) {
+    Uint64 ts = 0;
+    SDL_Surface* raw = SDL_AcquireCameraFrame(camera_, &ts);
+    if (raw) {
+      const auto now = std::chrono::steady_clock::now();
+      const bool due = (last_video_send_.time_since_epoch().count() == 0 ||
+                        now - last_video_send_ >= std::chrono::milliseconds(41));
+      if (!due) {
+        SDL_ReleaseCameraFrame(camera_, raw);
+      } else {
+        last_video_send_ = now;
+        SDL_Surface* rgb = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGB24);
+        SDL_ReleaseCameraFrame(camera_, raw);
+        if (rgb) {
+          std::vector<uint8_t> scaled(static_cast<size_t>(kRtcCamWidth) *
+                                      static_cast<size_t>(kRtcCamHeight) * 3);
+          DownscaleRgb24(static_cast<const uint8_t*>(rgb->pixels), rgb->w, rgb->h,
+                         rgb->pitch, scaled.data(), kRtcCamWidth, kRtcCamHeight);
+          SDL_DestroySurface(rgb);
+
+          ApplyVideoBackgroundEffect(scaled, kRtcCamWidth, kRtcCamHeight);
+
+          {
+            std::lock_guard lock(frame_mutex_);
+            local_frame_.width = kRtcCamWidth;
+            local_frame_.height = kRtcCamHeight;
+            local_frame_.rgb = scaled;
+            ++local_frame_.sequence;
+          }
+
+          if (send_video) {
+            std::vector<uint8_t> nv12;
+            Rgb24ToNv12(scaled.data(), kRtcCamWidth, kRtcCamHeight, nv12);
+            send_video(nv12.data(), nv12.size(), kRtcCamWidth, kRtcCamHeight);
+          }
+        }
+      }
+    }
+  }
+}
+
+void SupportCallManager::OnRemotePcmAudio(const int16_t* pcm, size_t samples) {
+  if (!active_.load() || !pcm || samples == 0) return;
+  std::lock_guard plk(playback_mutex_);
+  if (!playback_stream_) return;
+  // Tight low-latency Meet-style jitter trim: keep <= 240 ms buffered, trim excess gently to ~80 ms.
+  const int max_bytes = (audio_sample_rate_ * 2 * 24) / 100;
+  const int target_bytes = (audio_sample_rate_ * 2 * 8) / 100;
+  const int avail = SDL_GetAudioStreamAvailable(playback_stream_);
+  if (avail > max_bytes) {
+    int to_drop = avail - target_bytes;
+    std::array<uint8_t, 2048> discard{};
+    while (to_drop > 0) {
+      const int n = SDL_GetAudioStreamData(
+          playback_stream_, discard.data(),
+          std::min<int>(to_drop, static_cast<int>(discard.size())));
+      if (n <= 0) break;
+      to_drop -= n;
+    }
+  }
+  SDL_PutAudioStreamData(playback_stream_, pcm,
+                         static_cast<int>(samples * sizeof(int16_t)));
+}
+
+void SupportCallManager::OnRemoteNv12Video(const uint8_t* nv12, size_t size,
+                                           int width, int height) {
+  if (!active_.load() || !nv12 || width <= 0 || height <= 0 ||
+      width > 1920 || height > 1080) return;
+  const size_t expected = (static_cast<size_t>(width) * static_cast<size_t>(height) * 3) / 2;
+  if (size < expected) return;
+  std::vector<uint8_t> rgb;
+  Nv12ToRgb24(nv12, width, height, rgb);
+  std::lock_guard lock(frame_mutex_);
+  remote_frame_.width = width;
+  remote_frame_.height = height;
+  remote_frame_.rgb = std::move(rgb);
+  ++remote_frame_.sequence;
 }
 
 void SupportCallManager::OnRemoteAudioPacket(const std::string& b64_payload) {
