@@ -1536,6 +1536,10 @@ struct GuiApplication::SlintUi {
       std::make_shared<slint::VectorModel<int>>();
   std::shared_ptr<slint::VectorModel<ui::AbScriptRow>> ab_scripts_model =
       std::make_shared<slint::VectorModel<ui::AbScriptRow>>();
+  std::vector<ui::AbScriptRow> ab_all_diag_rows;
+  std::shared_ptr<slint::VectorModel<ui::AbDiagActivityRow>> ab_diag_activities_model =
+      std::make_shared<slint::VectorModel<ui::AbDiagActivityRow>>();
+  std::vector<ui::AbDiagActivityRow> ab_diag_activities;
   std::shared_ptr<slint::VectorModel<ui::AbRemoteFileRow>> ab_files_model =
       std::make_shared<slint::VectorModel<ui::AbRemoteFileRow>>();
   std::string ab_files_device_id;
@@ -12576,7 +12580,49 @@ void GuiApplication::InitAccountSession() {
     ab->set_ab_editable_folder_names(ui_->ab_edit_folder_names);
     ab->set_ab_editable_folder_ids(ui_->ab_edit_folder_ids);
     ab->set_ab_diag_scripts(ui_->ab_scripts_model);
+    ab->set_ab_diag_activities(ui_->ab_diag_activities_model);
     ab->set_ab_files_entries(ui_->ab_files_model);
+
+    auto apply_diag_filter = [this](int cat_idx, const std::string& raw_query) {
+      if (!ui_) return;
+      static const char* kCats[] = {
+          "Mantenimiento", "Sistema", "Red", "Impresión", "Disco", "Seguridad", "Personalizado"};
+      std::string q = raw_query;
+      std::transform(q.begin(), q.end(), q.begin(),
+                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      std::vector<ui::AbScriptRow> filtered;
+      for (const auto& r : ui_->ab_all_diag_rows) {
+        if (!q.empty()) {
+          std::string hay = std::string(r.name) + " " + std::string(r.description) + " " + std::string(r.category);
+          std::transform(hay.begin(), hay.end(), hay.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          if (hay.find(q) == std::string::npos) continue;
+          filtered.push_back(r);
+          continue;
+        }
+        if (cat_idx == 0) {
+          // "Mantenimiento" shows the primary essentials list (matching the executive mockup)
+          filtered.push_back(r);
+        } else if (cat_idx >= 1 && cat_idx < 7) {
+          const std::string want = kCats[cat_idx];
+          const std::string rc = std::string(r.category);
+          if (rc == want || (cat_idx == 5 && (rc == "Salud" || rc == "Agente"))) {
+            filtered.push_back(r);
+          }
+        }
+      }
+      ui_->ab_scripts_model->set_vector(filtered);
+    };
+
+    ab->on_ab_diag_filter_changed([apply_diag_filter](int cat_idx, slint::SharedString query) {
+      apply_diag_filter(cat_idx, std::string(query));
+    });
+
+    ab->on_ab_diag_copy_output([this] {
+      if (!ui_) return;
+      const std::string txt(ui_->main->get_ab_diag_output());
+      if (!txt.empty()) SDL_SetClipboardText(txt.c_str());
+    });
 
     ab->on_ab_login_submitted([this](slint::SharedString username,
                                      slint::SharedString password) {
@@ -12750,7 +12796,7 @@ void GuiApplication::InitAccountSession() {
       }).detach();
     };
 
-    ab->on_ab_open_diag_device([this](slint::SharedString dev_id, slint::SharedString dev_name) {
+    ab->on_ab_open_diag_device([this, apply_diag_filter](slint::SharedString dev_id, slint::SharedString dev_name) {
       if (!ui_ || !ui_->account_session) return;
       const std::string did(dev_id);
       const std::string dname(dev_name);
@@ -12952,6 +12998,8 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_os_name(UiText(os_name));
       ui_->main->set_ab_diag_os_kind(diag_os_kind);
       ui_->main->set_ab_diag_shell_mode(diag_os_kind == 1 ? 0 : 2);
+      ui_->main->set_ab_diag_cat_index(0);
+      ui_->main->set_ab_diag_search_query("");
       ui_->main->set_ab_diag_exec_status(0);
       ui_->main->set_ab_diag_exec_progress(0);
       ui_->main->set_ab_diag_exec_title("");
@@ -12960,14 +13008,15 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_hostname(UiText(hostname));
       ui_->main->set_ab_diag_user_ip(UiText(user_ip));
       ui_->main->set_ab_diag_metrics_text(UiText(metrics));
-      ui_->ab_scripts_model->set_vector(build_native_diag_rows(diag_os_kind));
+      ui_->ab_all_diag_rows = build_native_diag_rows(diag_os_kind);
+      ui_->ab_scripts_model->set_vector(ui_->ab_all_diag_rows);
       ui_->main->set_ab_diag_modal_open(true);
       const auto [host, port] = ActiveAccountServer();
       const std::string token = ui_->account_session->token;
       auto alive = ui_->account_alive;
-      std::thread([this, alive, host, port, token, diag_os_kind, build_native_diag_rows] {
+      std::thread([this, alive, host, port, token, diag_os_kind, build_native_diag_rows, apply_diag_filter] {
         auto scripts = account::FetchSavedScripts(host, port, token);
-        slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts), diag_os_kind, build_native_diag_rows] {
+        slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts), diag_os_kind, build_native_diag_rows, apply_diag_filter] {
           if (!alive->load() || !ui_) return;
           auto rows = build_native_diag_rows(diag_os_kind);
           const slint::Color custom_col = slint::Color::from_rgb_uint8(0x64, 0x74, 0x8b);
@@ -12982,7 +13031,9 @@ void GuiApplication::InitAccountSession() {
                             UiText(s.command_type), UiText(s.command_type), UiText(s.command_text),
                             custom_col, 8, false});
           }
-          ui_->ab_scripts_model->set_vector(rows);
+          ui_->ab_all_diag_rows = std::move(rows);
+          apply_diag_filter(ui_->main->get_ab_diag_cat_index(),
+                            std::string(ui_->main->get_ab_diag_search_query()));
         });
       }).detach();
     });
@@ -12994,9 +13045,27 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_busy(true);
       ui_->main->set_ab_diag_exec_status(1);
       ui_->main->set_ab_diag_exec_progress(35);
-      if (std::string(ui_->main->get_ab_diag_exec_title()).empty()) {
+      std::string exec_title(ui_->main->get_ab_diag_exec_title());
+      if (exec_title.empty()) {
+        exec_title = std::string(cmd_type);
         ui_->main->set_ab_diag_exec_title(cmd_type);
       }
+      // Record live activity entry in "Últimas actividades en el equipo"
+      const std::time_t now_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+      std::tm tmv{};
+#ifdef _WIN32
+      localtime_s(&tmv, &now_t);
+#else
+      localtime_r(&now_t, &tmv);
+#endif
+      char tbuf[32]{};
+      std::snprintf(tbuf, sizeof(tbuf), "Hoy, %02d:%02d", tmv.tm_hour, tmv.tm_min);
+      ui_->ab_diag_activities.insert(
+          ui_->ab_diag_activities.begin(),
+          {UiText(exec_title), UiText("En curso…"), UiText(tbuf), 1});
+      if (ui_->ab_diag_activities.size() > 3) ui_->ab_diag_activities.resize(3);
+      ui_->ab_diag_activities_model->set_vector(ui_->ab_diag_activities);
+
       ui_->main->set_ab_diag_output(UiText("Ejecutando comando en segundo plano en el equipo remoto…"));
       auto alive = ui_->account_alive;
       std::thread([this, alive] {
@@ -13014,6 +13083,11 @@ void GuiApplication::InitAccountSession() {
                              ui_->main->set_ab_diag_busy(false);
                              ui_->main->set_ab_diag_exec_status(ok ? 2 : 3);
                              ui_->main->set_ab_diag_exec_progress(100);
+                             if (!ui_->ab_diag_activities.empty()) {
+                               ui_->ab_diag_activities[0].status_label = UiText(ok ? "Completado" : "Error");
+                               ui_->ab_diag_activities[0].status_kind = ok ? 2 : 3;
+                               ui_->ab_diag_activities_model->set_vector(ui_->ab_diag_activities);
+                             }
                              std::string clean_out = output;
                              const size_t jpos = clean_out.find("TOROBYTE_MAINT_JSON:");
                              if (jpos != std::string::npos) {

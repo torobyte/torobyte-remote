@@ -1,6 +1,6 @@
 import { Slider } from "std-widgets.slint";
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
-import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbRemoteFileRow } from "address_book.slint";
+import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbDiagActivityRow, AbRemoteFileRow } from "address_book.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { TrustedDevicesDialog, TrustedDeviceEntry, TrustStrings } from "trusted_devices.slint";
 import { ControllerEntry, ServerPanel, ServerStrings } from "server_window.slint";
@@ -566,7 +566,10 @@ export component MainWindow inherits Window {
     in property <string> ab-diag-report-startup: "";
     in-out property <string> ab-diag-shell-input: "";
     in-out property <int> ab-diag-shell-mode: 0;
+    in-out property <int> ab-diag-cat-index: 0;
+    in-out property <string> ab-diag-search-query: "";
     in property <[AbScriptRow]> ab-diag-scripts;
+    in property <[AbDiagActivityRow]> ab-diag-activities;
     in-out property <bool> ab-files-modal-open: false;
     in property <string> ab-files-device-id: "";
     in property <string> ab-files-device-name: "";
@@ -653,6 +656,8 @@ export component MainWindow inherits Window {
     callback ab-open-add-device();
     callback ab-open-diag-device(string, string);
     callback ab-run-diag-command(string, string, string);
+    callback ab-diag-filter-changed(int, string);
+    callback ab-diag-copy-output();
     callback ab-open-files-device(string, string);
     callback ab-files-browse(string);
     callback ab-files-shortcut(string);
@@ -2229,7 +2234,10 @@ export component MainWindow inherits Window {
             diag-report-startup: root.ab-diag-report-startup;
             diag-shell-input <=> root.ab-diag-shell-input;
             diag-shell-mode <=> root.ab-diag-shell-mode;
+            diag-cat-index <=> root.ab-diag-cat-index;
+            diag-search-query <=> root.ab-diag-search-query;
             diag-scripts: root.ab-diag-scripts;
+            diag-activities: root.ab-diag-activities;
             files-modal-open <=> root.ab-files-modal-open;
             files-device-id: root.ab-files-device-id;
             files-device-name: root.ab-files-device-name;
@@ -2281,6 +2289,8 @@ export component MainWindow inherits Window {
             unshare-folder-submit(fid, uid) => { root.ab-unshare-folder-submit(fid, uid); }
             open-diag-device(did, name) => { root.ab-open-diag-device(did, name); }
             run-diag-command(did, ctype, carg) => { root.ab-run-diag-command(did, ctype, carg); }
+            diag-filter-changed(cidx, q) => { root.ab-diag-filter-changed(cidx, q); }
+            diag-copy-output => { root.ab-diag-copy-output(); }
             open-files-device(did, name) => { root.ab-open-files-device(did, name); }
             files-browse(p) => { root.ab-files-browse(p); }
             files-shortcut(k) => { root.ab-files-shortcut(k); }
