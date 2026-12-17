@@ -157,6 +157,8 @@ struct UserPreferences {
   int language = 0;
   bool notify_device_status = false;
   bool save_remote_previews = true;
+  bool show_recent_connections = true;
+  bool ip_direct_enabled = false;
   bool deskhub_enabled = false;
   int video_codec = 1;
   bool desktop_realtime_rate_control = false;

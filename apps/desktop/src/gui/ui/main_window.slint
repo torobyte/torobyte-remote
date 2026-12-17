@@ -1192,6 +1192,7 @@ export component MainWindow inherits Window {
     changed autostart-guide-open => { if root.autostart-guide-open { root.dialog-focus-pending = true; } }
     in-out property <bool> daemon-enabled: false;
     in-out property <bool> save-remote-previews: true;
+    in-out property <bool> show-recent-connections: true;
     in-out property <bool> desktop-realtime-rate-control: true;
     in-out property <bool> clipboard-sync-enabled: true;
     in-out property <bool> use-remote-cursor: true;
@@ -1659,13 +1660,11 @@ export component MainWindow inherits Window {
             z: 7;
         }
 
-        // A compact application toolbar keeps global actions outside device cards.
-        // Center the 28px buttons above the cards with 6px of space on each side.
+        // Mode switch (ID / Direct IP) sits cleanly between header and Home cards — zero title overlap.
         connection-mode-switch := ModeSwitch {
-            visible: !root.gallery-mode && root.ip-direct-enabled && !root.id-connections-blocked;
-            x: root.host-only-mode ? 20px : 216px; y: 6px;
-            width: min(self.label-width, (controlled-button.visible ? controlled-button.x : menu-button.x)
-                - self.x - open-gallery-button.width - 16px);
+            visible: !root.gallery-mode && !root.address-book-open && !root.settings-open && root.ip-direct-enabled && !root.id-connections-blocked;
+            x: root.host-only-mode ? 20px : 216px; y: root.host-only-mode ? 6px : 84px;
+            width: min(self.label-width, root.width - self.x - 40px);
             enabled: !root.connection-pending && !root.lan-connecting;
             checked: root.lan-mode;
             left-label: GalleryStrings.texts[67];
@@ -2571,6 +2570,11 @@ export component MainWindow inherits Window {
                                     divider: true;
                                     checked <=> root.save-remote-previews;
                                 }
+                                SettingsToggleRow {
+                                    label: root.is-english ? "Show recent connections on Home" : "Mostrar conexiones recientes en Inicio";
+                                    divider: true;
+                                    checked <=> root.show-recent-connections;
+                                }
                                 SettingsRow {
                                     label: UiStrings.file-save-path;
                                     enabled: !root.settings-session-active;
@@ -3293,7 +3297,7 @@ export component MainWindow inherits Window {
         // Two balanced cards keep identity and connection actions distinct.
         Rectangle {
             visible: root.host-only-mode || (!root.address-book-open && !root.settings-open);
-            x: 20px; y: root.host-only-mode ? 120px : 88px; width: parent.width - 40px; height: 222px;
+            x: 20px; y: root.host-only-mode ? 120px : (connection-mode-switch.visible ? 122px : 88px); width: parent.width - 40px; height: 222px;
             // Button tooltips extend below these cards into the recent section.
             z: 1;
             local-card := Rectangle {
@@ -3395,7 +3399,7 @@ export component MainWindow inherits Window {
                             copy-separator.x - 16px - lan-port-metrics.preferred-width * local-address-field.lan-font-scale);
                         height: parent.height - 4px;
                         embedded: true; text-size: 18px * local-address-field.lan-font-scale;
-                        text-weight: 600; text-color: WorkbenchStyle.text;
+                        text-weight: 600; text-color: white;
                         show-indicator: false;
                         popup-min-width: max(160px, min(root.width - 80px, lan-ip-metrics.preferred-width + 40px));
                         model: root.lan-interface-labels; system-count: 0;
@@ -3425,7 +3429,7 @@ export component MainWindow inherits Window {
                     if root.lan-mode: Text {
                         x: lan-ip-picker.x + lan-ip-picker.width - 4px; width: 6px; height: parent.height;
                         text: ":"; font-size: 18px * local-address-field.lan-font-scale;
-                        font-weight: 600; color: WorkbenchStyle.text;
+                        font-weight: 600; color: white;
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                     lan-port-field := FlatSurface {
@@ -3433,8 +3437,8 @@ export component MainWindow inherits Window {
                         x: lan-ip-picker.x + lan-ip-picker.width + 2px; y: 2px;
                         width: lan-port-metrics.preferred-width * local-address-field.lan-font-scale + 4px;
                         height: parent.height - 4px;
-                        background: lan-port-editor.has-focus ? ControlStyle.input-focused
-                            : lan-port-hover.has-hover ? ControlStyle.hover : transparent;
+                        background: lan-port-editor.has-focus ? #0c2448cc
+                            : lan-port-hover.has-hover ? #ffffff18 : transparent;
                         border-radius: UiRadius.control;
                         outline-color: lan-port-editor.has-focus ? UiSurface.focus : transparent;
                         animate background, outline-color { duration: 120ms; }
@@ -3458,7 +3462,7 @@ export component MainWindow inherits Window {
                                     x: 2px; width: parent.width - 4px; height: parent.height;
                                     text <=> root.lan-local-port;
                                     font-size: 18px * local-address-field.lan-font-scale; font-weight: 600;
-                                    input-type: InputType.number; color: WorkbenchStyle.text;
+                                    input-type: InputType.number; color: white;
                                     enabled: root.lan-mode && !root.lan-password-pending;
                                     accessible-label: GalleryStrings.texts[75];
                                     vertical-alignment: center; horizontal-alignment: left;
@@ -3704,8 +3708,8 @@ export component MainWindow inherits Window {
 
         // Recent connections: previews, presence badges, and separate primary/overflow actions.
         recent-panel := TouchArea {
-            visible: !root.host-only-mode && !root.address-book-open && !root.settings-open;
-            y: 326px;
+            visible: !root.host-only-mode && !root.address-book-open && !root.settings-open && root.show-recent-connections;
+            y: connection-mode-switch.visible ? 358px : 326px;
             height: parent.height - self.y;
             // This observer survives model resets that destroy hovered cards
             // before their has-hover changed handler can dismiss the details.
@@ -5818,6 +5822,7 @@ export component MainWindow inherits Window {
                         SettingsGroup {
                             title: GalleryStrings.texts[122]; rows: 2;
                             SettingsToggleRow { label: UiStrings.save-remote-previews; checked <=> root.save-remote-previews; }
+                            SettingsToggleRow { label: root.is-english ? "Show recent connections on Home" : "Mostrar conexiones recientes en Inicio"; checked <=> root.show-recent-connections; }
                             SettingsRow {
                                 label: UiStrings.file-save-path; enabled: !root.settings-session-active; divider: false;
                                 SettingsButton { x: parent.width - 116px; y: 4px; width: 104px; height: 28px; text: root.file-save-path == "" ? UiStrings.default-desktop : root.file-save-path; enabled: !root.settings-session-active; clicked => { root.browse-save-path(); } }

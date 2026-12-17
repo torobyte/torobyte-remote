@@ -4,6 +4,7 @@
 
 #include "rd_log.h"
 #ifdef _WIN32
+#include <windows.h>
 #include "platform/windows/service/unattended_config.h"
 #include "platform/windows/service/shared_identity.h"
 #endif
@@ -69,6 +70,28 @@ bool GuiRuntime::PrepareUnattendedLan() {
 
 void GuiRuntime::InitializeLan() {
   if (stopping_ || lan_ || !config_center_->IsIpDirectEnabled()) return;
+#ifdef _WIN32
+  // Silently ensure Windows Firewall allows incoming Direct IP TCP port 52888 (once per process).
+  static std::atomic<bool> fw_rule_checked{false};
+  if (!fw_rule_checked.exchange(true)) {
+    std::thread([] {
+      STARTUPINFOA si{};
+      si.cb = sizeof(si);
+      si.dwFlags = STARTF_USESHOWWINDOW;
+      si.wShowWindow = SW_HIDE;
+      PROCESS_INFORMATION pi{};
+      std::string cmd =
+          "cmd.exe /C netsh advfirewall firewall show rule name=\"Torobyte Remote Direct IP\" >nul 2>&1 || "
+          "netsh advfirewall firewall add rule name=\"Torobyte Remote Direct IP\" dir=in action=allow protocol=TCP localport=52888 >nul 2>&1";
+      if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 4000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+      }
+    }).detach();
+  }
+#endif
 #if defined(__linux__) && !defined(__OHOS__)
   if (HeadlessConsole::Instance().active()) return;
 #endif
@@ -96,8 +119,7 @@ void GuiRuntime::InitializeLan() {
     params.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
     params.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
     params.relay_start_bitrate_bps = config_center_->GetRelayStartBitrateBps();
-    params.disable_receiver_padding_probing =
-        config_center_->IsReceiverPaddingProbingDisabled();
+    params.disable_receiver_padding_probing = true;
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
     params.video_content_type = MiniRtcVideoContentType::ScreenContent;
     params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;

@@ -405,6 +405,8 @@ int ConfigCenter::Load(LoadMode mode) {
       ini_->GetBoolValue(section_, "trusted_devices_only", true));
   save_remote_previews_.store(
       ini_->GetBoolValue(section_, "save_remote_previews", true));
+  show_recent_connections_.store(
+      ini_->GetBoolValue(section_, "show_recent_connections", true));
   pause_video_when_minimized_.store(
       ini_->GetBoolValue(section_, "pause_video_when_minimized", true));
   use_remote_cursor_.store(ini_->GetBoolValue(section_, "use_remote_cursor", true));
@@ -584,6 +586,8 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
                     save_remote_previews_.load());
+  ini_->SetBoolValue(section_, "show_recent_connections",
+                    show_recent_connections_.load());
   ini_->SetBoolValue(section_, "pause_video_when_minimized",
                     pause_video_when_minimized_.load());
   ini_->SetBoolValue(section_, "use_remote_cursor", use_remote_cursor_.load());
@@ -1483,6 +1487,18 @@ int ConfigCenter::SetSaveRemotePreviews(bool enabled) {
 
 bool ConfigCenter::IsSaveRemotePreviews() const {
   return save_remote_previews_.load();
+}
+
+int ConfigCenter::SetShowRecentConnections(bool enabled) {
+  if (StoreValues({{"show_recent_connections", enabled ? "true" : "false"}}) != 0) {
+    return -1;
+  }
+  show_recent_connections_.store(enabled);
+  return 0;
+}
+
+bool ConfigCenter::IsShowRecentConnections() const {
+  return show_recent_connections_.load();
 }
 
 int ConfigCenter::SetPauseVideoWhenMinimized(bool enabled) {

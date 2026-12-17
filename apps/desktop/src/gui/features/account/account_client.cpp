@@ -606,6 +606,8 @@ UserPreferences FetchUserPreferences(const std::string& host, int port,
   out.language = std::clamp(p.value("language", 0), 0, 1);
   out.notify_device_status = p.value("notify_device_status", false);
   out.save_remote_previews = p.value("save_remote_previews", true);
+  out.show_recent_connections = p.value("show_recent_connections", true);
+  out.ip_direct_enabled = p.value("ip_direct_enabled", false);
   out.deskhub_enabled = p.value("deskhub_enabled", false);
   out.video_codec = std::clamp(p.value("video_codec", 1), 0, 2);
   out.desktop_realtime_rate_control = p.value("desktop_realtime_rate_control", false);

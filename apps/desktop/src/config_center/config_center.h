@@ -202,6 +202,8 @@ class ConfigCenter {
   bool IsLockOnDisconnect() const;
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
+  bool IsShowRecentConnections() const;
+  int SetShowRecentConnections(bool enabled);
   bool IsPauseVideoWhenMinimized() const;
   bool UseRemoteCursor() const { return use_remote_cursor_.load(); }
   bool IsClipboardSyncEnabled() const { return clipboard_sync_enabled_.load(); }
@@ -257,8 +259,8 @@ class ConfigCenter {
   std::atomic<bool> desktop_realtime_rate_control_{false};
   VIDEO_ENCODE_FORMAT video_encode_format_ = VIDEO_ENCODE_FORMAT::H265;
   TURN_MODE turn_mode_ = TURN_MODE::AUTO_UDP_TCP;
-  static constexpr int kDefaultDirectStartBitrateBps = 8'000'000;
-  static constexpr int kDefaultRelayStartBitrateBps = 5'000'000;
+  static constexpr int kDefaultDirectStartBitrateBps = 12'000'000;
+  static constexpr int kDefaultRelayStartBitrateBps = 8'000'000;
   int direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;
   int relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
   static constexpr bool kDefaultDisableReceiverPaddingProbing = true;
@@ -296,6 +298,7 @@ class ConfigCenter {
   std::atomic<bool> lock_on_disconnect_{false};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
+  std::atomic<bool> show_recent_connections_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
   std::atomic<bool> use_remote_cursor_{true};
   std::atomic<bool> clipboard_sync_enabled_{true};

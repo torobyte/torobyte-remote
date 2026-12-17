@@ -471,8 +471,7 @@ int GuiRuntime::CreateConnectionPeer() {
   params_.turn_mode = static_cast<MiniRtcTurnMode>(config_center_->GetTurnMode());
   params_.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
   params_.relay_start_bitrate_bps = config_center_->GetRelayStartBitrateBps();
-  params_.disable_receiver_padding_probing =
-      config_center_->IsReceiverPaddingProbingDisabled();
+  params_.disable_receiver_padding_probing = true;
   params_.enable_srtp = config_center_->IsEnableSrtp();
   params_.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
   params_.video_content_type = MiniRtcVideoContentType::ScreenContent;

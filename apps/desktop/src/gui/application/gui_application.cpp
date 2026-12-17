@@ -2451,6 +2451,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #endif
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
+  main->set_show_recent_connections(config_center_->IsShowRecentConnections());
   main->set_desktop_realtime_rate_control(config_center_->IsDesktopRealtimeRateControlEnabled());
   main->set_clipboard_sync_enabled(config_center_->IsClipboardSyncEnabled());
   main->set_use_remote_cursor(config_center_->UseRemoteCursor());
@@ -7585,6 +7586,8 @@ void GuiApplication::SyncMainWindow() {
             std::to_string(prefs.language) + "|" +
             std::to_string(prefs.notify_device_status ? 1 : 0) + "|" +
             std::to_string(prefs.save_remote_previews ? 1 : 0) + "|" +
+            std::to_string(prefs.show_recent_connections ? 1 : 0) + "|" +
+            std::to_string(prefs.ip_direct_enabled ? 1 : 0) + "|" +
             std::to_string(prefs.deskhub_enabled ? 1 : 0) + "|" +
             std::to_string(prefs.video_codec) + "|" +
             std::to_string(prefs.desktop_realtime_rate_control ? 1 : 0) + "|" +
@@ -7682,6 +7685,15 @@ void GuiApplication::SyncMainWindow() {
             }
             config_center_->SetNotifyDeviceStatus(prefs.notify_device_status);
             config_center_->SetSaveRemotePreviews(prefs.save_remote_previews);
+            config_center_->SetShowRecentConnections(prefs.show_recent_connections);
+            ui_->main->set_show_recent_connections(prefs.show_recent_connections);
+            if (config_center_->IsIpDirectEnabled() != prefs.ip_direct_enabled &&
+                !config_center_->IsIpDirectOnly()) {
+              SaveNetworkAccess(prefs.ip_direct_enabled, false);
+              for (const auto& w : {ui_->main, ui_->wall})
+                w->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
+              ApplyLanSettings();
+            }
             config_center_->SetDeskHubEnabled(prefs.deskhub_enabled);
             if (prefs.video_codec >= 0 &&
                 prefs.video_codec < static_cast<int>(ConfigCenter::kVideoEncodeFormats.size())) {
@@ -11455,6 +11467,8 @@ bool GuiApplication::SaveSettingsFromUi(bool gallery_window) {
           {"language", config_center_->GetLanguage() == ConfigCenter::LANGUAGE::ENGLISH ? 1 : 0},
           {"notify_device_status", config_center_->IsNotifyDeviceStatus()},
           {"save_remote_previews", config_center_->IsSaveRemotePreviews()},
+          {"show_recent_connections", config_center_->IsShowRecentConnections()},
+          {"ip_direct_enabled", config_center_->IsIpDirectEnabled()},
           {"deskhub_enabled", config_center_->IsDeskHubEnabled()},
           {"video_codec", config_center_->GetVideoEncodeFormatIndex()},
           {"desktop_realtime_rate_control", config_center_->IsDesktopRealtimeRateControlEnabled()},
@@ -11916,6 +11930,8 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   if (config_center_->SetSaveRemotePreviews(main->get_save_remote_previews()) != 0) {
     LOG_ERROR("Failed to save remote preview preference");
   }
+  config_center_->SetShowRecentConnections(main->get_show_recent_connections());
+  ui_->main->set_show_recent_connections(config_center_->IsShowRecentConnections());
   reload_recent_connections_ = true;
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   if (main->get_mute_local_audio_available() &&
@@ -12054,9 +12070,7 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     if (!ui_->main->get_settings_open()) ResetSettingsUi();
     if (!ui_->wall->get_settings_open()) ResetSettingsUi(true);
   }
-  if (!HasActiveSession()) {
-    ApplyLanSettings();
-  }
+  ApplyLanSettings();
   if (changed_history) return;
   if (reconnect && !HasActiveSession()) {
     // Tick recreates the peer after asynchronous cleanup, using the committed
@@ -14663,6 +14677,15 @@ void GuiApplication::RefreshAddressBook() {
             }
             config_center_->SetNotifyDeviceStatus(prefs.notify_device_status);
             config_center_->SetSaveRemotePreviews(prefs.save_remote_previews);
+            config_center_->SetShowRecentConnections(prefs.show_recent_connections);
+            ui_->main->set_show_recent_connections(prefs.show_recent_connections);
+            if (config_center_->IsIpDirectEnabled() != prefs.ip_direct_enabled &&
+                !config_center_->IsIpDirectOnly()) {
+              SaveNetworkAccess(prefs.ip_direct_enabled, false);
+              for (const auto& w : {ui_->main, ui_->wall})
+                w->set_ip_direct_enabled(config_center_->IsIpDirectEnabled());
+              ApplyLanSettings();
+            }
             config_center_->SetDeskHubEnabled(prefs.deskhub_enabled);
             if (prefs.video_codec >= 0 &&
                 prefs.video_codec < static_cast<int>(ConfigCenter::kVideoEncodeFormats.size())) {

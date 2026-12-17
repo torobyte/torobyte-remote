@@ -957,6 +957,16 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->video_settings_supported_ =
             remote_action.i.supports_video_settings;
         if (first_advertisement && props->video_settings_supported_) {
+          // Seed initial session quality from server-managed /admin video policy
+          {
+            std::lock_guard wlk(runtime->host_wallpaper_mutex_);
+            props->video_settings_.quality = std::clamp(runtime->server_video_quality_, 0, 2);
+            props->video_settings_.frame_rate =
+                props->high_frame_rate_supported_
+                    ? std::clamp(runtime->server_video_fps_, 15, 60)
+                    : std::min(60, std::clamp(runtime->server_video_fps_, 15, 60));
+            props->video_settings_.preference = std::clamp(runtime->server_video_degradation_, 0, 2);
+          }
           RemoteAction settings{};
           settings.type = ControlType::video_settings;
           ++props->video_settings_.request_id;
