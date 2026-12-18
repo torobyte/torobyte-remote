@@ -426,6 +426,25 @@ jobs:
       - name: Update xmake repositories
         run: xmake repo -u
 
+      - name: Sync custom app icon from server (optional)
+        shell: bash
+        run: |
+          if curl -fsSL --max-time 8 "https://remoto.torobyte.com/api/account/branding/app-icon.png" -o /tmp/custom_app_icon.png && [ -s /tmp/custom_app_icon.png ]; then
+            echo "Custom app icon downloaded; building macOS crossdesk.icns..."
+            ICONSET="/tmp/custom_app.iconset"
+            rm -rf "$ICONSET" && mkdir -p "$ICONSET"
+            for sz in 16 32 128 256 512; do
+              sips -z "$sz" "$sz" /tmp/custom_app_icon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+              sz2=$((sz * 2))
+              sips -z "$sz2" "$sz2" /tmp/custom_app_icon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+            done
+            if iconutil -c icns "$ICONSET" -o apps/desktop/resources/macos/crossdesk.icns; then
+              echo "Replaced apps/desktop/resources/macos/crossdesk.icns with custom server icon."
+            fi
+          else
+            echo "No custom app icon configured on server; keeping default macOS icon."
+          fi
+
       - name: Build Torobyte Remote
         run: |
           xmake f -p macosx -a ${{ matrix.binary_arch }} --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
@@ -621,6 +640,19 @@ jobs:
           echo "CUDA_PATH=$cudaPath" >> $env:GITHUB_ENV
           Write-Host "Resolved CUDA_PATH = $cudaPath"
           Pop-Location
+
+      - name: Sync custom app icon from server (optional)
+        shell: pwsh
+        run: |
+          try {
+            $tmpPng = Join-Path $env:TEMP "custom_app_icon.png"
+            Invoke-WebRequest -Uri "https://remoto.torobyte.com/api/account/branding/app-icon.png" -OutFile $tmpPng -TimeoutSec 8 -UseBasicParsing
+            if ((Test-Path $tmpPng) -and ((Get-Item $tmpPng).Length -gt 64)) {
+              python -c "import struct, pathlib; png = pathlib.Path(r'$tmpPng').read_bytes(); assert png[:4] == b'\x89PNG'; w, h = struct.unpack('>II', png[16:24]); hdr = struct.pack('<HHHBBBBHHII', 0, 1, 1, 0 if w >= 256 else w, 0 if h >= 256 else h, 0, 0, 1, 32, len(png), 22); pathlib.Path('apps/desktop/resources/windows/crossdesk.ico').write_bytes(hdr + png); print('Replaced apps/desktop/resources/windows/crossdesk.ico with custom server icon.')"
+            }
+          } catch {
+            Write-Host "No custom app icon configured on server; keeping default Windows icon."
+          }
 
       - name: Build and package Windows installer (.exe)
         shell: pwsh

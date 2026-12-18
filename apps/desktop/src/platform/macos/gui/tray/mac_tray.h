@@ -20,6 +20,9 @@ struct MacTrayImpl;
 // Activates the app and focuses the restored Slint window's current NSView.
 void MacActivateWindow(void* appkit_view);
 
+// Applies a custom PNG icon from server branding to the running Dock icon and .app bundle.
+void ApplyMacCustomAppIcon(const std::string& png_path);
+
 // Shows a sleek branded floating glassmorphism notification toast in the top-right corner.
 void ShowMacBrandedNotification(const std::string& title,
                                 const std::string& device_name,

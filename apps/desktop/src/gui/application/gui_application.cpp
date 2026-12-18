@@ -1220,6 +1220,7 @@ struct GuiApplication::StreamView {
   std::chrono::steady_clock::time_point session_connected_since{};
   std::chrono::steady_clock::time_point guest_connected_since{};
   bool guest_limit_triggered = false;
+  bool win_auto_unlock_dispatched = false;
   WindowDragState drag;
   RelativeMouseMotion game_motion;
   enum class SensitivityCapture { Ready, Active, Unavailable, Handoff, HandoffInside, WarpedEdge };
@@ -4930,6 +4931,60 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     ui_->main->set_address_book_open(true);
     ui_->main->show();
     ui_->main->invoke_ab_open_diag_device(UiText(peer), UiText(dname));
+  });
+  stream->on_submit_saved_win_logon([this, &view] {
+    if (!ui_ || !view.session) return;
+    const std::string rid = view.session->remote_id_;
+    const std::string peer9 = StripNineDigits(rid);
+    const std::string lan_ip = rid.find(':') != std::string::npos ? rid.substr(0, rid.find(':')) : rid;
+    for (const auto& f : ui_->account_folders) {
+      for (const auto& d : f.devices) {
+        if ((!peer9.empty() && peer9.size() == 9 && StripNineDigits(d.device_id) == peer9) ||
+            (!d.ip_local.empty() && d.ip_local == lan_ip)) {
+          if (!d.win_password.empty()) {
+            view.window->invoke_submit_win_logon(UiText(d.win_username), UiText(d.win_password));
+          }
+          return;
+        }
+      }
+    }
+  });
+  stream->on_open_session_diagnostics([this, &view] {
+    if (!ui_ || !view.session) return;
+    const std::string rid = view.session->remote_id_;
+    std::string peer = StripNineDigits(rid);
+    std::string dname = SessionDisplayName(rid);
+    if (peer.size() != 9) {
+      const std::string lan_ip = rid.find(':') != std::string::npos ? rid.substr(0, rid.find(':')) : rid;
+      for (const auto& f : ui_->account_folders) {
+        for (const auto& d : f.devices) {
+          if (!d.ip_local.empty() && d.ip_local == lan_ip) {
+            peer = StripNineDigits(d.device_id);
+            if (!d.name.empty()) dname = d.name;
+            break;
+          }
+        }
+        if (peer.size() == 9) break;
+      }
+    }
+    if (peer.size() != 9) return;
+    ui_->main->invoke_ab_open_diag_device(UiText(peer), UiText(dname));
+    // Keep the main-window modal hidden so Diagnostics renders cleanly over the remote session.
+    ui_->main->set_ab_diag_modal_open(false);
+  });
+  stream->on_run_diag_command([this](slint::SharedString dev_id,
+                                     slint::SharedString cmd_type,
+                                     slint::SharedString cmd_arg) {
+    if (!ui_) return;
+    ui_->main->invoke_ab_run_diag_command(dev_id, cmd_type, cmd_arg);
+  });
+  stream->on_diag_copy_output([this] {
+    if (!ui_) return;
+    ui_->main->invoke_ab_diag_copy_output();
+  });
+  stream->on_diag_filter_changed([this](int cat_idx, slint::SharedString query) {
+    if (!ui_) return;
+    ui_->main->invoke_ab_diag_filter_changed(cat_idx, query);
   });
   stream->on_run_session_diag([this, &view](slint::SharedString action_id, slint::SharedString label) {
     if (!ui_ || !ui_->account_session || !view.session) return;
@@ -10651,7 +10706,68 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_session_duration_text(UiText(tbuf));
   } else {
     view.session_connected_since = {};
+    view.win_auto_unlock_dispatched = false;
     stream->set_session_duration_text("");
+  }
+  stream->set_is_lan_connection(props->lan_session_ != nullptr);
+  if (ui_) {
+    const account::DeviceInfo* matched_dev = nullptr;
+    const std::string rid = props->remote_id_;
+    const std::string peer9 = StripNineDigits(rid);
+    const std::string lan_ip = rid.find(':') != std::string::npos ? rid.substr(0, rid.find(':')) : rid;
+    for (const auto& f : ui_->account_folders) {
+      for (const auto& d : f.devices) {
+        if ((!peer9.empty() && peer9.size() == 9 && StripNineDigits(d.device_id) == peer9) ||
+            (!d.ip_local.empty() && d.ip_local == lan_ip)) {
+          matched_dev = &d;
+          break;
+        }
+      }
+      if (matched_dev) break;
+    }
+    stream->set_has_saved_win_creds(matched_dev && !matched_dev->win_password.empty());
+    stream->set_saved_win_user(UiText(matched_dev ? matched_dev->win_username : ""));
+    if (matched_dev && matched_dev->win_auto_unlock && !matched_dev->win_password.empty() &&
+        !view.win_auto_unlock_dispatched &&
+        status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
+      const auto ustate = GetRemoteUnlockState(*props);
+      if (ustate == RemoteUnlockState::lock_screen ||
+          ustate == RemoteUnlockState::credential_ui ||
+          ustate == RemoteUnlockState::secure_desktop) {
+        view.win_auto_unlock_dispatched = true;
+        stream->invoke_submit_win_logon(UiText(matched_dev->win_username),
+                                        UiText(matched_dev->win_password));
+      }
+    }
+    if (stream->get_diag_menu_open()) {
+      auto& m = ui_->main;
+      stream->set_diag_device_id(m->get_ab_diag_device_id());
+      stream->set_diag_device_name(m->get_ab_diag_device_name());
+      stream->set_diag_metrics_text(m->get_ab_diag_metrics_text());
+      stream->set_diag_cpu_pct(m->get_ab_diag_cpu_pct());
+      stream->set_diag_ram_pct(m->get_ab_diag_ram_pct());
+      stream->set_diag_ram_detail(m->get_ab_diag_ram_detail());
+      stream->set_diag_disk_pct(m->get_ab_diag_disk_pct());
+      stream->set_diag_disk_detail(m->get_ab_diag_disk_detail());
+      stream->set_diag_os_name(m->get_ab_diag_os_name());
+      stream->set_diag_os_kind(m->get_ab_diag_os_kind());
+      stream->set_diag_app_version(m->get_ab_diag_app_version());
+      stream->set_diag_hostname(m->get_ab_diag_hostname());
+      stream->set_diag_user_ip(m->get_ab_diag_user_ip());
+      stream->set_diag_busy(m->get_ab_diag_busy());
+      stream->set_diag_output(m->get_ab_diag_output());
+      stream->set_diag_exec_title(m->get_ab_diag_exec_title());
+      stream->set_diag_exec_status(m->get_ab_diag_exec_status());
+      stream->set_diag_exec_progress(m->get_ab_diag_exec_progress());
+      stream->set_diag_report_open(m->get_ab_diag_report_open());
+      stream->set_diag_report_freed(m->get_ab_diag_report_freed());
+      stream->set_diag_report_free_disk(m->get_ab_diag_report_free_disk());
+      stream->set_diag_report_tasks(m->get_ab_diag_report_tasks());
+      stream->set_diag_report_steps(m->get_ab_diag_report_steps());
+      stream->set_diag_report_startup(m->get_ab_diag_report_startup());
+      stream->set_diag_scripts(m->get_ab_diag_scripts());
+      stream->set_diag_activities(m->get_ab_diag_activities());
+    }
   }
   // Logged-in technicians ALWAYS get unlimited remote sessions (even if the remote peer is unlinked).
   // Unauthenticated guests are limited to the server-configured duration (default 60s; 0 = unlimited).
@@ -12764,6 +12880,17 @@ void GuiApplication::RefreshPublicBranding(bool force) {
     } else {
       ui_->main->set_brand_has_custom_logo(false);
     }
+    if (!b.local_app_icon_path.empty()) {
+#if defined(__APPLE__)
+      ApplyMacCustomAppIcon(b.local_app_icon_path);
+#elif defined(_WIN32)
+      HWND main_hwnd = nullptr;
+      if (ui_ && ui_->main) {
+        main_hwnd = NativeWindowHandle(ui_->main->window());
+      }
+      ApplyWindowsCustomAppIcon(main_hwnd, b.local_app_icon_path);
+#endif
+    }
     ui_->main->set_brand_show_mascot(b.show_mascot);
     if (b.show_mascot && !b.local_mascot_sprite_path.empty() && b.mascot_sprite_frames > 1) {
       std::error_code ec;
@@ -14191,6 +14318,10 @@ void GuiApplication::InitAccountSession() {
       w->set_ab_device_modal_password("");
       w->set_ab_device_modal_has_existing_password(false);
       w->set_ab_device_modal_notes("");
+      w->set_ab_device_modal_win_user("");
+      w->set_ab_device_modal_win_pass("");
+      w->set_ab_device_modal_has_existing_win_pass(false);
+      w->set_ab_device_modal_win_auto(false);
       w->set_ab_device_modal_open(true);
     });
 
@@ -14224,6 +14355,10 @@ void GuiApplication::InitAccountSession() {
       w->set_ab_device_modal_password("");
       w->set_ab_device_modal_has_existing_password(found->has_password);
       w->set_ab_device_modal_notes(UiText(found->notes));
+      w->set_ab_device_modal_win_user(UiText(found->win_username));
+      w->set_ab_device_modal_win_pass("");
+      w->set_ab_device_modal_has_existing_win_pass(found->has_win_password);
+      w->set_ab_device_modal_win_auto(found->win_auto_unlock);
       w->set_ab_device_modal_open(true);
     });
 
@@ -14268,18 +14403,29 @@ void GuiApplication::InitAccountSession() {
       const bool keep_pw =
           row_id > 0 && pw_str.empty() &&
           ui_->main->get_ab_device_modal_has_existing_password();
+      const std::string win_user_str(ui_->main->get_ab_device_modal_win_user());
+      const std::string win_pass_str(ui_->main->get_ab_device_modal_win_pass());
+      const bool keep_win_pw =
+          row_id > 0 && win_pass_str.empty() &&
+          ui_->main->get_ab_device_modal_has_existing_win_pass();
+      const bool win_auto_unlock = ui_->main->get_ab_device_modal_win_auto();
       auto alive = ui_->account_alive;
       ui_->main->set_ab_busy(true);
       ui_->main->set_ab_error_text("");
       std::thread([this, alive, host, port, token, row_id, folder_id, name_str,
-                   dev_id_str, pw_str, keep_pw, notes_str] {
+                   dev_id_str, pw_str, keep_pw, notes_str, win_user_str,
+                   win_pass_str, keep_win_pw, win_auto_unlock] {
         auto res = row_id == 0
                        ? account::CreateDevice(host, port, token, folder_id,
                                                name_str, dev_id_str, pw_str,
-                                               notes_str)
+                                               notes_str, win_user_str,
+                                               win_pass_str, win_auto_unlock)
                        : account::UpdateDevice(host, port, token, row_id,
                                                folder_id, name_str, dev_id_str,
-                                               pw_str, keep_pw, notes_str);
+                                               pw_str, keep_pw, notes_str,
+                                               win_user_str, win_pass_str,
+                                               keep_win_pw, win_auto_unlock,
+                                               true);
         slint::invoke_from_event_loop(
             [this, alive, res = std::move(res)]() mutable {
               if (!alive->load() || !ui_) return;

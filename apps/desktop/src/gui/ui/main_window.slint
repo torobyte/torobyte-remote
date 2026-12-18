@@ -588,6 +588,10 @@ export component MainWindow inherits Window {
     in-out property <string> ab-device-modal-password: "";
     in-out property <bool> ab-device-modal-has-existing-password: false;
     in-out property <string> ab-device-modal-notes: "";
+    in-out property <string> ab-device-modal-win-user: "";
+    in-out property <string> ab-device-modal-win-pass: "";
+    in-out property <bool> ab-device-modal-has-existing-win-pass: false;
+    in-out property <bool> ab-device-modal-win-auto: false;
     in-out property <bool> ab-share-modal-open: false;
     in property <int> ab-share-folder-id: 0;
     in property <string> ab-share-folder-name: "";
@@ -2284,6 +2288,10 @@ export component MainWindow inherits Window {
             device-modal-password <=> root.ab-device-modal-password;
             device-modal-has-existing-password <=> root.ab-device-modal-has-existing-password;
             device-modal-notes <=> root.ab-device-modal-notes;
+            device-modal-win-user <=> root.ab-device-modal-win-user;
+            device-modal-win-pass <=> root.ab-device-modal-win-pass;
+            device-modal-has-existing-win-pass <=> root.ab-device-modal-has-existing-win-pass;
+            device-modal-win-auto <=> root.ab-device-modal-win-auto;
             share-modal-open <=> root.ab-share-modal-open;
             share-folder-id: root.ab-share-folder-id;
             share-folder-name: root.ab-share-folder-name;

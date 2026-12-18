@@ -317,6 +317,7 @@ std::optional<PublicBranding> FetchPublicBranding(const std::string& host,
   b.primary_color = parsed.value("primary_color", std::string("#0284c7"));
   b.accent_color = parsed.value("accent_color", std::string("#0b224b"));
   b.logo_url = parsed.value("logo_url", std::string{});
+  b.app_icon_url = parsed.value("app_icon_url", std::string{});
   b.mascot_url = parsed.value("mascot_url", std::string{});
   b.show_mascot = parsed.value("show_mascot", true);
   b.mascot_sprite_url = parsed.value("mascot_sprite_url", std::string{});
@@ -352,6 +353,7 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   b.primary_color = j.value("primary_color", std::string("#0284c7"));
   b.accent_color = j.value("accent_color", std::string("#0b224b"));
   b.local_logo_path = j.value("local_logo_path", std::string{});
+  b.local_app_icon_path = j.value("local_app_icon_path", std::string{});
   b.local_mascot_path = j.value("local_mascot_path", std::string{});
   b.local_mascot_sprite_path = j.value("local_mascot_sprite_path", std::string{});
   b.mascot_sprite_frames = std::clamp(j.value("mascot_sprite_frames", 0), 0, 240);
@@ -372,6 +374,9 @@ std::optional<PublicBranding> LoadCachedBranding(const std::string& cache_dir) {
   if (!b.local_logo_path.empty() && !std::filesystem::exists(b.local_logo_path, ec)) {
     b.local_logo_path.clear();
   }
+  if (!b.local_app_icon_path.empty() && !std::filesystem::exists(b.local_app_icon_path, ec)) {
+    b.local_app_icon_path.clear();
+  }
   if (!b.local_mascot_path.empty() && !std::filesystem::exists(b.local_mascot_path, ec)) {
     b.local_mascot_path.clear();
   }
@@ -391,6 +396,11 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
   } else {
     b->local_logo_path.clear();
   }
+  if (b->app_icon_url.rfind("data:image/", 0) == 0) {
+    b->local_app_icon_path = DecodeDataUriToFile(b->app_icon_url, bdir, "brand_app_icon");
+  } else {
+    b->local_app_icon_path.clear();
+  }
   if (b->mascot_url.rfind("data:image/", 0) == 0) {
     b->local_mascot_path = DecodeDataUriToFile(b->mascot_url, bdir, "brand_mascot");
   } else {
@@ -407,6 +417,7 @@ void SaveCachedBranding(const std::string& cache_dir, PublicBranding* b) {
       {"primary_color", b->primary_color},
       {"accent_color", b->accent_color},
       {"local_logo_path", b->local_logo_path},
+      {"local_app_icon_path", b->local_app_icon_path},
       {"local_mascot_path", b->local_mascot_path},
       {"local_mascot_sprite_path", b->local_mascot_sprite_path},
       {"mascot_sprite_frames", b->mascot_sprite_frames},
@@ -481,6 +492,10 @@ AddressBookResponse FetchAddressBook(const std::string& host, int port,
           d.device_id = dj.value("device_id", "");
           d.password = dj.value("password", "");
           d.has_password = dj.value("has_password", !d.password.empty());
+          d.win_username = dj.value("win_username", "");
+          d.win_password = dj.value("win_password", "");
+          d.has_win_password = dj.value("has_win_password", !d.win_password.empty());
+          d.win_auto_unlock = dj.value("win_auto_unlock", false);
           d.notes = dj.value("notes", "");
           d.is_favorite = dj.value("is_favorite", false);
           d.online = dj.value("online", false);
@@ -768,13 +783,19 @@ MutationResponse CreateDevice(const std::string& host, int port,
                               const std::string& name,
                               const std::string& device_id,
                               const std::string& password,
-                              const std::string& notes) {
+                              const std::string& notes,
+                              const std::string& win_username,
+                              const std::string& win_password,
+                              bool win_auto_unlock) {
   return DoPostMutation(host, port, token, "/api/account/devices",
                         {{"folder_id", folder_id},
                          {"name", name},
                          {"device_id", device_id},
                          {"password", password},
-                         {"notes", notes}});
+                         {"notes", notes},
+                         {"win_username", win_username},
+                         {"win_password", win_password},
+                         {"win_auto_unlock", win_auto_unlock}});
 }
 
 MutationResponse UpdateDevice(const std::string& host, int port,
@@ -782,16 +803,30 @@ MutationResponse UpdateDevice(const std::string& host, int port,
                               int64_t folder_id, const std::string& name,
                               const std::string& device_id,
                               const std::string& password, bool keep_password,
-                              const std::string& notes) {
+                              const std::string& notes,
+                              const std::string& win_username,
+                              const std::string& win_password,
+                              bool keep_win_password,
+                              bool win_auto_unlock,
+                              bool send_win_fields) {
+  nlohmann::json payload = {
+      {"folder_id", folder_id},
+      {"name", name},
+      {"device_id", device_id},
+      {"password", password},
+      {"keep_password", keep_password},
+      {"notes", notes},
+  };
+  if (send_win_fields) {
+    payload["win_username"] = win_username;
+    payload["win_password"] = win_password;
+    payload["keep_win_password"] = keep_win_password;
+    payload["win_auto_unlock"] = win_auto_unlock;
+  }
   return DoPostMutation(
       host, port, token,
       "/api/account/devices/" + std::to_string(device_row_id) + "/update",
-      {{"folder_id", folder_id},
-       {"name", name},
-       {"device_id", device_id},
-       {"password", password},
-       {"keep_password", keep_password},
-       {"notes", notes}});
+      payload);
 }
 
 MutationResponse DeleteDevice(const std::string& host, int port,

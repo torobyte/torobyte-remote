@@ -1,0 +1,1093 @@
+import { ScrollView } from "std-widgets.slint";
+import { UiSurface } from "ui_surface.slint";
+import { FontAwesomeIcons } from "common.slint";
+import { AbTheme, AbButton, AbInput, AbScriptRow, AbDiagActivityRow } from "address_book.slint";
+
+export component DiagnosticsCenterOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+
+    in-out property <bool> diag-modal-open: false;
+    in property <string> diag-device-id: "";
+    in property <string> diag-device-name: "";
+    in property <string> diag-metrics-text: "";
+    in property <int> diag-cpu-pct: 0;
+    in property <int> diag-ram-pct: 0;
+    in property <string> diag-ram-detail: "—";
+    in property <int> diag-disk-pct: 0;
+    in property <string> diag-disk-detail: "—";
+    in property <string> diag-os-name: "—";
+    in property <int> diag-os-kind: 1;
+    in property <string> diag-app-version: "";
+    in property <string> diag-hostname: "—";
+    in property <string> diag-user-ip: "";
+    in property <bool> diag-busy: false;
+    in property <string> diag-output: "";
+    in-out property <string> diag-exec-title: "";
+    in-out property <int> diag-exec-status: 0;
+    in-out property <int> diag-exec-progress: 0;
+    in-out property <bool> diag-report-open: false;
+    in property <string> diag-report-freed: "";
+    in property <string> diag-report-free-disk: "";
+    in property <string> diag-report-tasks: "";
+    in property <string> diag-report-steps: "";
+    in property <string> diag-report-startup: "";
+    in-out property <int> diag-active-tab: 0;
+    in-out property <bool> diag-show-console: false;
+    in-out property <string> diag-shell-input: "";
+    in-out property <int> diag-shell-mode: 0;
+    in-out property <int> diag-cat-index: 0;
+    in-out property <string> diag-search-query: "";
+    in property <[AbScriptRow]> diag-scripts;
+    in property <[AbDiagActivityRow]> diag-activities;
+
+    private property <bool> diag-confirm-open: false;
+    private property <string> diag-confirm-title: "";
+    private property <string> diag-confirm-desc: "";
+    private property <string> diag-confirm-engine: "";
+    private property <string> diag-confirm-cmd-type: "";
+    private property <string> diag-confirm-cmd-arg: "";
+    private property <color> diag-confirm-accent: #0ea5e9;
+    private property <int> diag-confirm-icon: 0;
+    private property <bool> diag-confirm-warn: false;
+    private property <bool> diag-maximized: false;
+    private property <length> diag-custom-w: 1120px;
+    private property <length> diag-custom-h: 690px;
+    private property <length> diag-resize-start-w: 1120px;
+    private property <length> diag-resize-start-h: 690px;
+    private property <bool> diag-copied-flash: false;
+    private property <string> diag-hover-title: "";
+    private property <string> diag-hover-desc: "";
+    private property <bool> diag-hover-visible: false;
+
+    callback run-diag-command(string, string, string);
+    callback diag-copy-output();
+    callback diag-filter-changed(int, string);
+
+    // ==================== MODAL: DIAGNOSTICS & REMOTE CONSOLE ====================
+    if root.diag-modal-open: Rectangle {
+        width: parent.width; height: parent.height;
+        background: #040914bb;
+        z: 65;
+        TouchArea {}
+        diag-modal-box := Rectangle {
+            width: root.diag-maximized
+                ? (parent.width - 8px)
+                : min(parent.width - 14px, max(680px, root.diag-custom-w));
+            height: root.diag-maximized
+                ? (parent.height - 8px)
+                : min(parent.height - 14px, max(480px, root.diag-custom-h));
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: AbTheme.canvas;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: AbTheme.border;
+            clip: true;
+
+            VerticalLayout {
+                padding: 9px;
+                spacing: 8px;
+
+                // 1) COMPACT UNIFIED TOP HEADER BAR (Zero overflow at any width!)
+                Rectangle {
+                    height: 66px;
+                    border-radius: 10px;
+                    background: AbTheme.surface;
+                    border-width: 1px;
+                    border-color: AbTheme.border;
+                    clip: true;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 8px; padding-top: 6px; padding-bottom: 6px;
+                        spacing: 8px;
+
+                        // Device Icon + Name + ID + En linea
+                        HorizontalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 1.15;
+                            Rectangle {
+                                width: 38px; height: 38px; y: (parent.height - self.height) / 2;
+                                border-radius: 9px;
+                                background: AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border-subtle;
+                                Text {
+                                    text: FontAwesomeIcons.display;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                                    color: #0ea5e9;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.diag-device-name != "" ? root.diag-device-name : root.diag-hostname;
+                                        font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                    }
+                                    Rectangle {
+                                        width: 54px; height: 15px; y: (parent.height - self.height) / 2;
+                                        border-radius: 7.5px;
+                                        background: #10b98124; border-width: 1px; border-color: #10b98166;
+                                        Text {
+                                            text: "● En línea";
+                                            font-size: 8px; font-weight: 800; color: #10b981;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "ID " + root.diag-device-id
+                                        + (root.diag-hostname != "" && root.diag-hostname != "—" && root.diag-hostname != root.diag-device-name ? " · " + root.diag-hostname : "")
+                                        + " · " + root.diag-os-name;
+                                    font-size: 9.5px; color: AbTheme.text-muted; overflow: elide;
+                                }
+                                Text {
+                                    text: (root.diag-user-ip != "" ? root.diag-user-ip : "") + (root.diag-app-version != "" ? " · v" + root.diag-app-version : "");
+                                    font-size: 9px; color: AbTheme.text-muted; overflow: elide;
+                                }
+                            }
+                        }
+
+                        // 3 Compact KPI Boxes (Never truncated!)
+                        HorizontalLayout {
+                            horizontal-stretch: 1.35;
+                            spacing: 6px;
+
+                            // CPU
+                            Rectangle {
+                                horizontal-stretch: 0.85; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                VerticalLayout {
+                                    padding: 6px; spacing: 3px; alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.microchip; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #0ea5e9; vertical-alignment: center; }
+                                        Text { text: "CPU"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                    }
+                                    Text { text: root.diag-cpu-pct + "%"; font-size: 13px; font-weight: 800; color: AbTheme.text-primary; }
+                                    Rectangle {
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
+                                        Rectangle {
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-cpu-pct / 100.0));
+                                            background: root.diag-cpu-pct >= 85 ? #ef4444 : #0ea5e9;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // RAM
+                            Rectangle {
+                                horizontal-stretch: 1.0; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                VerticalLayout {
+                                    padding: 6px; spacing: 3px; alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.memory; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #8b5cf6; vertical-alignment: center; }
+                                        Text { text: "RAM"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                        Text { text: root.diag-ram-pct + "%"; font-size: 9.5px; font-weight: 800; color: root.diag-ram-pct >= 85 ? #f59e0b : #8b5cf6; horizontal-stretch: 1; horizontal-alignment: right; }
+                                    }
+                                    Text { text: root.diag-ram-detail; font-size: 10px; font-weight: 700; color: AbTheme.text-primary; overflow: elide; }
+                                    Rectangle {
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
+                                        Rectangle {
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-ram-pct / 100.0));
+                                            background: root.diag-ram-pct >= 85 ? #f59e0b : #8b5cf6;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Disco
+                            Rectangle {
+                                horizontal-stretch: 1.0; border-radius: 8px;
+                                background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                VerticalLayout {
+                                    padding: 6px; spacing: 3px; alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text { text: FontAwesomeIcons.hard-drive; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px; color: #0ea5e9; vertical-alignment: center; }
+                                        Text { text: "Disco"; font-size: 9.5px; font-weight: 700; color: AbTheme.text-muted; vertical-alignment: center; }
+                                        Text { text: root.diag-disk-pct + "%"; font-size: 9.5px; font-weight: 800; color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9); horizontal-stretch: 1; horizontal-alignment: right; }
+                                    }
+                                    Text { text: root.diag-disk-detail; font-size: 10px; font-weight: 700; color: AbTheme.text-primary; overflow: elide; }
+                                    Rectangle {
+                                        height: 4px; border-radius: 2px; background: AbTheme.border-subtle;
+                                        Rectangle {
+                                            x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                            width: parent.width * max(0.04, min(1.0, root.diag-disk-pct / 100.0));
+                                            background: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Expand + Close buttons (always cleanly inside right edge!)
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Rectangle {
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-max-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
+                                Text {
+                                    text: root.diag-maximized ? FontAwesomeIcons.compress : FontAwesomeIcons.expand;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                    color: AbTheme.text-primary;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                diag-max-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.diag-maximized = !root.diag-maximized; }
+                                }
+                            }
+                            Rectangle {
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-close-ta.has-hover ? #ef444433 : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
+                                Text {
+                                    text: FontAwesomeIcons.xmark;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                    color: AbTheme.text-primary;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                diag-close-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.diag-modal-open = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2) COMPACT HEALTH ALERT BANNER
+                if root.diag-disk-pct >= 80 || root.diag-ram-pct >= 80 || root.diag-cpu-pct >= 85: Rectangle {
+                    height: 38px;
+                    border-radius: 9px;
+                    background: UiSurface.dark-mode ? #291c0e : #fffbeb;
+                    border-width: 1px;
+                    border-color: #f59e0b88;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 8px; spacing: 8px;
+                        Text {
+                            text: FontAwesomeIcons.bolt;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 13px;
+                            color: #f59e0b; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.diag-disk-pct >= 85
+                                ? "Alerta: Disco crítico (" + root.diag-disk-pct + "%)"
+                                : (root.diag-ram-pct >= 80
+                                    ? "Alerta: RAM alta (" + root.diag-ram-pct + "%)"
+                                    : "Alerta: CPU alta (" + root.diag-cpu-pct + "%)");
+                            font-size: 11px; font-weight: 800; color: UiSurface.dark-mode ? #fbbf24 : #b45309; vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Ejecuta Mantención completa para optimizar.";
+                            font-size: 10.5px; color: AbTheme.text-muted; vertical-alignment: center;
+                            horizontal-stretch: 1; overflow: elide;
+                        }
+                        AbButton {
+                            width: 126px; height: 26px; y: (parent.height - self.height) / 2;
+                            font-size: 10.5px; primary: true; text: "Mantención ahora";
+                            enabled: !root.diag-busy;
+                            clicked => {
+                                root.diag-confirm-title = root.diag-os-kind == 2 ? "Mantención completa macOS" : "Mantención completa Windows";
+                                root.diag-confirm-desc = root.diag-os-kind == 2
+                                    ? "Purga snapshots de Time Machine, limpia cachés de usuario, navegadores, logs y vacía caché DNS."
+                                    : "Limpia temporales de todos los usuarios (%TEMP%), Windows\\Temp, Prefetch, Windows Update, navegadores, Papelera, DNS y TRIM.";
+                                root.diag-confirm-engine = root.diag-os-kind == 2 ? "Zsh / Bash" : "PowerShell";
+                                root.diag-confirm-cmd-type = "maint_full";
+                                root.diag-confirm-cmd-arg = "";
+                                root.diag-confirm-accent = #0ea5e9;
+                                root.diag-confirm-icon = 0;
+                                root.diag-confirm-warn = false;
+                                root.diag-confirm-open = true;
+                            }
+                        }
+                    }
+                }
+
+                // 3) MAIN 2-COLUMN WORKSPACE (Left: Icon Rail + Compact Commands | Right: Technical Output)
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 8px;
+
+                    // === LEFT PANEL: Centro de diagnóstico (Icon-only Category Rail + Ultra-Compact Commands!) ===
+                    Rectangle {
+                        horizontal-stretch: 1.05;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
+                        border-width: 1px;
+                        border-color: AbTheme.border;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 9px; spacing: 7px;
+
+                            // Header + Active Category Badge
+                            HorizontalLayout {
+                                spacing: 7px;
+                                Text {
+                                    text: FontAwesomeIcons.wrench;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                    color: #0ea5e9; vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Centro de diagnóstico";
+                                    font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                Rectangle {
+                                    width: 96px; height: 20px; y: (parent.height - self.height) / 2;
+                                    border-radius: 10px; background: AbTheme.accent-chip;
+                                    Text {
+                                        text: root.diag-cat-index == 0 ? "Mantenimiento"
+                                            : root.diag-cat-index == 1 ? "Sistema"
+                                            : root.diag-cat-index == 2 ? "Red"
+                                            : root.diag-cat-index == 3 ? "Impresión"
+                                            : root.diag-cat-index == 4 ? "Disco"
+                                            : root.diag-cat-index == 5 ? "Seguridad" : "Personalizado";
+                                        font-size: 9.5px; font-weight: 800; color: AbTheme.text-accent;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Icon-Only Category Rail (34px) + Compact Command Column
+                            HorizontalLayout {
+                                vertical-stretch: 1;
+                                spacing: 7px;
+
+                                // Slim 34px Vertical Icon Rail (saves +95px of horizontal space!)
+                                VerticalLayout {
+                                    width: 34px;
+                                    spacing: 4px;
+                                    alignment: start;
+
+                                    for cat[cidx] in [
+                                        { label: "Mantenimiento", icon: FontAwesomeIcons.wrench },
+                                        { label: "Sistema", icon: FontAwesomeIcons.display },
+                                        { label: "Red", icon: FontAwesomeIcons.bolt },
+                                        { label: "Impresión", icon: FontAwesomeIcons.print },
+                                        { label: "Disco", icon: FontAwesomeIcons.hard-drive },
+                                        { label: "Seguridad", icon: FontAwesomeIcons.lock },
+                                        { label: "Personalizado", icon: FontAwesomeIcons.code },
+                                    ]: Rectangle {
+                                        width: 34px; height: 32px;
+                                        border-radius: 8px;
+                                        background: root.diag-cat-index == cidx ? #0284c7 : (cat-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt);
+                                        border-width: 1px;
+                                        border-color: root.diag-cat-index == cidx ? #38bdf8 : AbTheme.border-subtle;
+                                        cat-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            changed has-hover => {
+                                                if self.has-hover {
+                                                    root.diag-hover-title = cat.label;
+                                                    root.diag-hover-desc = "Filtrar comandos de la categoría " + cat.label + ".";
+                                                    root.diag-hover-visible = true;
+                                                } else {
+                                                    root.diag-hover-visible = false;
+                                                }
+                                            }
+                                            clicked => {
+                                                root.diag-cat-index = cidx;
+                                                root.diag-filter-changed(cidx, root.diag-search-query);
+                                            }
+                                        }
+                                        Text {
+                                            text: cat.icon;
+                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                                            color: root.diag-cat-index == cidx ? white : AbTheme.text-muted;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+                                }
+
+                                // Right Search Bar + Compact Command Rows + Hover Description Strip
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+
+                                    AbInput {
+                                        text <=> root.diag-search-query;
+                                        placeholder: "Buscar comando...";
+                                        edited(v) => { root.diag-filter-changed(root.diag-cat-index, v); }
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1;
+                                        VerticalLayout {
+                                            spacing: 4px; alignment: start;
+                                            if root.diag-scripts.length == 0: Text {
+                                                text: "No hay comandos en esta categoría.";
+                                                font-size: 10.5px; color: AbTheme.text-muted;
+                                            }
+                                            for sc in root.diag-scripts: Rectangle {
+                                                height: 36px;
+                                                border-radius: 8px;
+                                                background: card-ta.has-hover ? AbTheme.surface : AbTheme.canvas-alt;
+                                                border-width: 1px;
+                                                border-color: card-ta.has-hover ? sc.accent : AbTheme.border-subtle;
+                                                card-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    changed has-hover => {
+                                                        if self.has-hover {
+                                                            root.diag-hover-title = sc.name;
+                                                            root.diag-hover-desc = sc.description != "" ? sc.description : sc.command-text;
+                                                            root.diag-hover-visible = true;
+                                                        } else {
+                                                            root.diag-hover-visible = false;
+                                                        }
+                                                    }
+                                                    clicked => {
+                                                        if !root.diag-busy {
+                                                            root.diag-confirm-title = sc.name;
+                                                            root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
+                                                            root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
+                                                            root.diag-confirm-cmd-type = sc.command-type;
+                                                            root.diag-confirm-cmd-arg = sc.command-text;
+                                                            root.diag-confirm-accent = sc.accent;
+                                                            root.diag-confirm-icon = sc.icon-kind;
+                                                            root.diag-confirm-warn = sc.is-warning;
+                                                            root.diag-confirm-open = true;
+                                                        }
+                                                    }
+                                                }
+                                                HorizontalLayout {
+                                                    padding-left: 7px; padding-right: 6px; spacing: 7px;
+                                                    Rectangle {
+                                                        width: 24px; height: 24px; y: (parent.height - self.height) / 2;
+                                                        border-radius: 6px;
+                                                        background: sc.accent.with-alpha(0.18);
+                                                        Text {
+                                                            text: sc.icon-kind == 0 ? FontAwesomeIcons.wrench
+                                                                : sc.icon-kind == 1 ? FontAwesomeIcons.hard-drive
+                                                                : sc.icon-kind == 2 ? FontAwesomeIcons.bolt
+                                                                : sc.icon-kind == 3 ? FontAwesomeIcons.print
+                                                                : sc.icon-kind == 4 ? FontAwesomeIcons.microchip
+                                                                : sc.icon-kind == 5 ? FontAwesomeIcons.gear
+                                                                : sc.icon-kind == 6 ? FontAwesomeIcons.power-off
+                                                                : sc.icon-kind == 7 ? FontAwesomeIcons.circle-arrow-up
+                                                                : FontAwesomeIcons.terminal;
+                                                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                                            color: sc.accent;
+                                                            horizontal-alignment: center; vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: sc.name;
+                                                        font-size: 11px; font-weight: 700; color: AbTheme.text-primary;
+                                                        vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                                    }
+                                                    AbButton {
+                                                        width: 30px; height: 24px; y: (parent.height - self.height) / 2;
+                                                        font-size: 10px; primary: true; text: "▶";
+                                                        enabled: !root.diag-busy;
+                                                        clicked => {
+                                                            root.diag-confirm-title = sc.name;
+                                                            root.diag-confirm-desc = sc.description != "" ? sc.description : "Ejecutar comando remoto en segundo plano.";
+                                                            root.diag-confirm-engine = sc.engine != "" ? sc.engine : sc.command-type;
+                                                            root.diag-confirm-cmd-type = sc.command-type;
+                                                            root.diag-confirm-cmd-arg = sc.command-text;
+                                                            root.diag-confirm-accent = sc.accent;
+                                                            root.diag-confirm-icon = sc.icon-kind;
+                                                            root.diag-confirm-warn = sc.is-warning;
+                                                            root.diag-confirm-open = true;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // === RIGHT PANEL: Detalle técnico y salida de comandos ===
+                    Rectangle {
+                        horizontal-stretch: 1.0;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
+                        border-width: 1px;
+                        border-color: AbTheme.border;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 9px; spacing: 7px;
+
+                            // Header + Copy Button
+                            HorizontalLayout {
+                                spacing: 7px;
+                                Text {
+                                    text: FontAwesomeIcons.code;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 14px;
+                                    color: #0ea5e9; vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Detalle técnico y salida";
+                                    font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                AbButton {
+                                    width: 72px; height: 24px; y: (parent.height - self.height) / 2;
+                                    font-size: 10px;
+                                    text: root.diag-copied-flash ? "✓ Copiado" : "Copiar";
+                                    clicked => {
+                                        root.diag-copy-output();
+                                        root.diag-copied-flash = true;
+                                    }
+                                }
+                            }
+
+                            // 5 Compact Sub-Tabs (Zero overflow!)
+                            HorizontalLayout {
+                                spacing: 4px;
+                                AbButton {
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 0; text: "Consola";
+                                    clicked => { root.diag-active-tab = 0; }
+                                }
+                                AbButton {
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 1; text: "Equipo";
+                                    enabled: !root.diag-busy;
+                                    clicked => {
+                                        root.diag-active-tab = 1;
+                                        root.diag-exec-title = "Información del equipo";
+                                        root.run-diag-command(root.diag-device-id, "diag_sysinfo", "");
+                                    }
+                                }
+                                AbButton {
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 2; text: "Procesos";
+                                    enabled: !root.diag-busy;
+                                    clicked => {
+                                        root.diag-active-tab = 2;
+                                        root.diag-exec-title = "Top procesos (CPU / RAM)";
+                                        root.run-diag-command(root.diag-device-id, "diag_processes", "");
+                                    }
+                                }
+                                AbButton {
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 3; text: "Red";
+                                    enabled: !root.diag-busy;
+                                    clicked => {
+                                        root.diag-active-tab = 3;
+                                        root.diag-exec-title = "Diagnóstico Red / IPs";
+                                        root.run-diag-command(root.diag-device-id, "diag_net", "");
+                                    }
+                                }
+                                AbButton {
+                                    horizontal-stretch: 1; height: 25px; font-size: 9.5px;
+                                    primary: root.diag-active-tab == 4; text: ">_ Libre";
+                                    clicked => { root.diag-active-tab = 4; }
+                                }
+                            }
+
+                            // Interactive Shell Bar when ">_ Libre" is selected
+                            if root.diag-active-tab == 4: HorizontalLayout {
+                                spacing: 5px;
+                                AbButton {
+                                    width: 72px; height: 28px; font-size: 9.5px;
+                                    text: root.diag-shell-mode == 0 ? "PowerShell" : (root.diag-shell-mode == 1 ? "CMD" : "Bash");
+                                    clicked => { root.diag-shell-mode = root.diag-shell-mode >= 2 ? 0 : root.diag-shell-mode + 1; }
+                                }
+                                AbInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.diag-shell-input;
+                                    placeholder: "Comando remoto...";
+                                    accepted => {
+                                        if root.diag-shell-input != "" && !root.diag-busy {
+                                            root.diag-copied-flash = false;
+                                            root.diag-exec-title = root.diag-shell-input;
+                                            root.run-diag-command(root.diag-device-id,
+                                                root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                                root.diag-shell-input);
+                                        }
+                                    }
+                                }
+                                AbButton {
+                                    width: 34px; height: 28px; font-size: 10px; primary: true; text: root.diag-busy ? "…" : "▶";
+                                    enabled: !root.diag-busy && root.diag-shell-input != "";
+                                    clicked => {
+                                        root.diag-copied-flash = false;
+                                        root.diag-exec-title = root.diag-shell-input;
+                                        root.run-diag-command(root.diag-device-id,
+                                            root.diag-shell-mode == 0 ? "powershell" : (root.diag-shell-mode == 1 ? "shell" : "bash"),
+                                            root.diag-shell-input);
+                                    }
+                                }
+                            }
+
+                            // Dark Terminal Box with Execution Header + Progress Bar + Report Strip + Console Log
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: 9px;
+                                background: #08101d;
+                                border-width: 1px;
+                                border-color: #1c3152;
+                                VerticalLayout {
+                                    padding: 9px; spacing: 7px;
+
+                                    if root.diag-exec-status > 0: VerticalLayout {
+                                        spacing: 5px;
+                                        HorizontalLayout {
+                                            spacing: 7px;
+                                            Rectangle {
+                                                width: 20px; height: 20px; border-radius: 10px;
+                                                background: root.diag-exec-status == 2 ? #10b98133 : (root.diag-exec-status == 3 ? #ef444433 : #0ea5e933);
+                                                Text {
+                                                    text: root.diag-exec-status == 2 ? FontAwesomeIcons.check : (root.diag-exec-status == 3 ? FontAwesomeIcons.xmark : FontAwesomeIcons.hourglass-half);
+                                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
+                                                    color: root.diag-exec-status == 2 ? #34d399 : (root.diag-exec-status == 3 ? #f87171 : #38bdf8);
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                            }
+                                            Text {
+                                                text: root.diag-exec-title != "" ? root.diag-exec-title : "Acción remota";
+                                                font-size: 11px; font-weight: 800; color: #f8fafc;
+                                                vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                            }
+                                            Rectangle {
+                                                width: 78px; height: 18px; border-radius: 9px;
+                                                background: root.diag-exec-status == 2 ? #10b98126 : (root.diag-exec-status == 3 ? #ef444426 : #0ea5e926);
+                                                Text {
+                                                    text: root.diag-exec-status == 2 ? "Completado" : (root.diag-exec-status == 3 ? "Error" : "En curso…");
+                                                    font-size: 9px; font-weight: 800;
+                                                    color: root.diag-exec-status == 2 ? #34d399 : (root.diag-exec-status == 3 ? #f87171 : #38bdf8);
+                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 4px; border-radius: 2px; background: #1e293b;
+                                            Rectangle {
+                                                x: 0; y: 0; height: parent.height; border-radius: 2px;
+                                                width: parent.width * max(0.05, min(1.0, root.diag-exec-progress / 100.0));
+                                                background: root.diag-exec-status == 2 ? #10b981 : (root.diag-exec-status == 3 ? #ef4444 : #0ea5e9);
+                                                animate width { duration: 280ms; easing: ease-out; }
+                                            }
+                                        }
+                                    }
+
+                                    if root.diag-report-open: HorizontalLayout {
+                                        spacing: 5px;
+                                        Rectangle {
+                                            horizontal-stretch: 1; height: 38px; border-radius: 7px;
+                                            background: #10b9811a; border-width: 1px; border-color: #10b98155;
+                                            VerticalLayout {
+                                                padding: 5px; alignment: center;
+                                                Text { text: "LIBERADO"; font-size: 8px; font-weight: 800; color: #34d399; }
+                                                Text { text: root.diag-report-freed; font-size: 12px; font-weight: 800; color: #34d399; }
+                                            }
+                                        }
+                                        Rectangle {
+                                            horizontal-stretch: 1.2; height: 38px; border-radius: 7px;
+                                            background: #0ea5e91a; border-width: 1px; border-color: #0ea5e955;
+                                            VerticalLayout {
+                                                padding: 5px; alignment: center;
+                                                Text { text: "DISCO LIBRE"; font-size: 8px; font-weight: 800; color: #38bdf8; }
+                                                Text { text: root.diag-report-free-disk; font-size: 10.5px; font-weight: 800; color: #f8fafc; overflow: elide; }
+                                            }
+                                        }
+                                        Rectangle {
+                                            horizontal-stretch: 0.85; height: 38px; border-radius: 7px;
+                                            background: #142238; border-width: 1px; border-color: #253d63;
+                                            VerticalLayout {
+                                                padding: 5px; alignment: center;
+                                                Text { text: "TAREAS"; font-size: 8px; font-weight: 800; color: #94a3b8; }
+                                                Text { text: root.diag-report-tasks; font-size: 11px; font-weight: 800; color: #f8fafc; }
+                                            }
+                                        }
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1;
+                                        VerticalLayout {
+                                            padding: 3px; spacing: 4px;
+                                            Text {
+                                                text: root.diag-output != "" ? root.diag-output : "Selecciona un comando a la izquierda para ver su salida técnica aquí en tiempo real.";
+                                                font-size: 10.5px;
+                                                color: root.diag-exec-status == 2 ? #86efac : (root.diag-exec-status == 3 ? #fca5a5 : #cbd5e1);
+                                                wrap: word-wrap;
+                                            }
+                                            if root.diag-report-open && root.diag-report-startup != "": Text {
+                                                text: "Inicio: " + root.diag-report-startup;
+                                                font-size: 9.5px; color: #94a3b8; wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4) COMPACT BOTTOM 2-COLUMN BAR
+                HorizontalLayout {
+                    height: 82px;
+                    spacing: 8px;
+
+                    // Left: Últimas actividades
+                    Rectangle {
+                        horizontal-stretch: 1.05;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
+                        border-width: 1px;
+                        border-color: AbTheme.border;
+                        clip: true;
+                        VerticalLayout {
+                            padding-left: 10px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text { text: FontAwesomeIcons.clock; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #0ea5e9; vertical-alignment: center; }
+                                Text { text: "Últimas actividades"; font-size: 11px; font-weight: 800; color: AbTheme.text-primary; vertical-alignment: center; }
+                            }
+                            if root.diag-activities.length == 0: Text {
+                                text: "Sin ejecuciones recientes en esta sesión.";
+                                font-size: 10px; color: AbTheme.text-muted; vertical-alignment: center; vertical-stretch: 1;
+                            }
+                            for act in root.diag-activities: HorizontalLayout {
+                                height: 17px; spacing: 6px;
+                                Text {
+                                    text: act.status-kind == 2 ? FontAwesomeIcons.check : (act.status-kind == 3 ? FontAwesomeIcons.xmark : FontAwesomeIcons.hourglass-half);
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9px;
+                                    color: act.status-kind == 2 ? #10b981 : (act.status-kind == 3 ? #ef4444 : #0ea5e9);
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: act.title;
+                                    font-size: 10px; font-weight: 700; color: AbTheme.text-primary;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                Text {
+                                    text: act.status-label;
+                                    font-size: 9px; font-weight: 800;
+                                    color: act.status-kind == 2 ? #10b981 : (act.status-kind == 3 ? #ef4444 : #0ea5e9);
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: act.time-label;
+                                    font-size: 9px; color: AbTheme.text-muted; vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Right: Indicadores de estado (4 compact tiles)
+                    Rectangle {
+                        horizontal-stretch: 1.0;
+                        border-radius: 10px;
+                        background: AbTheme.surface;
+                        border-width: 1px;
+                        border-color: AbTheme.border;
+                        clip: true;
+                        VerticalLayout {
+                            padding-left: 10px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px; spacing: 5px;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                Text { text: FontAwesomeIcons.bolt; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px; color: #0ea5e9; vertical-alignment: center; }
+                                Text { text: "Indicadores de estado"; font-size: 11px; font-weight: 800; color: AbTheme.text-primary; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                vertical-stretch: 1; spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    VerticalLayout {
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Rendimiento"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
+                                        Text {
+                                            text: root.diag-cpu-pct >= 85 || root.diag-ram-pct >= 88 ? "Alto" : "Normal";
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-cpu-pct >= 85 || root.diag-ram-pct >= 88 ? #f59e0b : #10b981;
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    VerticalLayout {
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Disco"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
+                                        Text {
+                                            text: root.diag-disk-pct + "%";
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-disk-pct >= 75 ? #f59e0b : #0ea5e9);
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    VerticalLayout {
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Salud"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
+                                        Text {
+                                            text: root.diag-disk-pct >= 90 ? "Crítica" : (root.diag-ram-pct >= 85 || root.diag-disk-pct >= 80 ? "Atención" : "Óptima");
+                                            font-size: 11px; font-weight: 800;
+                                            color: root.diag-disk-pct >= 90 ? #ef4444 : (root.diag-ram-pct >= 85 || root.diag-disk-pct >= 80 ? #f59e0b : #10b981);
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1; border-radius: 7px;
+                                    background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                                    VerticalLayout {
+                                        padding: 5px; alignment: center; spacing: 1px;
+                                        Text { text: "Conexión"; font-size: 8.5px; color: AbTheme.text-muted; overflow: elide; }
+                                        Text { text: "En línea"; font-size: 11px; font-weight: 800; color: #0ea5e9; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Centered Modern Execution Progress Popup Overlay while command is running
+            if root.diag-busy && !root.diag-confirm-open: Rectangle {
+                width: parent.width; height: parent.height;
+                z: 75;
+                background: #00000080;
+                TouchArea {}
+                Rectangle {
+                    width: min(400px, parent.width - 48px);
+                    height: 158px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: AbTheme.surface;
+                    border-width: 1px;
+                    border-color: #0ea5e9;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000066;
+                    VerticalLayout {
+                        padding: 20px; spacing: 12px; alignment: center;
+                        HorizontalLayout {
+                            spacing: 12px; alignment: start;
+                            Rectangle {
+                                width: 38px; height: 38px; border-radius: 10px;
+                                background: #0ea5e922;
+                                border-width: 1px; border-color: #0ea5e966;
+                                Text {
+                                    text: FontAwesomeIcons.gear;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
+                                    color: #38bdf8;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                Text {
+                                    text: root.diag-confirm-title != "" ? (root.diag-confirm-title + " en ejecución…") : "Diagnóstico en ejecución…";
+                                    font-size: 13px; font-weight: 800; color: AbTheme.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: "Ejecutando silenciosamente en " + (root.diag-device-name != "" ? root.diag-device-name : "el equipo remoto") + "…";
+                                    font-size: 11px; color: AbTheme.text-muted;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                        // Animated progress bar
+                        Rectangle {
+                            height: 8px; border-radius: 4px;
+                            background: AbTheme.canvas-alt;
+                            border-width: 1px; border-color: AbTheme.border-subtle;
+                            clip: true;
+                            Rectangle {
+                                width: parent.width * 0.42;
+                                height: parent.height;
+                                border-radius: 4px;
+                                background: @linear-gradient(90deg, #0284c7 0%, #38bdf8 50%, #0284c7 100%);
+                                x: (parent.width + self.width) * (Math.mod(animation-tick() / 1ms, 1300) / 1300.0) - self.width;
+                            }
+                        }
+                        Text {
+                            text: "Por favor espera, los resultados aparecerán automáticamente al finalizar.";
+                            font-size: 10.5px; color: AbTheme.text-muted;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Floating Tooltip Popup Overlay (zero layout reflow — never resizes window)
+            if root.diag-hover-visible && root.diag-hover-desc != "" && !root.diag-confirm-open: Rectangle {
+                width: min(390px, parent.width - 36px);
+                height: diag-tip-col.preferred-height + 16px;
+                x: 18px;
+                y: parent.height - self.height - 16px;
+                z: 80;
+                border-radius: 10px;
+                background: AbTheme.surface;
+                border-width: 1px;
+                border-color: #0ea5e9;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000055;
+                diag-tip-col := VerticalLayout {
+                    x: 12px; y: 8px;
+                    width: parent.width - 24px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: FontAwesomeIcons.circle-info;
+                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                            color: #0ea5e9; vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.diag-hover-title;
+                            font-size: 11px; font-weight: 700; color: AbTheme.text-primary;
+                            vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                        }
+                    }
+                    Text {
+                        text: root.diag-hover-desc;
+                        font-size: 10.5px; color: AbTheme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Bottom-Right Resize Grip
+            if !root.diag-maximized: Rectangle {
+                width: 16px; height: 16px;
+                x: parent.width - self.width - 2px;
+                y: parent.height - self.height - 2px;
+                background: transparent;
+                Text {
+                    text: "◢";
+                    font-size: 10px; color: resize-ta.has-hover ? #0ea5e9 : AbTheme.text-muted;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                resize-ta := TouchArea {
+                    mouse-cursor: nwse-resize;
+                    pointer-event(ev) => {
+                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                            root.diag-resize-start-w = diag-modal-box.width;
+                            root.diag-resize-start-h = diag-modal-box.height;
+                        } else if ev.kind == PointerEventKind.move && self.pressed {
+                            root.diag-custom-w = max(680px, root.diag-resize-start-w + (self.mouse-x - self.pressed-x) * 2);
+                            root.diag-custom-h = max(480px, root.diag-resize-start-h + (self.mouse-y - self.pressed-y) * 2);
+                        }
+                    }
+                }
+            }
+
+            // Pro Confirmation Popup Overlay before executing any diagnostic action
+            if root.diag-confirm-open: Rectangle {
+                width: parent.width; height: parent.height;
+                background: #00000099;
+                TouchArea { clicked => { root.diag-confirm-open = false; } }
+                Rectangle {
+                    width: min(440px, parent.width - 40px);
+                    height: 236px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: AbTheme.surface;
+                    border-width: 1px;
+                    border-color: root.diag-confirm-accent;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: #00000066;
+                    TouchArea {}
+                    VerticalLayout {
+                        padding: 18px; spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Rectangle {
+                                width: 42px; height: 42px; border-radius: 11px;
+                                background: root.diag-confirm-accent.with-alpha(0.18);
+                                Text {
+                                    text: root.diag-confirm-icon == 0 ? FontAwesomeIcons.wrench
+                                        : root.diag-confirm-icon == 1 ? FontAwesomeIcons.hard-drive
+                                        : root.diag-confirm-icon == 2 ? FontAwesomeIcons.bolt
+                                        : root.diag-confirm-icon == 3 ? FontAwesomeIcons.print
+                                        : root.diag-confirm-icon == 4 ? FontAwesomeIcons.microchip
+                                        : root.diag-confirm-icon == 5 ? FontAwesomeIcons.gear
+                                        : root.diag-confirm-icon == 6 ? FontAwesomeIcons.power-off
+                                        : root.diag-confirm-icon == 7 ? FontAwesomeIcons.circle-arrow-up
+                                        : FontAwesomeIcons.terminal;
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 18px;
+                                    color: root.diag-confirm-accent;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                Text {
+                                    text: root.diag-confirm-title;
+                                    font-size: 14px; font-weight: 800; color: AbTheme.text-primary; overflow: elide;
+                                }
+                                Text {
+                                    text: "Equipo destino: " + root.diag-device-name + " (" + root.diag-os-name + ")";
+                                    font-size: 11px; color: AbTheme.text-muted; overflow: elide;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1; border-radius: 9px;
+                            background: AbTheme.canvas-alt; border-width: 1px; border-color: AbTheme.border-subtle;
+                            VerticalLayout {
+                                padding: 10px; alignment: center;
+                                Text {
+                                    text: root.diag-confirm-desc;
+                                    font-size: 11.5px; color: AbTheme.text-primary; wrap: word-wrap;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 88px; height: 22px; border-radius: 11px; background: AbTheme.accent-chip;
+                                Text {
+                                    text: root.diag-confirm-engine;
+                                    font-size: 10px; font-weight: 700; color: AbTheme.text-accent;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1; height: 22px; border-radius: 11px;
+                                background: root.diag-confirm-warn ? #f59e0b24 : #10b98124;
+                                Text {
+                                    text: root.diag-confirm-warn ? "Reinicia servicio o actualiza agente" : "Ejecución segura en segundo plano";
+                                    font-size: 10px; font-weight: 700;
+                                    color: root.diag-confirm-warn ? #f59e0b : #10b981;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px; alignment: end;
+                            AbButton {
+                                width: 100px; height: 32px; text: "Cancelar";
+                                clicked => { root.diag-confirm-open = false; }
+                            }
+                            AbButton {
+                                width: 148px; height: 32px; primary: true; text: "Sí, ejecutar ahora";
+                                clicked => {
+                                    root.diag-confirm-open = false;
+                                    root.diag-exec-title = root.diag-confirm-title;
+                                    root.diag-exec-status = 1;
+                                    root.diag-exec-progress = 30;
+                                    root.diag-show-console = true;
+                                    root.run-diag-command(root.diag-device-id, root.diag-confirm-cmd-type, root.diag-confirm-cmd-arg);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+}

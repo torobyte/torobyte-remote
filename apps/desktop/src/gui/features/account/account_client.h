@@ -27,12 +27,14 @@ struct PublicBranding {
   std::string primary_color = "#0284c7";
   std::string accent_color = "#0b224b";
   std::string logo_url;
+  std::string app_icon_url;
   std::string mascot_url;
   bool show_mascot = true;
   std::string mascot_sprite_url;
   int mascot_sprite_frames = 0;
   int mascot_sprite_fps = 15;
   std::string local_logo_path;
+  std::string local_app_icon_path;
   std::string local_mascot_path;
   std::string local_mascot_sprite_path;
   int64_t updated_at = 0;
@@ -63,6 +65,10 @@ struct DeviceInfo {
   std::string device_id;
   std::string password;
   bool has_password = false;
+  std::string win_username;
+  std::string win_password;
+  bool has_win_password = false;
+  bool win_auto_unlock = false;
   std::string notes;
   bool is_favorite = false;
   bool online = false;
@@ -318,13 +324,21 @@ MutationResponse CreateDevice(const std::string& host, int port,
                               const std::string& name,
                               const std::string& device_id,
                               const std::string& password,
-                              const std::string& notes);
+                              const std::string& notes,
+                              const std::string& win_username = "",
+                              const std::string& win_password = "",
+                              bool win_auto_unlock = false);
 MutationResponse UpdateDevice(const std::string& host, int port,
                               const std::string& token, int64_t device_row_id,
                               int64_t folder_id, const std::string& name,
                               const std::string& device_id,
                               const std::string& password, bool keep_password,
-                              const std::string& notes);
+                              const std::string& notes,
+                              const std::string& win_username = "",
+                              const std::string& win_password = "",
+                              bool keep_win_password = true,
+                              bool win_auto_unlock = false,
+                              bool send_win_fields = false);
 MutationResponse DeleteDevice(const std::string& host, int port,
                               const std::string& token, int64_t device_row_id);
 MutationResponse SetDeviceFavorite(const std::string& host, int port,

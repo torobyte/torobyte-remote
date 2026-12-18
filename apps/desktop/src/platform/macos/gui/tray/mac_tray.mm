@@ -376,6 +376,24 @@ void MacActivateWindow(void *appkit_view) {
                  dispatch_get_main_queue(), activate);
 }
 
+void ApplyMacCustomAppIcon(const std::string& png_path) {
+  if (png_path.empty()) return;
+  std::string path_copy = png_path;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    @autoreleasepool {
+      NSString* nsPath = [NSString stringWithUTF8String:path_copy.c_str()];
+      if (!nsPath) return;
+      NSImage* img = [[NSImage alloc] initWithContentsOfFile:nsPath];
+      if (!img || !img.isValid) return;
+      [NSApp setApplicationIconImage:img];
+      NSString* bundlePath = [[NSBundle mainBundle] bundlePath];
+      if (bundlePath && [bundlePath hasSuffix:@".app"]) {
+        [[NSWorkspace sharedWorkspace] setIcon:img forFile:bundlePath options:0];
+      }
+    }
+  });
+}
+
 bool MacTray::MinimizeToTray() { return impl_->MinimizeToTray(); }
 
 void MacTray::SyncDockVisibility() { impl_->SyncDockVisibility(); }

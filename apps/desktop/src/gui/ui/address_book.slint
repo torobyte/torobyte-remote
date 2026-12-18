@@ -1,8 +1,8 @@
-import { ScrollView, ComboBox } from "std-widgets.slint";
+import { ScrollView, ComboBox, CheckBox } from "std-widgets.slint";
 import { UiSurface } from "ui_surface.slint";
 import { FontAwesomeIcons } from "common.slint";
 
-global AbTheme {
+export global AbTheme {
     out property <color> surface: UiSurface.dark-mode ? #141d2c : white;
     out property <color> canvas: UiSurface.dark-mode ? #0f172a : #f8fafd;
     out property <color> canvas-alt: UiSurface.dark-mode ? #111a29 : #f8fafc;
@@ -111,7 +111,7 @@ export struct AddressBookTechnician {
     display-name: string,
 }
 
-component AbButton inherits Rectangle {
+export component AbButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
     in property <bool> danger: false;
@@ -207,7 +207,7 @@ component AbIconButton inherits Rectangle {
     }
 }
 
-component AbInput inherits Rectangle {
+export component AbInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder: "";
     in property <bool> password: false;
@@ -370,6 +370,10 @@ export component AddressBookPanel inherits Rectangle {
     in-out property <string> device-modal-password: "";
     in-out property <bool> device-modal-has-existing-password: false;
     in-out property <string> device-modal-notes: "";
+    in-out property <string> device-modal-win-user: "";
+    in-out property <string> device-modal-win-pass: "";
+    in-out property <bool> device-modal-has-existing-win-pass: false;
+    in-out property <bool> device-modal-win-auto: false;
 
     // Share modal state
     in-out property <bool> share-modal-open: false;
@@ -2026,6 +2030,53 @@ export component AddressBookPanel inherits Rectangle {
                     AbInput {
                         text <=> root.device-modal-notes;
                         placeholder: "ej: Recepción, piso 2";
+                    }
+                }
+                Rectangle {
+                    background: AbTheme.subtle;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: AbTheme.border-subtle;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 6px;
+                        Text {
+                            text: "Inicio de sesión Windows predeterminado (opcional)";
+                            font-size: 11px; font-weight: 700; color: AbTheme.text-primary;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: "Usuario Windows"; font-size: 10.5px; color: AbTheme.text-label; }
+                                AbInput {
+                                    text <=> root.device-modal-win-user;
+                                    placeholder: "Administrador o DOMINIO\\Admin";
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: root.device-modal-id > 0 && root.device-modal-has-existing-win-pass
+                                        ? "Clave Windows (vacío = mantener)"
+                                        : "Contraseña Windows";
+                                    font-size: 10.5px; color: AbTheme.text-label;
+                                }
+                                AbInput {
+                                    text <=> root.device-modal-win-pass;
+                                    password: true;
+                                    placeholder: root.device-modal-id > 0 && root.device-modal-has-existing-win-pass
+                                        ? "•••••••• (guardada)"
+                                        : "Clave Windows";
+                                }
+                            }
+                        }
+                        CheckBox {
+                            text: "Iniciar sesión Windows automáticamente si está bloqueado";
+                            checked <=> root.device-modal-win-auto;
+                        }
                     }
                 }
                 HorizontalLayout {
