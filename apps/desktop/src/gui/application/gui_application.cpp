@@ -1725,6 +1725,8 @@ void StopStandaloneRtcCallAsync(std::shared_ptr<StandaloneRtcCall>& slot, bool n
   std::map<uint32_t, TransferNotification> transfer_notifications;
   std::optional<slint::ComponentHandle<ui::FileTransferNotification>> transfer_window;
   std::optional<slint::ComponentHandle<ui::AccessRequestPopupWindow>> access_request_popup;
+  std::optional<slint::ComponentHandle<ui::MaintenanceProgressWindow>> maintenance_progress_popup;
+  std::atomic<uint64_t> maint_popup_gen{0};
   std::vector<uint32_t> visible_transfer_ids;
   std::string transfer_details_peer;
   std::chrono::steady_clock::time_point next_transfer_sync{};
@@ -5581,6 +5583,95 @@ void GuiApplication::Tick() {
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
             continue;
           }
+          auto run_cmd_with_client_ui = [&](const account::PendingRemoteCommand& cmd) {
+            const std::string& ct = cmd.command_type;
+            const bool is_silent_bg =
+                (ct.rfind("files_", 0) == 0 || ct == "wol");
+            uint64_t gen = 0;
+            auto done_flag = std::make_shared<std::atomic<bool>>(false);
+            if (!is_silent_bg && alive->load() && ui_) {
+              gen = ++ui_->maint_popup_gen;
+              const bool is_maint = (ct == "maint_full" || ct == "maint_clean" || ct == "maint_optimize");
+              std::string s1 = "Verificando el sistema";
+              std::string s2 = is_maint ? "Limpiando archivos temporales" : "Ejecutando diagnóstico remoto";
+              std::string s3 = is_maint ? "Optimizando el sistema" : "Procesando resultados";
+              std::string s4 = "Verificación final";
+              std::string heading = is_maint ? "Mantenimiento en curso" : "Diagnóstico remoto en curso";
+              std::string sub = is_maint
+                  ? "Estamos optimizando tu equipo de forma remota."
+                  : "Un técnico autorizado está ejecutando tareas de soporte.";
+              slint::invoke_from_event_loop([this, alive, gen, heading, sub, s1, s2, s3, s4] {
+                if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen) return;
+                if (!ui_->maintenance_progress_popup) {
+                  ui_->maintenance_progress_popup.emplace(ui::MaintenanceProgressWindow::create());
+                  auto& mp = *ui_->maintenance_progress_popup;
+                  RegisterFontAwesome(mp->window());
+                  mp->on_minimize_requested([this] {
+                    if (ui_ && ui_->maintenance_progress_popup) {
+                      (*ui_->maintenance_progress_popup)->window().hide();
+                    }
+                  });
+                }
+                auto& mp = *ui_->maintenance_progress_popup;
+                mp->set_brand_name(UiText("Torobyte Remoto"));
+                mp->set_heading_text(UiText(heading));
+                mp->set_subtitle_text(UiText(sub));
+                mp->set_step1_label(UiText(s1));
+                mp->set_step2_label(UiText(s2));
+                mp->set_step3_label(UiText(s3));
+                mp->set_step4_label(UiText(s4));
+                mp->set_current_task_text(UiText(s1));
+                mp->set_tasks_counter_text(UiText("1 de 4 tareas"));
+                mp->set_active_step(0);
+                mp->set_progress_percent(18);
+                mp->show();
+              });
+              std::thread([this, alive, gen, done_flag, s2, s3, s4] {
+                const int pcts[3] = {48, 74, 90};
+                const int steps[3] = {1, 2, 3};
+                const char* ctrs[3] = {"2 de 4 tareas", "3 de 4 tareas", "4 de 4 tareas"};
+                const std::string lbls[3] = {s2, s3, s4};
+                for (int i = 0; i < 3; ++i) {
+                  for (int w = 0; w < 18 && !done_flag->load() && alive->load(); ++w) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                  }
+                  if (done_flag->load() || !alive->load()) return;
+                  slint::invoke_from_event_loop([this, alive, gen, pct = pcts[i], st = steps[i],
+                                                 ctr = std::string(ctrs[i]), lbl = lbls[i]] {
+                    if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
+                        !ui_->maintenance_progress_popup) return;
+                    auto& mp = *ui_->maintenance_progress_popup;
+                    mp->set_active_step(st);
+                    mp->set_current_task_text(UiText(lbl));
+                    mp->set_tasks_counter_text(UiText(ctr));
+                    mp->set_progress_percent(pct);
+                  });
+                }
+              }).detach();
+            }
+            const auto res = telemetry::ExecuteHeadlessCommand(cmd.command_type, cmd.command_arg);
+            done_flag->store(true);
+            if (!is_silent_bg && gen > 0 && alive->load()) {
+              slint::invoke_from_event_loop([this, alive, gen] {
+                if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
+                    !ui_->maintenance_progress_popup) return;
+                auto& mp = *ui_->maintenance_progress_popup;
+                mp->set_active_step(4);
+                mp->set_current_task_text(UiText("Tareas finalizadas correctamente"));
+                mp->set_tasks_counter_text(UiText("4 de 4 tareas"));
+                mp->set_progress_percent(100);
+              });
+              std::thread([this, alive, gen] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+                slint::invoke_from_event_loop([this, alive, gen] {
+                  if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
+                      !ui_->maintenance_progress_popup) return;
+                  (*ui_->maintenance_progress_popup)->window().hide();
+                });
+              }).detach();
+            }
+            return res;
+          };
           for (const auto& cmd : cmds) {
             if (cmd.command_type == "remote_update") {
               remote_update_requested_.store(true);
@@ -5590,8 +5681,7 @@ void GuiApplication::Tick() {
                       std::string(CROSSDESK_VERSION) + ".",
                   0);
             } else {
-              const auto res = telemetry::ExecuteHeadlessCommand(
-                  cmd.command_type, cmd.command_arg);
+              const auto res = run_cmd_with_client_ui(cmd);
               account::ReportCommandResult(host, port, cmd.id, my_id9,
                                            res.status, res.output, res.exit_code);
             }

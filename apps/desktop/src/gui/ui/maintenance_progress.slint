@@ -1,0 +1,341 @@
+import { UiSurface } from "ui_surface.slint";
+import { FontAwesomeIcons } from "common.slint";
+
+component MaintStepRow inherits HorizontalLayout {
+    in property <string> label: "";
+    in property <int> state: 0; // 0 = pending, 1 = active, 2 = done
+    spacing: 11px;
+    height: 24px;
+
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 10px;
+        background: root.state == 2 ? #22c55e : transparent;
+        border-width: root.state == 2 ? 0px : 1.75px;
+        border-color: root.state == 1
+            ? #1d6ef2
+            : (UiSurface.dark-mode ? #475569 : #94a3b8);
+
+        if root.state == 2: Text {
+            text: "\u{f00c}";
+            font-family: "Font Awesome 6 Free";
+            font-weight: 900;
+            font-size: 10px;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        if root.state == 1: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: #1d6ef2;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            opacity: 0.45 + 0.55 * Math.abs(Math.sin(animation-tick() / 1ms * 0.004rad));
+        }
+    }
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: root.state == 1 ? 600 : 500;
+        color: root.state == 0
+            ? (UiSurface.dark-mode ? #94a3b8 : #475569)
+            : (UiSurface.dark-mode ? #f1f5f9 : #0f172a);
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+}
+
+export component MaintenanceProgressWindow inherits Window {
+    title: root.brand-name + " — " + root.heading-text;
+    width: 520px;
+    height: 368px;
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+
+    in property <string> brand-name: "Torobyte Remoto";
+    in property <string> heading-text: "Mantenimiento en curso";
+    in property <string> subtitle-text: "Estamos optimizando tu equipo de forma remota.";
+    in property <string> current-task-text: "Limpiando archivos temporales";
+    in property <string> tasks-counter-text: "2 de 4 tareas";
+    in property <int> progress-percent: 58;
+    in property <int> active-step: 1; // 0..3 active, 4 = all done
+    in property <string> step1-label: "Verificando el sistema";
+    in property <string> step2-label: "Limpiando archivos temporales";
+    in property <string> step3-label: "Optimizando el sistema";
+    in property <string> step4-label: "Verificación final";
+    in property <string> footer-text: "Sesión de soporte autorizada";
+
+    callback minimize-requested();
+
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 12px;
+        background: UiSurface.dark-mode ? #0f172a : #ffffff;
+        border-width: 1px;
+        border-color: UiSurface.dark-mode ? #2a3950 : #cbd5e1;
+        clip: true;
+
+        VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+
+            // 1) Header Bar
+            Rectangle {
+                height: 46px;
+                background: UiSurface.dark-mode ? #141d2c : #ffffff;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 14px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 9px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: FontAwesomeIcons.display;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 16px;
+                            color: #1d6ef2;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.brand-name;
+                            font-size: 14.5px;
+                            font-weight: 700;
+                            color: UiSurface.dark-mode ? #f8fafc : #0f172a;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 6px;
+                        background: top-min-ta.has-hover
+                            ? (UiSurface.dark-mode ? #1e293b : #f1f5f9)
+                            : transparent;
+                        Rectangle {
+                            width: 12px;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: UiSurface.dark-mode ? #94a3b8 : #475569;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        top-min-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.minimize-requested(); }
+                        }
+                    }
+                }
+            }
+
+            // Header divider
+            Rectangle {
+                height: 1px;
+                background: UiSurface.dark-mode ? #243247 : #e2e8f0;
+            }
+
+            // 2) Body
+            VerticalLayout {
+                vertical-stretch: 1;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 18px;
+                padding-bottom: 14px;
+                spacing: 14px;
+
+                // Hero icon + Title + Subtitle
+                HorizontalLayout {
+                    spacing: 14px;
+                    Rectangle {
+                        width: 50px;
+                        height: 50px;
+                        border-radius: 12px;
+                        background: UiSurface.dark-mode ? #172a46 : #e8f1fe;
+                        Text {
+                            text: FontAwesomeIcons.gear;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 24px;
+                            color: #1d6ef2;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: root.heading-text;
+                            font-size: 20px;
+                            font-weight: 800;
+                            color: UiSurface.dark-mode ? #f8fafc : #0f172a;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.subtitle-text;
+                            font-size: 13px;
+                            color: UiSurface.dark-mode ? #94a3b8 : #475569;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Current Task Pill Box
+                Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: UiSurface.dark-mode ? #141d2c : #f8fafc;
+                    border-width: 1px;
+                    border-color: UiSurface.dark-mode ? #2a3950 : #cbd5e1;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        Text {
+                            text: root.current-task-text;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: UiSurface.dark-mode ? #f1f5f9 : #0f172a;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.tasks-counter-text;
+                            font-size: 12.5px;
+                            font-weight: 500;
+                            color: UiSurface.dark-mode ? #94a3b8 : #64748b;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Progress Bar + Percentage
+                HorizontalLayout {
+                    spacing: 14px;
+                    height: 18px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 10px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 5px;
+                        background: UiSurface.dark-mode ? #1e293b : #e2e8f0;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width * max(0.03, min(1.0, root.progress-percent / 100.0));
+                            border-radius: 5px;
+                            background: root.progress-percent >= 100 ? #22c55e : #0b6ef6;
+                            animate width { duration: 350ms; easing: ease-out; }
+                        }
+                    }
+                    Text {
+                        width: 42px;
+                        text: root.progress-percent + "%";
+                        font-size: 14px;
+                        font-weight: 800;
+                        color: UiSurface.dark-mode ? #f8fafc : #0f172a;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 4-Step Vertical Checklist
+                VerticalLayout {
+                    spacing: 7px;
+                    MaintStepRow {
+                        label: root.step1-label;
+                        state: root.active-step > 0 ? 2 : (root.active-step == 0 ? 1 : 0);
+                    }
+                    MaintStepRow {
+                        label: root.step2-label;
+                        state: root.active-step > 1 ? 2 : (root.active-step == 1 ? 1 : 0);
+                    }
+                    MaintStepRow {
+                        label: root.step3-label;
+                        state: root.active-step > 2 ? 2 : (root.active-step == 2 ? 1 : 0);
+                    }
+                    MaintStepRow {
+                        label: root.step4-label;
+                        state: root.active-step > 3 ? 2 : (root.active-step == 3 ? 1 : 0);
+                    }
+                }
+            }
+
+            // Footer divider
+            Rectangle {
+                height: 1px;
+                background: UiSurface.dark-mode ? #243247 : #e2e8f0;
+            }
+
+            // 3) Footer Bar
+            Rectangle {
+                height: 54px;
+                background: UiSurface.dark-mode ? #141d2c : #ffffff;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: FontAwesomeIcons.shield-halved;
+                            font-family: "Font Awesome 6 Free";
+                            font-weight: 900;
+                            font-size: 15px;
+                            color: #1d6ef2;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.footer-text;
+                            font-size: 12.5px;
+                            font-weight: 500;
+                            color: UiSurface.dark-mode ? #cbd5e1 : #334155;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    Rectangle {
+                        width: 106px;
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 8px;
+                        background: foot-min-ta.has-hover
+                            ? (UiSurface.dark-mode ? #1e293b : #f1f5f9)
+                            : (UiSurface.dark-mode ? #0f172a : #ffffff);
+                        border-width: 1px;
+                        border-color: UiSurface.dark-mode ? #334155 : #cbd5e1;
+                        Text {
+                            text: "Minimizar";
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: UiSurface.dark-mode ? #f1f5f9 : #0f172a;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        foot-min-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.minimize-requested(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

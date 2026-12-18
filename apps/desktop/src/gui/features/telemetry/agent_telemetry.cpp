@@ -214,10 +214,67 @@ std::string EnsureValidUtf8Win(const std::string& raw) {
 std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   std::string out;
 #ifdef _WIN32
-  FILE* fp = _popen(cmd.c_str(), "r");
+  // Use CreateProcessW with CREATE_NO_WINDOW + SW_HIDE so NO cmd.exe or
+  // PowerShell console window ever flashes on the client's desktop.
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE hRead = nullptr;
+  HANDLE hWrite = nullptr;
+  if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+    if (exit_code_out) *exit_code_out = -1;
+    return "No se pudo crear el canal de diagnóstico.";
+  }
+  SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+  std::string full_cmd = "cmd.exe /d /s /c \"" + cmd + "\"";
+  const int wlen = MultiByteToWideChar(
+      CP_UTF8, 0, full_cmd.data(), static_cast<int>(full_cmd.size()), nullptr, 0);
+  std::wstring wcmd(static_cast<size_t>(std::max(1, wlen)) + 1, L'\0');
+  if (wlen > 0) {
+    MultiByteToWideChar(CP_UTF8, 0, full_cmd.data(),
+                        static_cast<int>(full_cmd.size()), wcmd.data(), wlen);
+  }
+
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  si.hStdOutput = hWrite;
+  si.hStdError = hWrite;
+  si.hStdInput = nullptr;
+
+  PROCESS_INFORMATION pi{};
+  const BOOL ok = CreateProcessW(
+      nullptr, wcmd.data(), nullptr, nullptr, TRUE,
+      CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi);
+  CloseHandle(hWrite);
+  if (!ok) {
+    CloseHandle(hRead);
+    if (exit_code_out) *exit_code_out = -1;
+    return "No se pudo iniciar el proceso de diagnóstico.";
+  }
+
+  char buf[512];
+  DWORD bytes_read = 0;
+  while (ReadFile(hRead, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
+    out.append(buf, bytes_read);
+    if (out.size() >= 60000) {
+      out.append("\n... (salida truncada)");
+      break;
+    }
+  }
+  CloseHandle(hRead);
+  WaitForSingleObject(pi.hProcess, 180000);
+  DWORD exit_code = 0;
+  GetExitCodeProcess(pi.hProcess, &exit_code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  out = EnsureValidUtf8Win(out);
+  if (exit_code_out) *exit_code_out = static_cast<int>(exit_code);
+  return out;
 #else
   FILE* fp = popen(cmd.c_str(), "r");
-#endif
   if (!fp) {
     if (exit_code_out) *exit_code_out = -1;
     return "No se pudo iniciar el proceso de diagnóstico.";
@@ -230,14 +287,10 @@ std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
       break;
     }
   }
-#ifdef _WIN32
-  const int rc = _pclose(fp);
-  out = EnsureValidUtf8Win(out);
-#else
   const int rc = pclose(fp);
-#endif
   if (exit_code_out) *exit_code_out = rc;
   return out;
+#endif
 }
 
 std::string SanitizeHostArg(const std::string& raw) {
@@ -957,7 +1010,7 @@ CommandExecResult RunWindowsTempPs1(const std::string& script_body) {
       << script_body << "\r\n";
   }
   const std::string cmd =
-      "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+      "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" +
       PathToUtf8(script_path) + "\" 2>&1";
   res.output = RunCapturedPipe(cmd, &res.exit_code);
   fs::remove(script_path, ec);
@@ -1228,7 +1281,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   } else if (command_type == "diag_net") {
     cmd = "cmd /C \"ipconfig /all\" 2>&1";
   } else if (command_type == "diag_processes") {
-    cmd = "powershell -NoProfile -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
+    cmd = "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
   } else if (command_type == "diag_ping") {
     cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
