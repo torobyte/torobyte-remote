@@ -16,6 +16,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/graphics/IOGraphicsLib.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #include <IOSurface/IOSurface.h>
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <dlfcn.h>
@@ -281,6 +282,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   cb_desktop_data _on_data = nullptr;
   // Guards some variables that may be accessed on different threads.
   std::mutex lock_;
+  IOPMAssertionID display_wake_assertion_ = kIOPMNullAssertionID;
   // Provides captured desktop frames.
   SCStream *__strong stream_ = nil;
   // Currently selected display, or 0 if the full desktop is selected. This capturer does not
@@ -536,6 +538,17 @@ bool ScreenCapturerSckImpl::RefreshIdleDisplays(const std::function<bool(size_t)
 }
 
 int ScreenCapturerSckImpl::Start(bool show_cursor) {
+  // Wake a sleeping/locked Mac display immediately so the Lock Screen password
+  // prompt is visible and accepts keyboard input over remote control.
+  {
+    IOPMAssertionID wake_id = kIOPMNullAssertionID;
+    if (IOPMAssertionDeclareUserActivity(CFSTR("Torobyte Remote Session"),
+                                         kIOPMUserActiveLocal,
+                                         &wake_id) == kIOReturnSuccess &&
+        wake_id != kIOPMNullAssertionID) {
+      IOPMAssertionRelease(wake_id);
+    }
+  }
   SckHelper* helper;
   uint64_t session;
   {
@@ -545,6 +558,13 @@ int ScreenCapturerSckImpl::Start(bool show_cursor) {
       return -1;
     }
     if (capture_requested_) return 0;
+    if (display_wake_assertion_ == kIOPMNullAssertionID) {
+      IOPMAssertionCreateWithName(
+          kIOPMAssertionTypePreventUserIdleDisplaySleep,
+          kIOPMAssertionLevelOn,
+          CFSTR("Torobyte Remote Session Active"),
+          &display_wake_assertion_);
+    }
     show_cursor_ = show_cursor;
     capture_requested_ = true;
     stream_running_ = received_frame_ = recovery_pending_ = false;
@@ -658,6 +678,10 @@ int ScreenCapturerSckImpl::Stop() {
     LOG_INFO("Stopping stream");
     [stream_ stopCaptureWithCompletionHandler:nil];
     stream_ = nil;
+  }
+  if (display_wake_assertion_ != kIOPMNullAssertionID) {
+    IOPMAssertionRelease(display_wake_assertion_);
+    display_wake_assertion_ = kIOPMNullAssertionID;
   }
   if (privacy_) privacy_->CaptureChanged(false);
 
@@ -1084,7 +1108,16 @@ bool ScreenCapturerSckImpl::CheckCaptureHealth(uint64_t session) {
       last_delivery_ = now;
     }
   }
-  if (failure) RecoverCapture(generation, failure);
+  if (failure) {
+    IOPMAssertionID wake_id = kIOPMNullAssertionID;
+    if (IOPMAssertionDeclareUserActivity(CFSTR("Torobyte Remote Recovery"),
+                                         kIOPMUserActiveLocal,
+                                         &wake_id) == kIOReturnSuccess &&
+        wake_id != kIOPMNullAssertionID) {
+      IOPMAssertionRelease(wake_id);
+    }
+    RecoverCapture(generation, failure);
+  }
   if (retry) StartOrReconfigureCapturer();
   if (image) DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
   return true;

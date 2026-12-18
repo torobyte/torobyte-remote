@@ -452,9 +452,22 @@ Function RegisterInstalledService
         Abort
     ${EndIf}
 
+    ; Enable unattended SYSTEM lock-screen / pre-login host by default so technicians
+    ; can always view and type passwords on the Windows Login / Lock screen.
+    !if "${TARGET_ARCH}" == "x64"
+        SetRegView 64
+    !endif
+    WriteRegDWORD HKLM "SOFTWARE\CrossDesk\Unattended" "Enabled" 1
+    WriteRegDWORD HKLM "SOFTWARE\CrossDesk\Unattended" "SharedIdentityVersion" 1
+    !if "${TARGET_ARCH}" == "x64"
+        SetRegView 32
+    !endif
+
     ; Ensure the Windows lock-screen/SAS service starts automatically and immediately,
-    ; and register user-session autostart so Torobyte Remoto opens on login right away.
+    ; recovers on failure, and registers user-session autostart on login.
     nsExec::ExecToLog '"$SYSDIR\sc.exe" config ${PRODUCT_SERVICE_NAME} start= auto'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failure ${PRODUCT_SERVICE_NAME} reset= 86400 actions= restart/3000/restart/5000/restart/10000'
     Pop $0
     ExecWait '"$INSTDIR\TorobyteRemote.exe" --service-start' $0
     ${If} $0 != 0

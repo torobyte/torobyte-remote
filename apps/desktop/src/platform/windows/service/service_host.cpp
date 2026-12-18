@@ -1231,9 +1231,10 @@ void CrossDeskServiceHost::ClientProcessMonitorLoop() {
         WaitForSingleObject(stop_event_, 4000);
       }
     }
-    // An enabled host is independent of the GUI, including while Windows is
-    // between console sessions or the host is retrying startup.
-    if (enabled) continue;
+    // Keep TorobyteRemoteService alive whenever it runs as a Windows Service
+    // (or when unattended mode is enabled) so Winlogon / lock-screen capture
+    // and keyboard/password input are always ready even before user login.
+    if (enabled || !console_mode_) continue;
 
     if (GetTickCount64() - monitor_started_at <
         kCrossDeskClientMonitorStartupGraceMs) {

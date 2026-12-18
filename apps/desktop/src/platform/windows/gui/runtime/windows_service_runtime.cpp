@@ -134,6 +134,7 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
     windows_service_worker_ = std::make_unique<ServiceQueryWorker>(
         [allowed = windows_rdp_handoff_allowed_,
          connected = windows_rdp_handoff_connected_, next_handoff_tick = ULONGLONG{0},
+         next_autostart_service_tick = ULONGLONG{0},
          last_handoff_response = std::string{}]
         (const std::string& command) mutable {
           ServiceQueryResult result;
@@ -160,6 +161,19 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
           result.response = QueryCrossDeskService(
               command, command == "sas" ? kWindowsServiceSasTimeoutMs
                                         : kWindowsServiceQueryTimeoutMs);
+          if (command == "status" &&
+              (result.response.empty() ||
+               result.response.find("\"pipe_unavailable\"") != std::string::npos ||
+               result.response.find("\"pipe_connect_failed\"") != std::string::npos)) {
+            const ULONGLONG now = GetTickCount64();
+            if (now >= next_autostart_service_tick) {
+              next_autostart_service_tick = now + 10000;
+              if (StartCrossDeskService()) {
+                LOG_INFO("Started TorobyteRemoteService on demand for lock-screen support");
+                result.response = QueryCrossDeskService(command, 1000);
+              }
+            }
+          }
           if (command == "status") {
             // A successful service reply can still carry a pre-unlock sample.
             result.user_desktop_recovered = IsCurrentSessionUserDesktopActive();
