@@ -164,7 +164,7 @@ int ConfigCenter::Load(LoadMode mode) {
   language_ = LanguageFromSetting(
       ini_->GetLongValue(section_, "language", LanguageSettingValue(language_)));
 
-  enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", false);
+  enable_ip_direct_ = ini_->GetBoolValue(section_, "enable_ip_direct", true);
   ip_direct_only_ = ini_->GetBoolValue(section_, "ip_direct_only", false);
   connection_mode_ =
       enable_ip_direct_ &&
@@ -176,7 +176,7 @@ int ConfigCenter::Load(LoadMode mode) {
   persist_config_migration |= ini_->Delete(section_, "screen_capture_method");
 
   desktop_realtime_rate_control_.store(ini_->GetBoolValue(
-      section_, "desktop_realtime_rate_control", ini_->GetBoolValue(section_, "nvenc_single_pass", true)));
+      section_, "desktop_realtime_rate_control", ini_->GetBoolValue(section_, "nvenc_single_pass", false)));
   if (ini_->Delete(section_, "nvenc_single_pass")) {
     ini_->SetBoolValue(section_, "desktop_realtime_rate_control", desktop_realtime_rate_control_.load());
     persist_config_migration = true;
@@ -273,7 +273,7 @@ int ConfigCenter::Load(LoadMode mode) {
       signal_server_host_.clear();
       signal_server_port_ = 0;
     }
-    enable_ip_direct_ = false;
+    enable_ip_direct_ = true;
     ip_direct_only_ = false;
     connection_mode_ = CONNECTION_MODE::DEVICE_ID;
     ini_->SetBoolValue(section_, "enable_self_hosted", enable_self_hosted_);
@@ -284,6 +284,25 @@ int ConfigCenter::Load(LoadMode mode) {
     ini_->SetBoolValue(section_, "ip_direct_only", ip_direct_only_);
     ini_->SetValue(section_, "connection_mode", "id");
     ini_->SetBoolValue(section_, "torobyte_defaults_v2", true);
+    persist_config_migration = true;
+  }
+  // One-time migration v5: enable incoming LAN connections by default ("Aceptar"),
+  // switch to sharp EncoderDefault (disable blocky LowLoad rate control),
+  // and raise start bitrates to 16/10 Mbps for crisp remote desktop rendering.
+  if (!ini_->GetBoolValue(section_, "torobyte_defaults_v5", false)) {
+    enable_ip_direct_ = true;
+    desktop_realtime_rate_control_.store(false);
+    if (direct_start_bitrate_bps_ < kDefaultDirectStartBitrateBps) {
+      direct_start_bitrate_bps_ = kDefaultDirectStartBitrateBps;
+    }
+    if (relay_start_bitrate_bps_ < kDefaultRelayStartBitrateBps) {
+      relay_start_bitrate_bps_ = kDefaultRelayStartBitrateBps;
+    }
+    ini_->SetBoolValue(section_, "enable_ip_direct", true);
+    ini_->SetBoolValue(section_, "desktop_realtime_rate_control", false);
+    ini_->SetLongValue(section_, "direct_start_bitrate_bps", direct_start_bitrate_bps_);
+    ini_->SetLongValue(section_, "relay_start_bitrate_bps", relay_start_bitrate_bps_);
+    ini_->SetBoolValue(section_, "torobyte_defaults_v5", true);
     persist_config_migration = true;
   }
   enable_autostart_ =

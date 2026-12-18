@@ -795,6 +795,30 @@ void GuiApplication::TickLocalHost() {
                                  {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
                                  {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
                                  {"ts", static_cast<int64_t>(std::time(nullptr))}});
+              // Launch dedicated standalone MaintenanceProgressWindow directly on winsta0\default
+              // so the client ALWAYS sees the branded progress popup even if the main GUI is closed/minimized.
+              try {
+                wchar_t self_exe[MAX_PATH]{};
+                wchar_t pd[MAX_PATH]{};
+                if (GetModuleFileNameW(nullptr, self_exe, MAX_PATH) > 0) {
+                  std::filesystem::path dir =
+                      (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
+                          ? (std::filesystem::path(pd) / L"TorobyteRemoto")
+                          : std::filesystem::path(L"C:\\ProgramData\\TorobyteRemoto");
+                  std::wstring cmdline = L"\"" + std::wstring(self_exe) + L"\" --maint-popup \"" +
+                                         (dir / L"maint_ui_state.json").wstring() + L"\"";
+                  STARTUPINFOW si{};
+                  si.cb = sizeof(si);
+                  wchar_t desk[] = L"winsta0\\default";
+                  si.lpDesktop = desk;
+                  PROCESS_INFORMATION pi{};
+                  if (CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, FALSE,
+                                     NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                  }
+                }
+              } catch (...) {}
               std::thread([write_maint_state, done_flag, gen, heading, sub, s1, s2, s3, s4] {
                 const int pcts[3] = {48, 74, 90};
                 const int steps[3] = {1, 2, 3};

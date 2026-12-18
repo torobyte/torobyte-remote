@@ -4747,6 +4747,17 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
 #endif
     SyncDisplayWindows(view);
   });
+  stream->on_open_all_displays([this, &view] {
+    if (!ui_ || !view.session || !view.session->display_windows_supported_ ||
+        view.session->closing_) return;
+    const int total = static_cast<int>(view.display_tab_model->row_count());
+    const int active = view.window->get_selected_display();
+    for (int i = 0; i < total; ++i) {
+      if (i != active) {
+        view.window->invoke_open_display_window(i);
+      }
+    }
+  });
   stream->on_switch_display([this, &view](int tab) {
     if (tab >= 0 && size_t(tab) < view.tab_displays.size())
       SwitchStreamDisplay(view, view.tab_displays[tab]);
@@ -15086,7 +15097,7 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
       const std::string target_ip = found->ip_local;
       auto alive = ui_->account_alive;
       std::thread([this, alive, target_ip, remote_id, password] {
-        const bool lan_reachable = account::ProbeTcpPort(target_ip, 52888, 180);
+        const bool lan_reachable = account::ProbeTcpPort(target_ip, 52888, 300);
         slint::invoke_from_event_loop([this, alive, lan_reachable, target_ip, remote_id, password] {
           if (!alive->load() || !ui_) return;
           if (lan_reachable && LanAvailable()) {
@@ -18325,6 +18336,65 @@ void GuiApplication::Cleanup() {
   updater_.reset();
 #endif
   SDL_Quit();
+}
+
+int RunMaintenanceProgressPopup(const std::string& state_json_path) {
+  auto mp = ui::MaintenanceProgressWindow::create();
+  RegisterFontAwesome(mp->window());
+  mp->on_minimize_requested([] { slint::quit_event_loop(); });
+  mp->show();
+#ifdef _WIN32
+  if (HWND h = mp->window().win32_hwnd()) {
+    RECT rc{};
+    GetWindowRect(h, &rc);
+    const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
+    const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
+    const int sx = GetSystemMetrics(SM_CXSCREEN);
+    const int sy = GetSystemMetrics(SM_CYSCREEN);
+    SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
+                 std::max(0, (sy - wh) / 2), 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+  }
+#endif
+  auto started_at = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point completed_at{};
+  slint::Timer poll_timer;
+  poll_timer.start(
+      slint::TimerMode::Repeated, std::chrono::milliseconds(150),
+      [mp, state_json_path, started_at, completed_at]() mutable {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - started_at > std::chrono::minutes(4)) {
+          slint::quit_event_loop();
+          return;
+        }
+        try {
+          std::ifstream in(state_json_path, std::ios::binary);
+          if (!in) return;
+          auto j = nlohmann::json::parse(in, nullptr, false);
+          if (!j.is_object()) return;
+          mp->set_brand_name(UiText("Torobyte Remoto"));
+          mp->set_heading_text(UiText(j.value("heading", std::string("Mantenimiento en curso"))));
+          mp->set_subtitle_text(UiText(j.value("subtitle", std::string("Estamos optimizando tu equipo de forma remota."))));
+          mp->set_step1_label(UiText(j.value("s1", std::string("Verificando el sistema"))));
+          mp->set_step2_label(UiText(j.value("s2", std::string("Limpiando archivos temporales"))));
+          mp->set_step3_label(UiText(j.value("s3", std::string("Optimizando el sistema"))));
+          mp->set_step4_label(UiText(j.value("s4", std::string("Verificación final"))));
+          mp->set_current_task_text(UiText(j.value("task", std::string("Ejecutando…"))));
+          mp->set_tasks_counter_text(UiText(j.value("counter", std::string("1 de 4 tareas"))));
+          mp->set_active_step(j.value("step", 0));
+          mp->set_progress_percent(j.value("pct", 18));
+          if (j.value("completed", false) || !j.value("active", true)) {
+            if (completed_at == std::chrono::steady_clock::time_point{}) {
+              completed_at = now;
+            } else if (now - completed_at >= std::chrono::milliseconds(2200)) {
+              slint::quit_event_loop();
+            }
+          }
+        } catch (...) {}
+      });
+  mp->run();
+  return 0;
 }
 
 }  // namespace crossdesk

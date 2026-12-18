@@ -3061,15 +3061,29 @@ export component MainWindow inherits Window {
                             if root.settings-section == 4: SettingsGroup {
                                 title: GalleryStrings.texts[116];
                                 SettingsRow {
-                                    label: GalleryStrings.texts[257]; divider: true; label-reserve: 240px;
+                                    label: root.is-english ? "Incoming LAN connections" : "Conexiones de LAN entrantes";
+                                    divider: true; label-reserve: 240px;
                                     SettingsSelect {
-                                        x: parent.width - 224px; y: (parent.height - self.height) / 2; width: 210px;
-                                        accessible-label: GalleryStrings.texts[257]; enabled: root.network-mode-editable;
-                                        model: [GalleryStrings.texts[258], GalleryStrings.texts[247], GalleryStrings.texts[259]];
+                                        x: parent.width - 234px; y: (parent.height - self.height) / 2; width: 220px;
+                                        accessible-label: "Conexiones de LAN entrantes"; enabled: root.network-mode-editable;
+                                        model: root.is-english
+                                            ? ["Disabled", "Accept (ID + Local IP)", "Accept exclusively (IP only)"]
+                                            : ["Desactivado", "Aceptar (ID + IP local)", "Aceptar exclusivamente"];
                                         enabled-options: [!root.ip-only-saved || root.can-change-ip-only,
                                             root.can-change-ip-only || root.ip-only-saved,
                                             !root.ip-only-saved || root.can-change-ip-only];
                                         current-index <=> root.network-mode-index;
+                                    }
+                                }
+                                Rectangle {
+                                    height: 24px;
+                                    Text {
+                                        x: 14px; y: 2px; width: parent.width - 28px;
+                                        color: WorkbenchStyle.muted-text; font-size: 11px;
+                                        text: root.is-english
+                                            ? "Local area network connection (via IP address, auto-detected on same LAN)"
+                                            : "Conexión en red local (mediante dirección IP, detectada automáticamente en la misma red)";
+                                        overflow: elide;
                                     }
                                 }
                                 if !root.can-change-ip-only: Rectangle {

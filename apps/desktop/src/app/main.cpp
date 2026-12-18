@@ -33,6 +33,10 @@
 #include "app/exit_lock_watchdog.h"
 #include "config_center.h"
 #include "path_manager.h"
+
+namespace crossdesk {
+int RunMaintenanceProgressPopup(const std::string& state_json_path);
+}
 #include "platform/autostart_backend.h"
 #include "platform/instance_activation.h"
 #include "platform/single_instance.h"
@@ -421,6 +425,9 @@ int main(int argc, char* argv[]) {
     }
     std::string error;
     return crossdesk::RemotePrintManager::InstallVirtualPrinter(&error) ? 0 : 1;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--maint-popup") == 0) {
+    return crossdesk::RunMaintenanceProgressPopup(argv[2]);
   }
   if (argc == 2 && std::strcmp(argv[1], "--uninstall-remote-printer") == 0) {
     try {

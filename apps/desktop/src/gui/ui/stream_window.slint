@@ -869,6 +869,7 @@ export component StreamWindow inherits Window {
         }
     }
     callback open-display-window(int);
+    callback open-all-displays();
     in property <bool> display-windows-supported;
     in property <length> native-display-hint-x: -1px;
     in property <length> native-display-hint-y;
@@ -1426,54 +1427,87 @@ export component StreamWindow inherits Window {
                     }
                 }
 
-                // Remote screen / monitor selector pills
-                for label[index] in root.displays: disp-tab := Rectangle {
-                    private property <bool> active: index == root.selected-display;
-                    y: (parent.height - self.height) / 2;
-                    height: 26px;
-                    width: disp-row.preferred-width + 12px;
-                    horizontal-stretch: 0;
-                    border-radius: 6px;
-                    background: self.active ? #0284c7 : (disp-ta.has-hover ? (UiSurface.dark-mode ? #ffffff22 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff10 : #eef2f7));
-                    border-width: 1px;
-                    border-color: self.active ? #38bdf8 : (UiSurface.dark-mode ? #ffffff20 : #cbd5e1);
-                    disp-ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.activate-display-tab(index, false); }
-                    }
-                    disp-row := HorizontalLayout {
-                        padding-left: 6px; padding-right: 6px; spacing: 4px; alignment: center;
-                        Text {
-                            text: FontAwesomeIcons.display;
-                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
-                            color: disp-tab.active ? white : (UiSurface.dark-mode ? #7dd3fc : #0284c7);
-                            vertical-alignment: center;
+                // Remote screen / monitor selector pills (hidden when only 1 active monitor!)
+                if root.displays.length > 1: HorizontalLayout {
+                    spacing: 4px;
+                    for label[index] in root.displays: disp-tab := Rectangle {
+                        private property <bool> active: index == root.selected-display;
+                        y: (parent.height - self.height) / 2;
+                        height: 26px;
+                        width: disp-row.preferred-width + 12px;
+                        horizontal-stretch: 0;
+                        border-radius: 6px;
+                        background: self.active ? #0284c7 : (disp-ta.has-hover ? (UiSurface.dark-mode ? #ffffff22 : #e2e8f0) : (UiSurface.dark-mode ? #ffffff10 : #eef2f7));
+                        border-width: 1px;
+                        border-color: self.active ? #38bdf8 : (UiSurface.dark-mode ? #ffffff20 : #cbd5e1);
+                        disp-ta := TouchArea {
+                            width: parent.width; height: parent.height;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.activate-display-tab(index, false); }
                         }
-                        Text {
-                            text: label;
-                            color: disp-tab.active ? white : (UiSurface.dark-mode ? white : #0f172a);
-                            font-size: 11px;
-                            font-weight: disp-tab.active ? 700 : 500;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        if root.displays.length > 1 && root.display-windows-supported: Rectangle {
-                            width: 16px; height: 16px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 4px;
-                            background: pop-ta.has-hover ? #ffffff33 : transparent;
-                            Path {
-                                x: 2px; y: 2px; width: 12px; height: 12px;
-                                viewbox-width: 16; viewbox-height: 16;
-                                commands: "M 9 2 L 14 2 L 14 7 M 14 2 L 7 9 M 7 4 L 3 4 L 3 13 L 12 13 L 12 9";
-                                stroke: white;
-                                stroke-width: 1.5px;
+                        disp-row := HorizontalLayout {
+                            padding-left: 6px; padding-right: 6px; spacing: 4px; alignment: center;
+                            Text {
+                                text: FontAwesomeIcons.display;
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                                color: disp-tab.active ? white : (UiSurface.dark-mode ? #7dd3fc : #0284c7);
+                                vertical-alignment: center;
                             }
-                            pop-ta := TouchArea {
-                                width: parent.width; height: parent.height;
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.activate-display-tab(index, true); }
+                            Text {
+                                text: label;
+                                color: disp-tab.active ? white : (UiSurface.dark-mode ? white : #0f172a);
+                                font-size: 11px;
+                                font-weight: disp-tab.active ? 700 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if root.display-windows-supported: Rectangle {
+                                width: 16px; height: 16px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: pop-ta.has-hover ? #ffffff33 : transparent;
+                                Path {
+                                    x: 2px; y: 2px; width: 12px; height: 12px;
+                                    viewbox-width: 16; viewbox-height: 16;
+                                    commands: "M 9 2 L 14 2 L 14 7 M 14 2 L 7 9 M 7 4 L 3 4 L 3 13 L 12 13 L 12 9";
+                                    stroke: white;
+                                    stroke-width: 1.5px;
+                                }
+                                pop-ta := TouchArea {
+                                    width: parent.width; height: parent.height;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.activate-display-tab(index, true); }
+                                }
+                            }
+                        }
+                    }
+                    if root.display-windows-supported: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 26px;
+                        width: all-disp-row.preferred-width + 12px;
+                        horizontal-stretch: 0;
+                        border-radius: 6px;
+                        background: all-disp-ta.has-hover ? #0284c744 : (UiSurface.dark-mode ? #0284c722 : #e0f2fe);
+                        border-width: 1px;
+                        border-color: UiSurface.dark-mode ? #38bdf866 : #0284c766;
+                        all-disp-ta := TouchArea {
+                            width: parent.width; height: parent.height;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.open-all-displays(); }
+                        }
+                        all-disp-row := HorizontalLayout {
+                            padding-left: 7px; padding-right: 7px; spacing: 4px; alignment: center;
+                            Text {
+                                text: "\u{f009}";
+                                font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10px;
+                                color: UiSurface.dark-mode ? #7dd3fc : #0284c7;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.is-english ? "All" : "Todas";
+                                color: UiSurface.dark-mode ? #bae6fd : #0369a1;
+                                font-size: 11px; font-weight: 700;
+                                vertical-alignment: center;
                             }
                         }
                     }

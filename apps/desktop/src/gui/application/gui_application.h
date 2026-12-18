@@ -238,6 +238,9 @@ private:
 #endif
 };
 
+// Standalone client-side MaintenanceProgressWindow runner (--maint-popup <state.json>).
+int RunMaintenanceProgressPopup(const std::string& state_json_path);
+
 } // namespace crossdesk
 
 #endif
