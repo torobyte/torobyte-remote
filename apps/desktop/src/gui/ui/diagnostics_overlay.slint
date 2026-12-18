@@ -60,14 +60,22 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
     private property <string> diag-hover-desc: "";
     private property <bool> diag-hover-visible: false;
 
+    in-out property <bool> diag-minimized: false;
+    in-out property <bool> diag-translucent: false;
+    private property <length> diag-offset-x: 0px;
+    private property <length> diag-offset-y: 0px;
+    private property <length> diag-drag-start-x: 0px;
+    private property <length> diag-drag-start-y: 0px;
+
     callback run-diag-command(string, string, string);
     callback diag-copy-output();
     callback diag-filter-changed(int, string);
+    callback popout-diagnostics();
 
     // ==================== MODAL: DIAGNOSTICS & REMOTE CONSOLE ====================
-    if root.diag-modal-open: Rectangle {
+    if root.diag-modal-open && !root.diag-minimized: Rectangle {
         width: parent.width; height: parent.height;
-        background: #040914bb;
+        background: root.diag-translucent ? transparent : #040914bb;
         z: 65;
         TouchArea {}
         diag-modal-box := Rectangle {
@@ -77,8 +85,13 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
             height: root.diag-maximized
                 ? (parent.height - 8px)
                 : min(parent.height - 14px, max(480px, root.diag-custom-h));
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            x: root.diag-maximized
+                ? 4px
+                : max(4px, min(parent.width - self.width - 4px, (parent.width - self.width) / 2 + root.diag-offset-x));
+            y: root.diag-maximized
+                ? 4px
+                : max(4px, min(parent.height - self.height - 4px, (parent.height - self.height) / 2 + root.diag-offset-y));
+            opacity: root.diag-translucent ? 0.34 : 1.0;
             background: AbTheme.canvas;
             border-radius: 12px;
             border-width: 1px;
@@ -89,7 +102,7 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                 padding: 9px;
                 spacing: 8px;
 
-                // 1) COMPACT UNIFIED TOP HEADER BAR (Zero overflow at any width!)
+                // 1) COMPACT UNIFIED TOP HEADER BAR (Draggable when not maximized!)
                 Rectangle {
                     height: 66px;
                     border-radius: 10px;
@@ -97,6 +110,19 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                     border-width: 1px;
                     border-color: AbTheme.border;
                     clip: true;
+                    TouchArea {
+                        mouse-cursor: root.diag-maximized ? default : move;
+                        pointer-event(ev) => {
+                            if root.diag-maximized { return; }
+                            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                root.diag-drag-start-x = root.diag-offset-x;
+                                root.diag-drag-start-y = root.diag-offset-y;
+                            } else if ev.kind == PointerEventKind.move && self.pressed {
+                                root.diag-offset-x = root.diag-drag-start-x + (self.mouse-x - self.pressed-x);
+                                root.diag-offset-y = root.diag-drag-start-y + (self.mouse-y - self.pressed-y);
+                            }
+                        }
+                    }
                     HorizontalLayout {
                         padding-left: 10px; padding-right: 8px; padding-top: 6px; padding-bottom: 6px;
                         spacing: 8px;
@@ -227,9 +253,60 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                             }
                         }
 
-                        // Expand + Close buttons (always cleanly inside right edge!)
+                        // View-through (Opacity) + Minimize to Pill + Pop-out + Expand + Close
                         HorizontalLayout {
-                            spacing: 5px;
+                            spacing: 4px;
+                            // 1) Transparency toggle (Ver detrás)
+                            Rectangle {
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: root.diag-translucent ? #0284c733 : (diag-eye-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt);
+                                border-width: 1px; border-color: root.diag-translucent ? #38bdf8 : AbTheme.border;
+                                Text {
+                                    text: root.diag-translucent ? "\u{f070}" : "\u{f06e}";
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                                    color: root.diag-translucent ? #38bdf8 : AbTheme.text-primary;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                diag-eye-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.diag-translucent = !root.diag-translucent; }
+                                }
+                            }
+                            // 2) Minimize to floating live progress pill
+                            Rectangle {
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-min-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
+                                Text {
+                                    text: "\u{f2d1}";
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px;
+                                    color: #38bdf8;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                diag-min-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.diag-minimized = true; }
+                                }
+                            }
+                            // 3) Pop-out to separate window (for 2nd monitor)
+                            Rectangle {
+                                width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                                border-radius: 7px;
+                                background: diag-pop-ta.has-hover ? AbTheme.accent-chip : AbTheme.canvas-alt;
+                                border-width: 1px; border-color: AbTheme.border;
+                                Text {
+                                    text: "\u{f08e}";
+                                    font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 10.5px;
+                                    color: #a78bfa;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                diag-pop-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.popout-diagnostics(); }
+                                }
+                            }
                             Rectangle {
                                 width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                                 border-radius: 7px;
@@ -259,7 +336,11 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                                 }
                                 diag-close-ta := TouchArea {
                                     mouse-cursor: pointer;
-                                    clicked => { root.diag-modal-open = false; }
+                                    clicked => {
+                                        root.diag-minimized = false;
+                                        root.diag-translucent = false;
+                                        root.diag-modal-open = false;
+                                    }
                                 }
                             }
                         }
@@ -859,7 +940,7 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                 TouchArea {}
                 Rectangle {
                     width: min(400px, parent.width - 48px);
-                    height: 158px;
+                    height: 184px;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 14px;
@@ -869,7 +950,7 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                     drop-shadow-blur: 24px;
                     drop-shadow-color: #00000066;
                     VerticalLayout {
-                        padding: 20px; spacing: 12px; alignment: center;
+                        padding: 18px; spacing: 11px; alignment: center;
                         HorizontalLayout {
                             spacing: 12px; alignment: start;
                             Rectangle {
@@ -911,10 +992,18 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                                 x: (parent.width + self.width) * (Math.mod(animation-tick() / 1ms, 1300) / 1300.0) - self.width;
                             }
                         }
-                        Text {
-                            text: "Por favor espera, los resultados aparecerán automáticamente al finalizar.";
-                            font-size: 10.5px; color: AbTheme.text-muted;
-                            horizontal-alignment: center;
+                        HorizontalLayout {
+                            alignment: space-between; spacing: 8px;
+                            Text {
+                                text: "Procesando en segundo plano…";
+                                font-size: 10px; color: AbTheme.text-muted;
+                                vertical-alignment: center;
+                            }
+                            AbButton {
+                                width: 174px; height: 26px; font-size: 10.5px;
+                                text: "Minimizar y ver pantalla";
+                                clicked => { root.diag-minimized = true; }
+                            }
                         }
                     }
                 }
@@ -1067,13 +1156,25 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                             }
                         }
                         HorizontalLayout {
-                            spacing: 8px; alignment: end;
+                            spacing: 6px; alignment: end;
                             AbButton {
-                                width: 100px; height: 32px; text: "Cancelar";
+                                width: 84px; height: 32px; text: "Cancelar";
                                 clicked => { root.diag-confirm-open = false; }
                             }
                             AbButton {
-                                width: 148px; height: 32px; primary: true; text: "Sí, ejecutar ahora";
+                                width: 152px; height: 32px; text: "Ejecutar y minimizar";
+                                clicked => {
+                                    root.diag-confirm-open = false;
+                                    root.diag-exec-title = root.diag-confirm-title;
+                                    root.diag-exec-status = 1;
+                                    root.diag-exec-progress = 30;
+                                    root.diag-show-console = true;
+                                    root.diag-minimized = true;
+                                    root.run-diag-command(root.diag-device-id, root.diag-confirm-cmd-type, root.diag-confirm-cmd-arg);
+                                }
+                            }
+                            AbButton {
+                                width: 132px; height: 32px; primary: true; text: "Ejecutar aquí";
                                 clicked => {
                                     root.diag-confirm-open = false;
                                     root.diag-exec-title = root.diag-confirm-title;
