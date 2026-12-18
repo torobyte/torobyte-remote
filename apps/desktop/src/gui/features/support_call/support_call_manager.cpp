@@ -624,6 +624,10 @@ void SupportCallManager::SetPreferredDevices(const std::string& mic_name,
   }
 }
 
+#ifdef __APPLE__
+int EnsureMacMicrophonePermission(bool request);
+#endif
+
 bool SupportCallManager::OpenAudio() {
   if (!SDL_WasInit(SDL_INIT_AUDIO)) {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
@@ -671,6 +675,20 @@ bool SupportCallManager::OpenAudio() {
     }
   }
   if (!capture_stream_) {
+    bool can_open_mic = true;
+#ifdef __APPLE__
+    const int mic_perm = EnsureMacMicrophonePermission(true);
+    if (mic_perm == 0) {
+      can_open_mic = false;
+      LOG_INFO("SupportCall: waiting for macOS microphone permission prompt");
+    } else if (mic_perm < 0) {
+      can_open_mic = false;
+      std::lock_guard lock(frame_mutex_);
+      last_error_ = "Permite el micrófono en Ajustes del Sistema > Privacidad y Seguridad > Micrófono.";
+      LOG_WARN("SupportCall: macOS microphone permission denied");
+    }
+#endif
+    if (can_open_mic) {
     SDL_AudioDeviceID rec_id = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
     if (!want_mic.empty()) {
       int count = 0;
@@ -694,6 +712,7 @@ bool SupportCallManager::OpenAudio() {
       SDL_ResumeAudioStreamDevice(capture_stream_);
     } else {
       LOG_WARN("SupportCall: microphone capture unavailable: {}", SDL_GetError());
+    }
     }
   }
   return playback_stream_ != nullptr || capture_stream_ != nullptr;
@@ -1131,6 +1150,11 @@ void SupportCallManager::ApplyVideoBackgroundEffect(std::vector<uint8_t>& rgb, i
 
 void SupportCallManager::Poll(const SendPacketFn& send_packet) {
   if (!active_.load()) return;
+#ifdef __APPLE__
+  if (!capture_stream_ && mic_enabled_.load() && EnsureMacMicrophonePermission(false) == 1) {
+    OpenAudio();
+  }
+#endif
 
   // 1. Drain captured microphone audio in 20 ms wideband 24 kHz chunks (480 samples -> 246 bytes IMA-ADPCM).
   if (capture_stream_) {
@@ -1214,6 +1238,11 @@ void SupportCallManager::Poll(const SendPacketFn& send_packet) {
 void SupportCallManager::PollRtc(const SendAudioPcmFn& send_audio,
                                  const SendVideoNv12Fn& send_video) {
   if (!active_.load()) return;
+#ifdef __APPLE__
+  if (!capture_stream_ && mic_enabled_.load() && EnsureMacMicrophonePermission(false) == 1) {
+    OpenAudio();
+  }
+#endif
 
   // 1. Drain captured microphone audio in exact 10 ms 48 kHz chunks (480 samples = 960 bytes for Opus).
   if (capture_stream_) {

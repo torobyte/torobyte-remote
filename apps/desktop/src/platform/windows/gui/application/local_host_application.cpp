@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 
 #include "interactive_desktop.h"
@@ -744,10 +746,14 @@ void GuiApplication::TickLocalHost() {
       if (port <= 0 || port > 65535) {
         port = config_center_ ? config_center_->GetDefaultSignalServerPort() : 9099;
       }
-      std::thread([this, host, port, id9]() {
-        const auto payload = telemetry::CollectSystemTelemetry(id9, CROSSDESK_VERSION);
-        const auto cmds = account::SendTelemetryHeartbeat(host, port, payload);
+      auto dispatch_host_cmds = [host, port, id9](const std::vector<account::PendingRemoteCommand>& cmds) {
+        static std::mutex active_mu;
+        static std::unordered_set<int64_t> active_ids;
         for (const auto& cmd : cmds) {
+          {
+            std::lock_guard<std::mutex> lk(active_mu);
+            if (!active_ids.insert(cmd.id).second) continue;
+          }
           if (cmd.command_type == "remote_update") {
             account::ReportCommandResult(
                 host, port, cmd.id, id9, "completed",
@@ -795,8 +801,6 @@ void GuiApplication::TickLocalHost() {
                                  {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
                                  {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
                                  {"ts", static_cast<int64_t>(std::time(nullptr))}});
-              // Launch dedicated standalone MaintenanceProgressWindow directly on winsta0\default
-              // so the client ALWAYS sees the branded progress popup even if the main GUI is closed/minimized.
               try {
                 wchar_t self_exe[MAX_PATH]{};
                 wchar_t pd[MAX_PATH]{};
@@ -848,7 +852,28 @@ void GuiApplication::TickLocalHost() {
             account::ReportCommandResult(host, port, cmd.id, id9,
                                          res.status, res.output, res.exit_code);
           }
+          {
+            std::lock_guard<std::mutex> lk(active_mu);
+            active_ids.erase(cmd.id);
+          }
         }
+      };
+      if (!host_cmd_longpoll_started_.exchange(true)) {
+        std::thread([this, host, port, id9, dispatch_host_cmds]() {
+          while (!stopping_) {
+            const auto cmds = account::WaitForPendingCommands(host, port, id9, 20);
+            if (!cmds.empty()) {
+              dispatch_host_cmds(cmds);
+            } else {
+              std::this_thread::sleep_for(std::chrono::milliseconds(600));
+            }
+          }
+        }).detach();
+      }
+      std::thread([this, host, port, id9, dispatch_host_cmds]() {
+        const auto payload = telemetry::CollectSystemTelemetry(id9, CROSSDESK_VERSION);
+        const auto cmds = account::SendTelemetryHeartbeat(host, port, payload);
+        if (!cmds.empty()) dispatch_host_cmds(cmds);
         host_telemetry_in_flight_.store(false);
       }).detach();
     } else {

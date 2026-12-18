@@ -5105,7 +5105,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         return;
       }
       const int64_t target_id = q.created_id;
-      for (int attempt = 0; attempt < 45 && alive->load(); ++attempt) {
+      for (int attempt = 0; attempt < 120 && alive->load(); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         auto cmds = account::FetchDeviceCommands(host, port, token, peer);
         for (const auto& c : cmds) {
@@ -5483,18 +5483,30 @@ void GuiApplication::Tick() {
     ui_->main->set_lan_listening(lan_->listening());
     if (lan_connecting_ && lan_connecting_->authorized) {
       lan_dialog->set_lan_open(false);
+      lan_fallback_remote_id_.clear();
+      lan_fallback_password_.clear();
       lan_connecting_.reset();
     } else if (lan_connecting_ && lan_connecting_->closing) {
-      const auto& observed = lan_connecting_->observed_host_key;
-      if (!observed.empty()) {
-        lan_dialog->set_lan_key_change(
-            UiText(lan_expected_key_ + "\n↓\n" + observed));
-        lan_dialog->set_lan_access_password("");
-        lan_expected_key_ = observed;
-        lan_saved_password_ = false;
-        lan_error_ = "HostKeyChanged";
+      const std::string fallback_id = std::exchange(lan_fallback_remote_id_, {});
+      const std::string fallback_pw = std::exchange(lan_fallback_password_, {});
+      if (!fallback_id.empty()) {
+        LOG_INFO("Auto-LAN did not complete ({}), falling back to cloud ID {}",
+                 lan_connecting_->error, fallback_id);
+        lan_connecting_.reset();
+        lan_error_.clear();
+        ConnectTo(fallback_id, fallback_pw.c_str(), !fallback_pw.empty());
+      } else {
+        const auto& observed = lan_connecting_->observed_host_key;
+        if (!observed.empty()) {
+          lan_dialog->set_lan_key_change(
+              UiText(lan_expected_key_ + "\n↓\n" + observed));
+          lan_dialog->set_lan_access_password("");
+          lan_expected_key_ = observed;
+          lan_saved_password_ = false;
+          lan_error_ = "HostKeyChanged";
+        }
+        lan_connecting_.reset();
       }
-      lan_connecting_.reset();
     }
     lan_dialog->set_lan_connecting(lan_connecting_ != nullptr);
     int retry_after = 0;
@@ -5677,20 +5689,37 @@ void GuiApplication::Tick() {
                 mp->set_active_step(0);
                 mp->set_progress_percent(18);
                 mp->show();
+                auto center_mp = [mp]() {
 #ifdef _WIN32
-                if (HWND h = mp->window().win32_hwnd()) {
-                  RECT rc{};
-                  GetWindowRect(h, &rc);
-                  const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
-                  const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
-                  const int sx = GetSystemMetrics(SM_CXSCREEN);
-                  const int sy = GetSystemMetrics(SM_CYSCREEN);
-                  SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
-                               std::max(0, (sy - wh) / 2), 0, 0,
-                               SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                  ShowWindow(h, SW_SHOWNOACTIVATE);
-                }
+                  if (HWND h = mp->window().win32_hwnd()) {
+                    RECT wa{};
+                    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+                      wa.left = 0; wa.top = 0;
+                      wa.right = GetSystemMetrics(SM_CXSCREEN);
+                      wa.bottom = GetSystemMetrics(SM_CYSCREEN);
+                    }
+                    RECT rc{};
+                    GetWindowRect(h, &rc);
+                    const float sf = std::max(1.0f, mp->window().scale_factor());
+                    const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : static_cast<int>(520.0f * sf);
+                    const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : static_cast<int>(418.0f * sf);
+                    const int x = wa.left + std::max(0, (static_cast<int>(wa.right - wa.left) - ww) / 2);
+                    const int y = wa.top + std::max(0, (static_cast<int>(wa.bottom - wa.top) - wh) / 2);
+                    SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0,
+                                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    ShowWindow(h, SW_SHOWNOACTIVATE);
+                  }
+#else
+                  SDL_Rect wa{};
+                  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &wa)) {
+                    const float x = static_cast<float>(wa.x) + std::max(0.0f, (static_cast<float>(wa.w) - 520.0f) * 0.5f);
+                    const float y = static_cast<float>(wa.y) + std::max(0.0f, (static_cast<float>(wa.h) - 418.0f) * 0.5f);
+                    mp->window().set_position(slint::LogicalPosition(slint::Point<float>{x, y}));
+                  }
 #endif
+                };
+                center_mp();
+                slint::Timer::single_shot(std::chrono::milliseconds(60), center_mp);
               });
               std::thread([this, alive, gen, done_flag, s2, s3, s4] {
                 const int pcts[3] = {48, 74, 90};
@@ -5849,18 +5878,28 @@ void GuiApplication::Tick() {
                 mp->set_active_step(step);
                 mp->set_progress_percent(j.value("pct", 25));
                 mp->show();
-                if (HWND h = mp->window().win32_hwnd()) {
-                  RECT rc{};
-                  GetWindowRect(h, &rc);
-                  const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
-                  const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
-                  const int sx = GetSystemMetrics(SM_CXSCREEN);
-                  const int sy = GetSystemMetrics(SM_CYSCREEN);
-                  SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
-                               std::max(0, (sy - wh) / 2), 0, 0,
-                               SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                  ShowWindow(h, SW_SHOWNOACTIVATE);
-                }
+                auto center_mp = [mp]() {
+                  if (HWND h = mp->window().win32_hwnd()) {
+                    RECT wa{};
+                    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+                      wa.left = 0; wa.top = 0;
+                      wa.right = GetSystemMetrics(SM_CXSCREEN);
+                      wa.bottom = GetSystemMetrics(SM_CYSCREEN);
+                    }
+                    RECT rc{};
+                    GetWindowRect(h, &rc);
+                    const float sf = std::max(1.0f, mp->window().scale_factor());
+                    const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : static_cast<int>(520.0f * sf);
+                    const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : static_cast<int>(418.0f * sf);
+                    const int x = wa.left + std::max(0, (static_cast<int>(wa.right - wa.left) - ww) / 2);
+                    const int y = wa.top + std::max(0, (static_cast<int>(wa.bottom - wa.top) - wh) / 2);
+                    SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0,
+                                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    ShowWindow(h, SW_SHOWNOACTIVATE);
+                  }
+                };
+                center_mp();
+                slint::Timer::single_shot(std::chrono::milliseconds(60), center_mp);
               }
             } else if (ui_->maintenance_progress_popup && last_service_maint_step >= 0 && !last_service_maint_hidden) {
               last_service_maint_hidden = true;
@@ -13605,8 +13644,8 @@ void GuiApplication::InitAccountSession() {
           return;
         }
         const int64_t cid = enq.created_id;
-        for (int attempt = 0; attempt < 90; ++attempt) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        for (int attempt = 0; attempt < 360; ++attempt) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(500));
           if (!alive->load()) return;
           auto cmds = account::FetchDeviceCommands(host, port, token, dev_id);
           for (const auto& c : cmds) {
@@ -15076,8 +15115,8 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
     password = thumbnail_->LoadConnectionPassword(
         remote_id, Thumbnail::ConnectionOrigin::Foreground);
   }
-  // Auto-detect same-LAN subnet: if remote IP shares our /24 and responds on TCP 52888 in <150ms,
-  // connect directly over Local LAN IP (zero cloud relay) using the same personal/saved password!
+  // Auto-detect same-LAN subnet: if remote IP shares our /24 and responds on TCP LAN port,
+  // connect directly over Local LAN IP (zero cloud relay) with silent fallback to Cloud ID.
   if (LanAvailable() && !found->ip_local.empty() && !password.empty() &&
       found->ip_local.find(':') == std::string::npos &&
       found->ip_local.rfind("127.", 0) != 0) {
@@ -15087,24 +15126,38 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
     };
     const std::string target_net = subnet24(found->ip_local);
     bool same_lan = false;
+    auto local_ifaces = lan_->interfaces();
+    if (local_ifaces.empty()) local_ifaces = lan::LocalIpInterfaces(false);
     if (!target_net.empty()) {
-      for (const auto& iface : lan_->interfaces()) {
+      for (const auto& iface : local_ifaces) {
         if (iface.address == found->ip_local) { same_lan = false; break; }
         if (subnet24(iface.address) == target_net) same_lan = true;
       }
     }
     if (same_lan) {
       const std::string target_ip = found->ip_local;
+      std::vector<unsigned> probe_ports = {52888u};
+      const unsigned my_port = lan_->PortFor(
+          local_ifaces.empty() ? std::string{} : local_ifaces.front().address);
+      if (my_port > 0 && my_port != 52888u) probe_ports.push_back(my_port);
       auto alive = ui_->account_alive;
-      std::thread([this, alive, target_ip, remote_id, password] {
-        const bool lan_reachable = account::ProbeTcpPort(target_ip, 52888, 300);
-        slint::invoke_from_event_loop([this, alive, lan_reachable, target_ip, remote_id, password] {
+      std::thread([this, alive, target_ip, remote_id, password, probe_ports] {
+        unsigned matched_port = 0;
+        for (unsigned p : probe_ports) {
+          if (account::ProbeTcpPort(target_ip, static_cast<int>(p), 300)) {
+            matched_port = p;
+            break;
+          }
+        }
+        slint::invoke_from_event_loop([this, alive, matched_port, target_ip, remote_id, password] {
           if (!alive->load() || !ui_) return;
-          if (lan_reachable && LanAvailable()) {
-            LOG_INFO("Auto-LAN detected: connecting directly to {}:52888 instead of cloud ID {}",
-                     target_ip, remote_id);
+          if (matched_port > 0 && LanAvailable()) {
+            LOG_INFO("Auto-LAN detected: connecting directly to {}:{} instead of cloud ID {}",
+                     target_ip, matched_port, remote_id);
             ui_->main->set_ab_status_text(UiText("⚡ Red local detectada · Conectando directo por IP " + target_ip + "…"));
-            ConnectLan(target_ip, 52888, password, true, false);
+            lan_fallback_remote_id_ = remote_id;
+            lan_fallback_password_ = password;
+            ConnectLan(target_ip, matched_port, password, true, false);
           } else {
             ConnectTo(remote_id, password.c_str(), !password.empty());
           }
@@ -18342,27 +18395,56 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
   auto mp = ui::MaintenanceProgressWindow::create();
   RegisterFontAwesome(mp->window());
   mp->on_minimize_requested([] { slint::quit_event_loop(); });
-  mp->show();
+  auto center_window = [mp]() {
 #ifdef _WIN32
-  if (HWND h = mp->window().win32_hwnd()) {
-    RECT rc{};
-    GetWindowRect(h, &rc);
-    const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
-    const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
-    const int sx = GetSystemMetrics(SM_CXSCREEN);
-    const int sy = GetSystemMetrics(SM_CYSCREEN);
-    SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
-                 std::max(0, (sy - wh) / 2), 0, 0,
-                 SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    ShowWindow(h, SW_SHOWNOACTIVATE);
-  }
+    RECT wa{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+      wa.left = 0; wa.top = 0;
+      wa.right = GetSystemMetrics(SM_CXSCREEN);
+      wa.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    const float sf = std::max(1.0f, mp->window().scale_factor());
+    int ww = static_cast<int>(520.0f * sf);
+    int wh = static_cast<int>(418.0f * sf);
+    if (HWND h = mp->window().win32_hwnd()) {
+      RECT rc{};
+      if (GetWindowRect(h, &rc) && (rc.right - rc.left) > 100 && (rc.bottom - rc.top) > 100) {
+        ww = rc.right - rc.left;
+        wh = rc.bottom - rc.top;
+      }
+      const int x = wa.left + std::max(0, (static_cast<int>(wa.right - wa.left) - ww) / 2);
+      const int y = wa.top + std::max(0, (static_cast<int>(wa.bottom - wa.top) - wh) / 2);
+      mp->window().set_position(slint::PhysicalPosition(slint::Point<int32_t>{x, y}));
+      SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0,
+                   SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      ShowWindow(h, SW_SHOWNOACTIVATE);
+      return;
+    }
+    const int x = wa.left + std::max(0, (static_cast<int>(wa.right - wa.left) - ww) / 2);
+    const int y = wa.top + std::max(0, (static_cast<int>(wa.bottom - wa.top) - wh) / 2);
+    mp->window().set_position(slint::PhysicalPosition(slint::Point<int32_t>{x, y}));
+#else
+    SDL_Rect wa{};
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &wa)) {
+      const float x = static_cast<float>(wa.x) + std::max(0.0f, (static_cast<float>(wa.w) - 520.0f) * 0.5f);
+      const float y = static_cast<float>(wa.y) + std::max(0.0f, (static_cast<float>(wa.h) - 418.0f) * 0.5f);
+      mp->window().set_position(slint::LogicalPosition(slint::Point<float>{x, y}));
+    }
 #endif
+  };
+  mp->show();
+  center_window();
   auto started_at = std::chrono::steady_clock::now();
   std::chrono::steady_clock::time_point completed_at{};
+  int center_ticks = 0;
   slint::Timer poll_timer;
   poll_timer.start(
       slint::TimerMode::Repeated, std::chrono::milliseconds(150),
-      [mp, state_json_path, started_at, completed_at]() mutable {
+      [mp, state_json_path, started_at, completed_at, center_window, center_ticks]() mutable {
+        if (center_ticks < 4) {
+          center_window();
+          ++center_ticks;
+        }
         const auto now = std::chrono::steady_clock::now();
         if (now - started_at > std::chrono::minutes(4)) {
           slint::quit_event_loop();

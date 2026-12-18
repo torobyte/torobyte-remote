@@ -436,6 +436,9 @@ std::vector<Interface> EnumerateInterfaces(InterfaceFilter filter) {
     append(a->ifa_addr, if_nametoindex(a->ifa_name), prefix);
   }
   freeifaddrs(list);
+  if (physical_only && result.empty()) {
+    return EnumerateInterfaces(InterfaceFilter::All);
+  }
 #endif
   std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
     const bool a_v6 = a.address.find(':') != std::string::npos;
@@ -465,9 +468,8 @@ std::string RandomHex(size_t bytes) {
 }
 bool ValidPassword(const std::string& password) {
   return password.size() >= 6 && password.size() <= 32 &&
-         password.find_first_not_of(
-             "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy"
-             "z") == std::string::npos;
+         std::all_of(password.begin(), password.end(),
+                     [](unsigned char ch) { return ch >= 0x21 && ch <= 0x7E; });
 }
 bool VerifyLanCertificate(X509* cert) {
   if (!cert || !X509_get0_pubkey(cert)) return false;

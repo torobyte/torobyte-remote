@@ -93,6 +93,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
   std::unique_ptr<lan::SessionManager> lan_;
   std::string lan_error_, lan_expected_key_;
+  std::string lan_fallback_remote_id_, lan_fallback_password_;
   bool lan_saved_password_ = false;
   std::shared_ptr<lan::Session> lan_connecting_;
   bool lan_stopping_ = false;
@@ -462,6 +463,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   uint64_t next_local_host_status_ = 0;
   uint64_t next_host_telemetry_poll_ = 0;
   std::atomic<bool> host_telemetry_in_flight_{false};
+  std::atomic<bool> host_cmd_longpoll_started_{false};
   uint64_t local_reconnect_request_ = 0;
   uint64_t local_reconnect_deadline_ = 0;
   bool local_reconnect_on_attach_ = false;

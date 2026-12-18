@@ -3413,11 +3413,14 @@ export component MainWindow inherits Window {
                     x: 16px; y: 90px; width: parent.width - 32px; height: 40px;
                     // Reserve five port digits. Long IPv6 addresses elide at a
                     // readable size; the picker and Copy retain the full value.
-                    private property <float> lan-font-scale: max(0.75, min(1,
-                        (copy-separator.x - 32px) / (lan-ip-metrics.preferred-width + lan-port-metrics.preferred-width)));
+                    private property <string> lan-display-ip-label: root.lan-interface-draft-index >= 0 && root.lan-interface-draft-index < root.lan-interface-labels.length
+                        ? root.lan-interface-labels[root.lan-interface-draft-index]
+                        : (root.lan-listener-ip != "" ? (root.lan-listener-ipv6 ? "[" + root.lan-listener-ip + "]" : root.lan-listener-ip) : "192.168.0.0");
+                    private property <float> lan-font-scale: max(0.72, min(1,
+                        (copy-separator.x - 36px) / max(1px, lan-ip-metrics.preferred-width + lan-port-metrics.preferred-width)));
                     lan-ip-metrics := Text {
                         visible: false; accessible-role: none;
-                        text: root.lan-interface-labels[root.lan-interface-draft-index];
+                        text: local-address-field.lan-display-ip-label;
                         font-size: 18px; font-weight: 600;
                     }
                     lan-port-metrics := Text {
@@ -3448,7 +3451,7 @@ export component MainWindow inherits Window {
                     lan-ip-picker := GroupFilter {
                         visible: root.lan-mode;
                         x: 4px; y: 2px;
-                        width: min(lan-ip-metrics.preferred-width * local-address-field.lan-font-scale + 16px,
+                        width: min(lan-ip-metrics.preferred-width * local-address-field.lan-font-scale + 28px,
                             copy-separator.x - 16px - lan-port-metrics.preferred-width * local-address-field.lan-font-scale);
                         height: parent.height - 4px;
                         embedded: true; text-size: 18px * local-address-field.lan-font-scale;

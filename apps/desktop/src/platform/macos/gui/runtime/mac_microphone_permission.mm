@@ -26,4 +26,20 @@ MicrophoneCapture::Permission MicrophoneCapture::CheckPermission(bool request) {
   }
 }
 
+int EnsureMacMicrophonePermission(bool request) {
+  switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+    case AVAuthorizationStatusAuthorized:
+      return 1;
+    case AVAuthorizationStatusNotDetermined:
+      if (request &&
+          [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"]) {
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+                                completionHandler:^(BOOL) {}];
+      }
+      return 0;
+    default:
+      return -1;
+  }
+}
+
 }  // namespace crossdesk
