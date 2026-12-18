@@ -106,9 +106,17 @@ struct SavedScriptInfo {
   int64_t id = 0;
   std::string name;
   std::string description;
+  std::string category = "Personalizado";
+  std::string os_target = "all";
   std::string command_type;
   std::string command_text;
   bool is_builtin = false;
+  bool enabled = true;
+  int icon_kind = 0;
+  std::string color_hex = "#0ea5e9";
+  bool warn_confirm = false;
+  int sort_order = 100;
+  std::string preset_key;
 };
 
 struct RemoteCommandResultInfo {

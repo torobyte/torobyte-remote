@@ -13985,18 +13985,49 @@ void GuiApplication::InitAccountSession() {
         auto scripts = account::FetchSavedScripts(host, port, token);
         slint::invoke_from_event_loop([this, alive, scripts = std::move(scripts), diag_os_kind, build_native_diag_rows, apply_diag_filter] {
           if (!alive->load() || !ui_) return;
-          auto rows = build_native_diag_rows(diag_os_kind);
-          const slint::Color custom_col = slint::Color::from_rgb_uint8(0x64, 0x74, 0x8b);
-          for (const auto& s : scripts) {
-            std::string ct = s.command_type;
-            std::transform(ct.begin(), ct.end(), ct.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            // Filter out incompatible custom scripts (e.g. PowerShell scripts on macOS/Linux)
-            if (diag_os_kind != 1 && ct == "powershell") continue;
-            if (diag_os_kind == 1 && ct == "bash") continue;
-            rows.push_back({UiText(s.name), UiText(s.command_text), UiText("Personalizado"),
-                            UiText(s.command_type), UiText(s.command_type), UiText(s.command_text),
-                            custom_col, 8, false});
+          auto parse_hex_color = [](const std::string& hex) -> slint::Color {
+            uint32_t rgb = 0x0ea5e9;
+            if (hex.size() == 7 && hex[0] == '#') {
+              try { rgb = static_cast<uint32_t>(std::stoul(hex.substr(1), nullptr, 16)); } catch (...) {}
+            }
+            return slint::Color::from_rgb_uint8(
+                static_cast<uint8_t>((rgb >> 16) & 0xFF),
+                static_cast<uint8_t>((rgb >> 8) & 0xFF),
+                static_cast<uint8_t>(rgb & 0xFF));
+          };
+          auto engine_for = [](const std::string& ct, int os_k) -> std::string {
+            if (ct == "powershell") return "PowerShell";
+            if (ct == "bash") return os_k == 2 ? "Zsh / Bash" : "Bash";
+            if (ct == "shell" || ct == "cmd") return os_k == 1 ? "CMD" : "Shell";
+            if (ct == "remote_update") return "Agente";
+            return os_k == 2 ? "Zsh / Bash" : (os_k == 3 ? "Bash" : "PowerShell");
+          };
+          const std::string want_os = (diag_os_kind == 2) ? "macos" : (diag_os_kind == 3 ? "linux" : "windows");
+          std::vector<ui::AbScriptRow> rows;
+          if (!scripts.empty()) {
+            // Use the technician's cloud-synced Diagnostics Center catalog!
+            for (const auto& s : scripts) {
+              if (!s.enabled) continue;
+              std::string os_t = s.os_target;
+              std::transform(os_t.begin(), os_t.end(), os_t.begin(),
+                             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+              if (!os_t.empty() && os_t != "all" && os_t != want_os) continue;
+              std::string ct = s.command_type;
+              std::transform(ct.begin(), ct.end(), ct.begin(),
+                             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+              if (os_t == "all") {
+                if (diag_os_kind != 1 && ct == "powershell") continue;
+                if (diag_os_kind == 1 && ct == "bash") continue;
+              }
+              const std::string desc = s.description.empty() ? s.command_text : s.description;
+              const std::string cat = s.category.empty() ? "Personalizado" : s.category;
+              rows.push_back({UiText(s.name), UiText(desc), UiText(cat),
+                              UiText(engine_for(ct, diag_os_kind)),
+                              UiText(s.command_type), UiText(s.command_text),
+                              parse_hex_color(s.color_hex), s.icon_kind, s.warn_confirm});
+            }
+          } else {
+            rows = build_native_diag_rows(diag_os_kind);
           }
           ui_->ab_all_diag_rows = std::move(rows);
           apply_diag_filter(ui_->main->get_ab_diag_cat_index(),

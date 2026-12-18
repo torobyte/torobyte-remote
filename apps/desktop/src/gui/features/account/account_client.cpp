@@ -1507,9 +1507,17 @@ std::vector<SavedScriptInfo> FetchSavedScripts(const std::string& host, int port
     s.id = sj.value("id", int64_t{0});
     s.name = sj.value("name", "");
     s.description = sj.value("description", "");
+    s.category = sj.value("category", std::string("Personalizado"));
+    s.os_target = sj.value("os_target", std::string("all"));
     s.command_type = sj.value("command_type", "powershell");
     s.command_text = sj.value("command_text", "");
     s.is_builtin = sj.value("is_builtin", false);
+    s.enabled = sj.value("enabled", true);
+    s.icon_kind = sj.value("icon_kind", 0);
+    s.color_hex = sj.value("color_hex", std::string("#0ea5e9"));
+    s.warn_confirm = sj.value("warn_confirm", false);
+    s.sort_order = sj.value("sort_order", 100);
+    s.preset_key = sj.value("preset_key", std::string(""));
     if (!s.name.empty()) out.push_back(std::move(s));
   }
   return out;

@@ -242,32 +242,63 @@ std::string RunCapturedPipe(const std::string& cmd, int* exit_code_out) {
   si.wShowWindow = SW_HIDE;
   si.hStdOutput = hWrite;
   si.hStdError = hWrite;
-  si.hStdInput = nullptr;
+  HANDLE hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  si.hStdInput = (hNul != INVALID_HANDLE_VALUE) ? hNul : nullptr;
 
   PROCESS_INFORMATION pi{};
   const BOOL ok = CreateProcessW(
       nullptr, wcmd.data(), nullptr, nullptr, TRUE,
       CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi);
   CloseHandle(hWrite);
+  if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
   if (!ok) {
     CloseHandle(hRead);
     if (exit_code_out) *exit_code_out = -1;
     return "No se pudo iniciar el proceso de diagnóstico.";
   }
 
-  char buf[512];
-  DWORD bytes_read = 0;
-  while (ReadFile(hRead, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
-    out.append(buf, bytes_read);
-    if (out.size() >= 60000) {
-      out.append("\n... (salida truncada)");
+  // Non-blocking drain with a strict 110s deadline so no stuck child process can
+  // hold the pipe open forever and cause technician-side timeouts.
+  char buf[1024];
+  const ULONGLONG deadline = GetTickCount64() + 110000ULL;
+  bool timed_out = false;
+  for (;;) {
+    DWORD avail = 0;
+    if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+      DWORD bytes_read = 0;
+      const DWORD to_read = std::min<DWORD>(avail, sizeof(buf));
+      if (ReadFile(hRead, buf, to_read, &bytes_read, nullptr) && bytes_read > 0) {
+        if (out.size() < 60000) {
+          out.append(buf, bytes_read);
+          if (out.size() >= 60000) out.append("\n... (salida truncada)");
+        }
+        continue;
+      }
+    }
+    if (WaitForSingleObject(pi.hProcess, 40) == WAIT_OBJECT_0) {
+      // Drain any trailing buffered bytes after process exit.
+      while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+        DWORD bytes_read = 0;
+        if (!ReadFile(hRead, buf, std::min<DWORD>(avail, sizeof(buf)), &bytes_read, nullptr) ||
+            bytes_read == 0) {
+          break;
+        }
+        if (out.size() < 60000) out.append(buf, bytes_read);
+      }
+      break;
+    }
+    if (GetTickCount64() >= deadline) {
+      timed_out = true;
+      TerminateProcess(pi.hProcess, 124);
+      out.append("\n[!] Proceso finalizado por límite de tiempo de seguridad (110s).");
       break;
     }
   }
   CloseHandle(hRead);
-  WaitForSingleObject(pi.hProcess, 180000);
-  DWORD exit_code = 0;
-  GetExitCodeProcess(pi.hProcess, &exit_code);
+  WaitForSingleObject(pi.hProcess, 3000);
+  DWORD exit_code = timed_out ? 124 : 0;
+  if (!timed_out) GetExitCodeProcess(pi.hProcess, &exit_code);
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
   out = EnsureValidUtf8Win(out);
@@ -989,11 +1020,21 @@ CommandExecResult HandleFsDelete(const std::string& raw_path) {
 CommandExecResult RunWindowsTempPs1(const std::string& script_body) {
   CommandExecResult res;
   std::error_code ec;
-  const fs::path tmp_dir = fs::temp_directory_path(ec);
+  // Store script under ProgramData\TorobyteRemoto\tmp so maint_full never deletes
+  // its own running script while cleaning C:\Windows\Temp and %TEMP%.
+  wchar_t pd[MAX_PATH]{};
+  fs::path script_dir =
+      (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
+          ? (fs::path(pd) / L"TorobyteRemoto" / L"tmp")
+          : fs::path(L"C:\\ProgramData\\TorobyteRemoto\\tmp");
+  fs::create_directories(script_dir, ec);
+  if (ec) {
+    script_dir = fs::temp_directory_path(ec);
+    if (ec) script_dir = fs::path("C:\\Windows\\Temp");
+  }
   const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
   const fs::path script_path =
-      (ec ? fs::path("C:\\Windows\\Temp") : tmp_dir) /
-      ("torobyte_cmd_" + std::to_string(now_ns) + ".ps1");
+      script_dir / ("torobyte_cmd_" + std::to_string(now_ns) + ".ps1");
   {
     std::ofstream f(script_path, std::ios::binary | std::ios::trunc);
     if (!f.is_open()) {
@@ -1287,6 +1328,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   } else if (command_type == "maint_full") {
     const std::string ps_script =
         "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$ProgressPreference = 'SilentlyContinue'\r\n"
         "$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\r\n"
         "$drv = Get-PSDrive -Name C\r\n"
         "$before = [double]$drv.Free\r\n"
@@ -1294,31 +1336,52 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "$totalGb = [math]::Round($totalBytes / 1GB, 1)\r\n"
         "Write-Output '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (Windows) ==='\r\n"
         "$script:totalCleanedBytes = [double]0\r\n"
-        "function Clean-DirSafe([string[]]$dirList) {\r\n"
+        "function Clean-DirSafe([string[]]$dirList, [int]$maxSec = 10) {\r\n"
         "  $filesDel = 0; $bytesDel = [double]0\r\n"
+        "  $sw = [System.Diagnostics.Stopwatch]::StartNew()\r\n"
         "  foreach ($d in $dirList) {\r\n"
-        "    if (-not $d -or -not (Test-Path -LiteralPath $d)) { continue }\r\n"
-        "    Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {\r\n"
-        "      $sz = $_.Length\r\n"
+        "    if ($sw.Elapsed.TotalSeconds -ge $maxSec) { break }\r\n"
+        "    if (-not $d -or -not [System.IO.Directory]::Exists($d)) { continue }\r\n"
+        "    $stack = New-Object System.Collections.Generic.Stack[string]\r\n"
+        "    $dirsToPrune = New-Object System.Collections.Generic.List[string]\r\n"
+        "    $stack.Push($d)\r\n"
+        "    while ($stack.Count -gt 0 -and $sw.Elapsed.TotalSeconds -lt $maxSec) {\r\n"
+        "      $cur = $stack.Pop()\r\n"
         "      try {\r\n"
-        "        $_.Attributes = 'Normal'\r\n"
+        "        foreach ($f in [System.IO.Directory]::EnumerateFiles($cur)) {\r\n"
+        "          if ($sw.Elapsed.TotalSeconds -ge $maxSec) { break }\r\n"
+        "          try {\r\n"
+        "            $fi = New-Object System.IO.FileInfo($f)\r\n"
+        "            $sz = $fi.Length\r\n"
+        "            if ($fi.IsReadOnly) { $fi.IsReadOnly = $false }\r\n"
+        "            [System.IO.File]::Delete($f)\r\n"
+        "            $filesDel++; $bytesDel += $sz\r\n"
+        "          } catch {}\r\n"
+        "        }\r\n"
         "      } catch {}\r\n"
         "      try {\r\n"
-        "        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop\r\n"
-        "        $filesDel++\r\n"
-        "        $bytesDel += $sz\r\n"
+        "        foreach ($sub in [System.IO.Directory]::EnumerateDirectories($cur)) {\r\n"
+        "          $stack.Push($sub)\r\n"
+        "          $dirsToPrune.Add($sub)\r\n"
+        "        }\r\n"
         "      } catch {}\r\n"
         "    }\r\n"
-        "    cmd.exe /c \"del /f /s /q `\"$d\\*.*`\" >nul 2>&1\" | Out-Null\r\n"
-        "    Get-ChildItem -LiteralPath $d -Directory -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {\r\n"
-        "      try {\r\n"
-        "        $_.Attributes = 'Normal'\r\n"
-        "        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop\r\n"
-        "      } catch {}\r\n"
+        "    for ($i = $dirsToPrune.Count - 1; $i -ge 0; $i--) {\r\n"
+        "      try { [System.IO.Directory]::Delete($dirsToPrune[$i], $false) } catch {}\r\n"
         "    }\r\n"
         "  }\r\n"
         "  $script:totalCleanedBytes += $bytesDel\r\n"
         "  return @{ files = $filesDel; mb = [math]::Round($bytesDel / 1MB, 1) }\r\n"
+        "}\r\n"
+        "function Run-Bounded([string]$exe, [string]$args, [int]$timeoutMs = 8000) {\r\n"
+        "  try {\r\n"
+        "    $psi = New-Object System.Diagnostics.ProcessStartInfo\r\n"
+        "    $psi.FileName = $exe; $psi.Arguments = $args\r\n"
+        "    $psi.CreateNoWindow = $true; $psi.UseShellExecute = $false\r\n"
+        "    $p = [System.Diagnostics.Process]::Start($psi)\r\n"
+        "    if ($p) { if (-not $p.WaitForExit($timeoutMs)) { try { $p.Kill() } catch {}; return $false }; return ($p.ExitCode -eq 0) }\r\n"
+        "  } catch {}\r\n"
+        "  return $false\r\n"
         "}\r\n"
         "$userProfiles = @()\r\n"
         "if (Test-Path 'C:\\Users') {\r\n"
@@ -1330,19 +1393,26 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "$userTempDirs = @()\r\n"
         "if ($env:TEMP) { $userTempDirs += $env:TEMP }\r\n"
         "foreach ($up in $userProfiles) { $ut = Join-Path $up 'AppData\\Local\\Temp'; if ($userTempDirs -notcontains $ut) { $userTempDirs += $ut } }\r\n"
-        "$rUserTemp = Clean-DirSafe $userTempDirs\r\n"
+        "$rUserTemp = Clean-DirSafe $userTempDirs 10\r\n"
         "$steps += @{ name = 'Temporales de usuario (%TEMP%)'; ok = $true; detail = ($rUserTemp.files.ToString() + ' arch. / ' + $rUserTemp.mb + ' MB') }\r\n"
         "# 2) Windows Temp & Prefetch\r\n"
-        "$rWinTemp = Clean-DirSafe @('C:\\Windows\\Temp', 'C:\\Windows\\Prefetch')\r\n"
+        "$rWinTemp = Clean-DirSafe @('C:\\Windows\\Temp', 'C:\\Windows\\Prefetch') 8\r\n"
         "$winTempDetail = if ($rWinTemp.files -gt 0) { $rWinTemp.files.ToString() + ' arch. / ' + $rWinTemp.mb + ' MB' } elseif (-not $isAdmin) { 'Requiere admin' } else { 'Limpio (0 arch.)' }\r\n"
         "$steps += @{ name = 'Windows\\Temp y Prefetch'; ok = ($isAdmin -or $rWinTemp.files -gt 0); detail = $winTempDetail }\r\n"
-        "# 3) Windows Update, DeliveryOptimization & WER dumps\r\n"
+        "# 3) Windows Update, DeliveryOptimization & WER dumps (bounded stop)\r\n"
         "$wuStopped = $false\r\n"
         "if ($isAdmin) {\r\n"
-        "  try { $wu = Get-Service wuauserv -EA SilentlyContinue; if ($wu -and $wu.Status -eq 'Running') { Stop-Service wuauserv -Force -EA Stop; $wuStopped = $true } } catch {}\r\n"
+        "  try {\r\n"
+        "    $wu = Get-Service wuauserv -EA SilentlyContinue\r\n"
+        "    if ($wu -and $wu.Status -eq 'Running') {\r\n"
+        "      Run-Bounded 'sc.exe' 'stop wuauserv' 4000 | Out-Null\r\n"
+        "      Start-Sleep -Milliseconds 900\r\n"
+        "      $wuStopped = $true\r\n"
+        "    }\r\n"
+        "  } catch {}\r\n"
         "}\r\n"
-        "$rWu = Clean-DirSafe @('C:\\Windows\\SoftwareDistribution\\Download', 'C:\\Windows\\SoftwareDistribution\\DeliveryOptimization', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportQueue', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive')\r\n"
-        "if ($wuStopped) { Start-Service wuauserv -EA SilentlyContinue }\r\n"
+        "$rWu = Clean-DirSafe @('C:\\Windows\\SoftwareDistribution\\Download', 'C:\\Windows\\SoftwareDistribution\\DeliveryOptimization', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportQueue', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive') 8\r\n"
+        "if ($wuStopped) { Run-Bounded 'sc.exe' 'start wuauserv' 3000 | Out-Null }\r\n"
         "$steps += @{ name = 'Windows Update y reportes WER'; ok = $true; detail = ($rWu.files.ToString() + ' arch. / ' + $rWu.mb + ' MB') }\r\n"
         "# 4) Browser caches (Chrome/Edge/Brave/Firefox - passwords & sessions untouched)\r\n"
         "$bDirs = @()\r\n"
@@ -1357,24 +1427,25 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "    Get-ChildItem $ffBase -Directory -EA SilentlyContinue | ForEach-Object { $bDirs += (Join-Path $_.FullName 'cache2') }\r\n"
         "  }\r\n"
         "}\r\n"
-        "$rBrowser = Clean-DirSafe $bDirs\r\n"
+        "$rBrowser = Clean-DirSafe $bDirs 10\r\n"
         "$steps += @{ name = 'Caché navegadores (sin claves)'; ok = $true; detail = ($rBrowser.files.ToString() + ' arch. / ' + $rBrowser.mb + ' MB') }\r\n"
-        "# 5) Recycle Bin\r\n"
-        "Clear-RecycleBin -Force -ErrorAction SilentlyContinue\r\n"
-        "$steps += @{ name = 'Papelera de reciclaje'; ok = $true; detail = 'Vaciada' }\r\n"
+        "# 5) Recycle Bin (safe non-blocking cleanup for Session 0 & user sessions)\r\n"
+        "$rBin = Clean-DirSafe @('C:\\$Recycle.Bin') 5\r\n"
+        "$binDetail = if ($rBin.files -gt 0) { $rBin.files.ToString() + ' arch. / ' + $rBin.mb + ' MB' } else { 'Vaciada' }\r\n"
+        "$steps += @{ name = 'Papelera de reciclaje'; ok = $true; detail = $binDetail }\r\n"
         "# 6) DNS & ARP\r\n"
-        "ipconfig /flushdns | Out-Null\r\n"
-        "arp -d * 2>$null | Out-Null\r\n"
+        "Run-Bounded 'ipconfig.exe' '/flushdns' 4000 | Out-Null\r\n"
+        "Run-Bounded 'arp.exe' '-d *' 4000 | Out-Null\r\n"
         "$steps += @{ name = 'Caché DNS y tabla ARP'; ok = $true; detail = 'Reiniciados' }\r\n"
-        "# 7) SSD TRIM\r\n"
+        "# 7) SSD TRIM (strict 10s cap via defrag.exe /L so HDDs never stall)\r\n"
         "$trimOk = $false\r\n"
-        "if ($isAdmin) { try { Optimize-Volume -DriveLetter C -ReTrim -ErrorAction Stop | Out-Null; $trimOk = $true } catch {} }\r\n"
+        "if ($isAdmin) { $trimOk = Run-Bounded 'defrag.exe' 'C: /L' 10000 }\r\n"
         "$trimDetail = if ($trimOk) { 'TRIM aplicado' } elseif (-not $isAdmin) { 'Requiere admin' } else { 'Verificado' }\r\n"
         "$steps += @{ name = 'Optimización SSD (TRIM)'; ok = $true; detail = $trimDetail }\r\n"
         "# 8) Print Spooler\r\n"
         "$sp = Get-Service -Name Spooler -ErrorAction SilentlyContinue\r\n"
         "if ($sp -and $sp.Status -ne 'Running' -and $isAdmin) {\r\n"
-        "  Start-Service Spooler -ErrorAction SilentlyContinue\r\n"
+        "  Run-Bounded 'sc.exe' 'start Spooler' 4000 | Out-Null\r\n"
         "  $sp = Get-Service -Name Spooler -ErrorAction SilentlyContinue\r\n"
         "}\r\n"
         "$spOk = ($null -ne $sp -and $sp.Status -eq 'Running')\r\n"
