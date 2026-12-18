@@ -12901,10 +12901,7 @@ void GuiApplication::RefreshPublicBranding(bool force) {
 #if defined(__APPLE__)
       ApplyMacCustomAppIcon(b.local_app_icon_path);
 #elif defined(_WIN32)
-      HWND main_hwnd = nullptr;
-      if (ui_ && ui_->main) {
-        main_hwnd = NativeWindowHandle(ui_->main->window());
-      }
+      HWND main_hwnd = ui_ ? ui_->main->window().win32_hwnd() : nullptr;
       ApplyWindowsCustomAppIcon(main_hwnd, b.local_app_icon_path);
 #endif
     }
