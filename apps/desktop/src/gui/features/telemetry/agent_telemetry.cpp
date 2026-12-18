@@ -1317,15 +1317,34 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   CommandExecResult res;
   std::string cmd;
 #ifdef _WIN32
+  const std::string custom_arg = TrimStr(command_arg);
   if (command_type == "diag_sysinfo") {
-    cmd = "cmd /C \"systeminfo | findstr /B /C:\"OS\" /C:\"Nombre\" /C:\"System\" /C:\"Memoria\" /C:\"Total\"\" 2>&1";
+    if (!custom_arg.empty()) {
+      cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
+    } else {
+      cmd = "cmd /C \"systeminfo | findstr /B /C:\"OS\" /C:\"Nombre\" /C:\"System\" /C:\"Memoria\" /C:\"Total\"\" 2>&1";
+    }
   } else if (command_type == "diag_net") {
-    cmd = "cmd /C \"ipconfig /all\" 2>&1";
+    if (!custom_arg.empty()) {
+      cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
+    } else {
+      cmd = "cmd /C \"ipconfig /all\" 2>&1";
+    }
   } else if (command_type == "diag_processes") {
+    if (!custom_arg.empty()) {
+      return RunWindowsTempPs1(custom_arg);
+    }
     cmd = "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
   } else if (command_type == "diag_ping") {
-    cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
+    if (custom_arg.find(' ') != std::string::npos) {
+      cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
+    } else {
+      cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
+    }
   } else if (command_type == "maint_full") {
+    if (!custom_arg.empty()) {
+      return RunWindowsTempPs1(custom_arg);
+    }
     const std::string ps_script =
         "$ErrorActionPreference = 'SilentlyContinue'\r\n"
         "$ProgressPreference = 'SilentlyContinue'\r\n"
@@ -1492,15 +1511,21 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     cmd = "cmd /C \"chcp 65001>nul & " + trimmed + "\" 2>&1";
   }
 #elif defined(__APPLE__)
+  const std::string custom_arg = TrimStr(command_arg);
   if (command_type == "diag_sysinfo") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "sw_vers && uname -a && uptime && df -h / 2>&1";
   } else if (command_type == "diag_net") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "ifconfig | grep -E '^[a-z]|inet ' 2>&1";
   } else if (command_type == "diag_processes") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "ps -Ao pid,pcpu,pmem,comm -r | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
+    if (custom_arg.find(' ') != std::string::npos) return RunPosixTempScript(custom_arg);
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     const std::string mac_script =
         "echo '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (macOS) ==='\n"
         "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
@@ -1545,15 +1570,21 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
     return RunPosixTempScript(body);
   }
 #else
+  const std::string custom_arg = TrimStr(command_arg);
   if (command_type == "diag_sysinfo") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "uname -a && uptime && free -h && df -h / 2>&1";
   } else if (command_type == "diag_net") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "ip -brief addr 2>&1 || ifconfig 2>&1";
   } else if (command_type == "diag_processes") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     cmd = "ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -n 16 2>&1";
   } else if (command_type == "diag_ping") {
+    if (custom_arg.find(' ') != std::string::npos) return RunPosixTempScript(custom_arg);
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
+    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
     const std::string mac_script =
         "echo '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (macOS) ==='\n"
         "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
