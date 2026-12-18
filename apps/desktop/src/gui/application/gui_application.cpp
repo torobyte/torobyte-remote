@@ -137,6 +137,39 @@ namespace {
 
 using namespace std::chrono_literals;
 
+std::string FriendlyDiagCommandName(const std::string& cmd_type,
+                                    const std::string& cmd_arg) {
+  if (cmd_type == "maint_full") return "Mantención completa y aceleración";
+  if (cmd_type == "maint_clean") return "Limpieza de archivos temporales";
+  if (cmd_type == "maint_optimize") return "Optimización del sistema";
+  if (cmd_type == "diag_disk") return "Espacio en todos los discos";
+  if (cmd_type == "diag_net") return "Diagnóstico Red / IPs";
+  if (cmd_type == "diag_top") return "Top procesos (CPU / RAM)";
+  if (cmd_type == "diag_sys") return "Información del equipo";
+  if (cmd_type == "diag_services") return "Servicios del sistema";
+  if (cmd_type == "remote_update") return "Actualización remota";
+  if (cmd_type == "powershell" || cmd_type == "shell" || cmd_type == "bash" || cmd_type == "script") {
+    if (cmd_arg.find("flushdns") != std::string::npos || cmd_arg.find("dscacheutil") != std::string::npos) {
+      return "Vaciar caché DNS (Flush DNS)";
+    }
+    if (cmd_arg.find("Spooler") != std::string::npos || cmd_arg.find("lpstat") != std::string::npos) {
+      return "Reiniciar Spooler de impresión";
+    }
+    if (cmd_arg.find("Responding") != std::string::npos || cmd_arg.find("HUNG=") != std::string::npos) {
+      return cmd_arg.find("Stop-Process") != std::string::npos || cmd_arg.find("kill -9") != std::string::npos
+                 ? "Destrabar programas congelados"
+                 : "Programas en ejecución / congelados";
+    }
+    if (cmd_arg.find("DISM") != std::string::npos) return "Verificar salud de Windows (DISM)";
+    if (cmd_arg.find("explorer") != std::string::npos || cmd_arg.find("Finder") != std::string::npos) {
+      return "Reiniciar Explorador / Finder";
+    }
+    if (cmd_arg.find("Automatic") != std::string::npos) return "Servicios automáticos caídos";
+    return cmd_type == "bash" ? "Comando Terminal macOS" : "Comando remoto";
+  }
+  return cmd_type;
+}
+
 bool IsHostOnlyRuntime() {
 #if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
   return true;
@@ -4992,10 +5025,17 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     // Keep the main-window modal hidden so Diagnostics renders cleanly over the remote session.
     ui_->main->set_ab_diag_modal_open(false);
   });
-  stream->on_run_diag_command([this](slint::SharedString dev_id,
-                                     slint::SharedString cmd_type,
-                                     slint::SharedString cmd_arg) {
+  stream->on_run_diag_command([this, &view](slint::SharedString dev_id,
+                                            slint::SharedString cmd_type,
+                                            slint::SharedString cmd_arg) {
     if (!ui_) return;
+    const auto stream_title = view.window->get_diag_exec_title();
+    if (!stream_title.empty()) {
+      ui_->main->set_ab_diag_exec_title(stream_title);
+    } else {
+      ui_->main->set_ab_diag_exec_title(UiText(
+          FriendlyDiagCommandName(std::string(cmd_type), std::string(cmd_arg))));
+    }
     ui_->main->invoke_ab_run_diag_command(dev_id, cmd_type, cmd_arg);
   });
   stream->on_diag_copy_output([this] {
@@ -5626,6 +5666,20 @@ void GuiApplication::Tick() {
                 mp->set_active_step(0);
                 mp->set_progress_percent(18);
                 mp->show();
+#ifdef _WIN32
+                if (HWND h = mp->window().win32_hwnd()) {
+                  RECT rc{};
+                  GetWindowRect(h, &rc);
+                  const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
+                  const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
+                  const int sx = GetSystemMetrics(SM_CXSCREEN);
+                  const int sy = GetSystemMetrics(SM_CYSCREEN);
+                  SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
+                               std::max(0, (sy - wh) / 2), 0, 0,
+                               SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                  ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+#endif
               });
               std::thread([this, alive, gen, done_flag, s2, s3, s4] {
                 const int pcts[3] = {48, 74, 90};
@@ -5726,6 +5780,86 @@ void GuiApplication::Tick() {
         if (alive->load() && ui_) ui_->telemetry_in_flight.store(false);
       }).detach();
     }
+#ifdef _WIN32
+    // Mirror maintenance progress popup when TorobyteRemoteService (local_host_application)
+    // executes a remote maintenance/diagnostic command in the background on Windows.
+    static auto last_service_maint_poll = std::chrono::steady_clock::time_point{};
+    static uint64_t last_service_maint_gen = 0;
+    static bool last_service_maint_hidden = false;
+    static int last_service_maint_step = -1;
+    if (now_t - last_service_maint_poll >= std::chrono::milliseconds(300)) {
+      last_service_maint_poll = now_t;
+      try {
+        wchar_t pd[MAX_PATH]{};
+        std::filesystem::path state_path =
+            (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
+                ? (std::filesystem::path(pd) / L"TorobyteRemoto" / L"maint_ui_state.json")
+                : std::filesystem::path(L"C:\\ProgramData\\TorobyteRemoto\\maint_ui_state.json");
+        std::error_code ec;
+        if (std::filesystem::exists(state_path, ec)) {
+          std::ifstream in(state_path, std::ios::binary);
+          auto j = nlohmann::json::parse(in, nullptr, false);
+          if (j.is_object()) {
+            const uint64_t gen = j.value("gen", uint64_t{0});
+            const int64_t ts = j.value("ts", int64_t{0});
+            const int64_t age = static_cast<int64_t>(std::time(nullptr)) - ts;
+            const bool active = j.value("active", false);
+            const bool completed = j.value("completed", false);
+            const int step = j.value("step", 0);
+            if (gen != last_service_maint_gen) {
+              last_service_maint_gen = gen;
+              last_service_maint_hidden = false;
+              last_service_maint_step = -1;
+            }
+            if ((active && age <= 180) || (completed && age <= 3)) {
+              if (!last_service_maint_hidden && step != last_service_maint_step) {
+                last_service_maint_step = step;
+                if (!ui_->maintenance_progress_popup) {
+                  ui_->maintenance_progress_popup.emplace(ui::MaintenanceProgressWindow::create());
+                  auto& mp = *ui_->maintenance_progress_popup;
+                  RegisterFontAwesome(mp->window());
+                  mp->on_minimize_requested([this] {
+                    last_service_maint_hidden = true;
+                    if (ui_ && ui_->maintenance_progress_popup) {
+                      (*ui_->maintenance_progress_popup)->window().hide();
+                    }
+                  });
+                }
+                auto& mp = *ui_->maintenance_progress_popup;
+                mp->set_brand_name(UiText("Torobyte Remoto"));
+                mp->set_heading_text(UiText(j.value("heading", std::string("Mantenimiento en curso"))));
+                mp->set_subtitle_text(UiText(j.value("subtitle", std::string("Estamos optimizando tu equipo de forma remota."))));
+                mp->set_step1_label(UiText(j.value("s1", std::string("Verificando el sistema"))));
+                mp->set_step2_label(UiText(j.value("s2", std::string("Limpiando archivos temporales"))));
+                mp->set_step3_label(UiText(j.value("s3", std::string("Optimizando el sistema"))));
+                mp->set_step4_label(UiText(j.value("s4", std::string("Verificación final"))));
+                mp->set_current_task_text(UiText(j.value("task", std::string("Ejecutando…"))));
+                mp->set_tasks_counter_text(UiText(j.value("counter", std::string("1 de 4 tareas"))));
+                mp->set_active_step(step);
+                mp->set_progress_percent(j.value("pct", 25));
+                mp->show();
+                if (HWND h = mp->window().win32_hwnd()) {
+                  RECT rc{};
+                  GetWindowRect(h, &rc);
+                  const int ww = (rc.right > rc.left) ? (rc.right - rc.left) : 520;
+                  const int wh = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 368;
+                  const int sx = GetSystemMetrics(SM_CXSCREEN);
+                  const int sy = GetSystemMetrics(SM_CYSCREEN);
+                  SetWindowPos(h, HWND_TOPMOST, std::max(0, (sx - ww) / 2),
+                               std::max(0, (sy - wh) / 2), 0, 0,
+                               SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                  ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+              }
+            } else if (ui_->maintenance_progress_popup && last_service_maint_step >= 0 && !last_service_maint_hidden) {
+              last_service_maint_hidden = true;
+              (*ui_->maintenance_progress_popup)->window().hide();
+            }
+          }
+        }
+      } catch (...) {}
+    }
+#endif
   }
   if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
@@ -13753,9 +13887,9 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_exec_status(1);
       ui_->main->set_ab_diag_exec_progress(35);
       std::string exec_title(ui_->main->get_ab_diag_exec_title());
-      if (exec_title.empty()) {
-        exec_title = std::string(cmd_type);
-        ui_->main->set_ab_diag_exec_title(cmd_type);
+      if (exec_title.empty() || exec_title == std::string(cmd_type)) {
+        exec_title = FriendlyDiagCommandName(std::string(cmd_type), std::string(cmd_arg));
+        ui_->main->set_ab_diag_exec_title(UiText(exec_title));
       }
       // Record live activity entry in "Últimas actividades en el equipo"
       const std::time_t now_t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());

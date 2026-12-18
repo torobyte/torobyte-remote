@@ -755,8 +755,72 @@ void GuiApplication::TickLocalHost() {
                     std::string(CROSSDESK_VERSION) + ".",
                 0);
           } else {
+            const std::string& ct = cmd.command_type;
+            const bool is_silent_bg = (ct.rfind("files_", 0) == 0 || ct == "wol");
+            auto write_maint_state = [](const nlohmann::json& j) {
+              try {
+                wchar_t pd[MAX_PATH]{};
+                std::filesystem::path dir =
+                    (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
+                        ? (std::filesystem::path(pd) / L"TorobyteRemoto")
+                        : std::filesystem::path(L"C:\\ProgramData\\TorobyteRemoto");
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                const auto tmp = dir / L"maint_ui_state.tmp";
+                const auto dst = dir / L"maint_ui_state.json";
+                {
+                  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                  if (out) out << j.dump();
+                }
+                std::filesystem::rename(tmp, dst, ec);
+                if (ec) {
+                  std::filesystem::copy_file(tmp, dst, std::filesystem::copy_options::overwrite_existing, ec);
+                  std::filesystem::remove(tmp, ec);
+                }
+              } catch (...) {}
+            };
+            auto done_flag = std::make_shared<std::atomic<bool>>(false);
+            const uint64_t gen = static_cast<uint64_t>(GetTickCount64());
+            const bool is_maint = (ct == "maint_full" || ct == "maint_clean" || ct == "maint_optimize");
+            const std::string heading = is_maint ? "Mantenimiento en curso" : "Diagnóstico remoto en curso";
+            const std::string sub = is_maint
+                ? "Estamos optimizando tu equipo de forma remota."
+                : "Un técnico autorizado está ejecutando tareas de soporte.";
+            const std::string s1 = "Verificando el sistema";
+            const std::string s2 = is_maint ? "Limpiando archivos temporales" : "Ejecutando diagnóstico remoto";
+            const std::string s3 = is_maint ? "Optimizando el sistema" : "Procesando resultados";
+            const std::string s4 = "Verificación final";
+            if (!is_silent_bg) {
+              write_maint_state({{"active", true}, {"gen", gen}, {"heading", heading},
+                                 {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
+                                 {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
+                                 {"ts", static_cast<int64_t>(std::time(nullptr))}});
+              std::thread([write_maint_state, done_flag, gen, heading, sub, s1, s2, s3, s4] {
+                const int pcts[3] = {48, 74, 90};
+                const int steps[3] = {1, 2, 3};
+                const char* ctrs[3] = {"2 de 4 tareas", "3 de 4 tareas", "4 de 4 tareas"};
+                const std::string lbls[3] = {s2, s3, s4};
+                for (int i = 0; i < 3; ++i) {
+                  for (int w = 0; w < 16 && !done_flag->load(); ++w) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                  }
+                  if (done_flag->load()) return;
+                  write_maint_state({{"active", true}, {"gen", gen}, {"heading", heading},
+                                     {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
+                                     {"task", lbls[i]}, {"counter", ctrs[i]}, {"step", steps[i]}, {"pct", pcts[i]},
+                                     {"ts", static_cast<int64_t>(std::time(nullptr))}});
+                }
+              }).detach();
+            }
             const auto res = telemetry::ExecuteHeadlessCommand(
                 cmd.command_type, cmd.command_arg);
+            done_flag->store(true);
+            if (!is_silent_bg) {
+              write_maint_state({{"active", false}, {"completed", true}, {"gen", gen}, {"heading", heading},
+                                 {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
+                                 {"task", "Tareas finalizadas correctamente"}, {"counter", "4 de 4 tareas"},
+                                 {"step", 4}, {"pct", 100}, {"ts", static_cast<int64_t>(std::time(nullptr))}});
+            }
             account::ReportCommandResult(host, port, cmd.id, id9,
                                          res.status, res.output, res.exit_code);
           }
