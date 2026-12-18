@@ -87,7 +87,7 @@ cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_u
 chmod +x "${MACOS_DIR}/crossdesk_updater"
 chmod +x "${MACOS_DIR}/${EXECUTABLE_NAME}"
 if [[ "${TOROBYTE_HOST_ONLY:-false}" == "true" || "${TOROBYTE_HOST_ONLY:-0}" == "1" ]]; then
-    touch "${MACOS_DIR}/torobyte_host_only.flag"
+    touch "${RESOURCES_DIR}/torobyte_host_only.flag"
 fi
 
 if [ -f "${ICON_PATH}" ]; then

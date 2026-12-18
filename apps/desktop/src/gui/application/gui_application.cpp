@@ -154,7 +154,8 @@ bool IsHostOnlyRuntime() {
           return true;
         }
         std::error_code ec;
-        if (std::filesystem::exists(exe.parent_path() / "torobyte_host_only.flag", ec)) {
+        if (std::filesystem::exists(exe.parent_path() / "torobyte_host_only.flag", ec) ||
+            std::filesystem::exists(exe.parent_path().parent_path() / "Resources" / "torobyte_host_only.flag", ec)) {
           return true;
         }
       }

@@ -144,7 +144,8 @@ std::string PlatformKey(const fs::path& executable, bool portable) {
   std::error_code flag_ec;
   const bool has_host_flag =
       !executable.empty() &&
-      fs::exists(executable.parent_path() / "torobyte_host_only.flag", flag_ec);
+      (fs::exists(executable.parent_path() / "torobyte_host_only.flag", flag_ec) ||
+       fs::exists(executable.parent_path().parent_path() / "Resources" / "torobyte_host_only.flag", flag_ec));
   const bool is_host =
 #if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
       true;
