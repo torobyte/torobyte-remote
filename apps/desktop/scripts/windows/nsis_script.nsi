@@ -147,6 +147,13 @@ installApp:
 
     ; Main application executable path
     File /oname=TorobyteRemote.exe "${APP_BUILD_DIR}\crossdesk.exe"
+    !ifdef HOST_ONLY
+        FileOpen $0 "$INSTDIR\torobyte_host_only.flag" w
+        FileWrite $0 "1"
+        FileClose $0
+    !else
+        Delete "$INSTDIR\torobyte_host_only.flag"
+    !endif
     File "${APP_BUILD_DIR}\crossdesk_updater.exe"
     ; Bundle service-side binaries required by the Windows service flow
     File "${APP_BUILD_DIR}\crossdesk_service.exe"

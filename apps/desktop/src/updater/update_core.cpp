@@ -141,11 +141,16 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
 std::string PlatformKey(const fs::path& executable, bool portable) {
   const auto exe_u8 = executable.u8string();
   const std::string exe_str(exe_u8.begin(), exe_u8.end());
+  std::error_code flag_ec;
+  const bool has_host_flag =
+      !executable.empty() &&
+      fs::exists(executable.parent_path() / "torobyte_host_only.flag", flag_ec);
   const bool is_host =
 #if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
       true;
 #else
-      (exe_str.find("Torobyte Remoto Host") != std::string::npos ||
+      (has_host_flag ||
+       exe_str.find("Torobyte Remoto Host") != std::string::npos ||
        exe_str.find("Torobyte Remote Host") != std::string::npos);
 #endif
 #if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))

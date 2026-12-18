@@ -137,6 +137,35 @@ namespace {
 
 using namespace std::chrono_literals;
 
+bool IsHostOnlyRuntime() {
+#if defined(TOROBYTE_HOST_ONLY) && TOROBYTE_HOST_ONLY
+  return true;
+#else
+  static const bool cached = []() -> bool {
+#if CROSSDESK_HAS_UPDATER
+    try {
+      const auto exe = updater::ExecutablePath();
+      if (!exe.empty()) {
+        const auto u8 = exe.u8string();
+        const std::string s(u8.begin(), u8.end());
+        if (s.find("Torobyte Remoto Host") != std::string::npos ||
+            s.find("Torobyte Remote Host") != std::string::npos ||
+            s.find("Torobyte Soporte Rapido") != std::string::npos) {
+          return true;
+        }
+        std::error_code ec;
+        if (std::filesystem::exists(exe.parent_path() / "torobyte_host_only.flag", ec)) {
+          return true;
+        }
+      }
+    } catch (...) {}
+#endif
+    return false;
+  }();
+  return cached;
+#endif
+}
+
 bool IsPreciseScrollEvent([[maybe_unused]] const slint::Window& window) {
 #ifdef __APPLE__
   return window.is_precise_scroll_event();
@@ -2235,13 +2264,7 @@ void GuiApplication::InitializeUi() {
   // Set this only at startup so dismissing the notice lasts until exit.
   ui_->main->set_wayland_notice_open(is_wayland_session);
 #endif
-  ui_->main->set_host_only_mode(
-#if TOROBYTE_HOST_ONLY
-      true
-#else
-      false
-#endif
-  );
+  ui_->main->set_host_only_mode(IsHostOnlyRuntime());
   InitAccountSession();
   ui_->main->set_release_note_blocks(ui_->release_note_blocks_model);
   RegisterFontAwesome(ui_->main->window());
@@ -2420,16 +2443,10 @@ void GuiApplication::InitializeSystemTray() {
   if (config_center_ && config_center_->IsExitLockEnabled()) {
     exit_lock::EnsureWatchdogSpawned();
   }
-#if TOROBYTE_HOST_ONLY
-  constexpr const char* kTrayTooltip = "Torobyte Remote Host";
+  const bool host_only_tray = IsHostOnlyRuntime();
+  const char* kTrayTooltip = host_only_tray ? "Torobyte Remote Host" : "Torobyte Remote";
 #if _WIN32
-  constexpr const wchar_t* kTrayTooltipWide = L"Torobyte Remote Host";
-#endif
-#else
-  constexpr const char* kTrayTooltip = "Torobyte Remote";
-#if _WIN32
-  constexpr const wchar_t* kTrayTooltipWide = L"Torobyte Remote";
-#endif
+  const wchar_t* kTrayTooltipWide = host_only_tray ? L"Torobyte Remote Host" : L"Torobyte Remote";
 #endif
 #if _WIN32
   ui_->tray = std::make_unique<WinTray>(
@@ -13141,7 +13158,7 @@ void GuiApplication::InitAccountSession() {
   }
   // Always fetch & cache server branding on launch (Full, Host, and QuickSupport!)
   RefreshPublicBranding(true);
-#if !TOROBYTE_HOST_ONLY
+  if (IsHostOnlyRuntime()) return;
   if (!ui_) return;
   ui_->account_session = account::LoadSession(cache_path_);
   SyncAccountMainBadge();
@@ -14507,7 +14524,6 @@ void GuiApplication::InitAccountSession() {
     RenderAddressBook();
     RefreshAddressBook();
   }
-#endif
 }
 
 void GuiApplication::OpenStandaloneChat(const std::string& raw_peer_id,
@@ -15486,16 +15502,13 @@ void GuiApplication::RefreshAddressBook() {
 }
 
 void GuiApplication::OpenAddressBookWindow() {
-#if TOROBYTE_HOST_ONLY
-  return;
-#else
+  if (IsHostOnlyRuntime()) return;
   if (!ui_) return;
   ui_->main->set_address_book_open(true);
   RenderAddressBook();
   if (ui_->account_session.has_value()) {
     RefreshAddressBook();
   }
-#endif
 }
 
 void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& session) {

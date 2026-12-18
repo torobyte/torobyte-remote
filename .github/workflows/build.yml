@@ -372,15 +372,21 @@ jobs:
           echo "sdk_version=${SDK_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Detected macOS SDK: ${SDK_VERSION}"
 
-      - name: Cache xmake dependencies & ccache
+      - name: Cache xmake dependencies
         uses: actions/cache@v5
         with:
-          path: |
-            ~/.xmake/packages
-            ~/Library/Caches/ccache
+          path: ~/.xmake/packages
           key: "${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-${{ hashFiles('xmake.lua', 'apps/desktop/xmake/platform.lua', 'apps/desktop/xmake/targets.lua', 'deps/thirdparty/**/*.lua') }}"
           restore-keys: |
             ${{ runner.os }}-xmake-deps-${{ matrix.cache_key }}-
+
+      - name: Cache xmake compiler object cache
+        uses: actions/cache@v5
+        with:
+          path: build/.build_cache
+          key: "${{ runner.os }}-xmake-buildcache-${{ matrix.cache_key }}-${{ github.run_id }}"
+          restore-keys: |
+            ${{ runner.os }}-xmake-buildcache-${{ matrix.cache_key }}-
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -447,6 +453,7 @@ jobs:
 
       - name: Build Torobyte Remote
         run: |
+          xmake g --ccache=y
           xmake f -p macosx -a ${{ matrix.binary_arch }} --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
           xmake b -vy crossdesk
 
@@ -505,10 +512,8 @@ jobs:
           path: torobyte-remote-macos-${{ matrix.arch }}-${{ env.VERSION_NUM }}.pkg
           if-no-files-found: error
 
-      - name: Build and package Torobyte Remote Host (.pkg)
+      - name: Package Torobyte Remote Host (.pkg) (reuses single binary)
         run: |
-          xmake f -p macosx -a ${{ matrix.binary_arch }} --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false --TOROBYTE_HOST_ONLY=true -vyD
-          xmake b -vy crossdesk
           TOROBYTE_HOST_ONLY=true ${{ matrix.package_script }} ${VERSION_NUM}
 
       - name: Verify packaged Host app
@@ -598,6 +603,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-xmake-deps-${{ matrix.cache }}-
 
+      - name: Cache xmake compiler object cache
+        uses: actions/cache@v5
+        with:
+          path: build/.build_cache
+          key: "${{ runner.os }}-xmake-buildcache-${{ matrix.cache }}-${{ github.run_id }}"
+          restore-keys: |
+            ${{ runner.os }}-xmake-buildcache-${{ matrix.cache }}-
+
       - name: Checkout code
         uses: actions/checkout@v5
 
@@ -661,23 +674,16 @@ jobs:
           if ($env:WINDOWS_ARCH -eq 'x64') {
             $amfArgs += "--AMD_AMF_SDK_DIR=$env:AMD_AMF_SDK_DIR"
           }
+          xmake g --ccache=y
           xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=false --USE_CUDA=$env:USE_CUDA @amfArgs -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           xmake b -vy crossdesk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH
 
-      - name: Build and package Windows Host installer (.exe)
+      - name: Package Windows Host & Soporte Rapido installers (reuses single binary)
         shell: pwsh
         run: |
-          $amfArgs = @()
-          if ($env:WINDOWS_ARCH -eq 'x64') {
-            $amfArgs += "--AMD_AMF_SDK_DIR=$env:AMD_AMF_SDK_DIR"
-          }
-          xmake f -v -p windows -a $env:WINDOWS_ARCH -m release --CROSSDESK_VERSION=$env:VERSION_NUM --CROSSDESK_PORTABLE=false --TOROBYTE_HOST_ONLY=true --USE_CUDA=$env:USE_CUDA @amfArgs -y
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          xmake b -vy crossdesk
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH -HostOnly
           ./apps/desktop/scripts/windows/pkg.ps1 -Version $env:VERSION_NUM -Arch $env:WINDOWS_ARCH -SoporteRapido
 

@@ -69,9 +69,6 @@ $application = Get-Item -LiteralPath (Join-Path $releaseDir "CrossDesk.exe")
 if (($application.VersionInfo.FileDescription -eq "Torobyte Remote Portable") -ne $Portable.IsPresent) {
   throw "The CrossDesk build in $releaseDir does not match the requested package type."
 }
-if ($HostOnly -and $application.VersionInfo.FileDescription -ne "Torobyte Remote Host") {
-  throw "Expected a Torobyte Remote Host build in $releaseDir (found: $($application.VersionInfo.FileDescription))."
-}
 
 # Check the application and runtime DLLs, not the NSIS bootstrap or the
 # virtual display driver bundle (which deliberately contains both architectures).
@@ -122,6 +119,7 @@ if ($SoporteRapido) {
   try {
     New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $releaseDir "crossdesk.exe") -Destination (Join-Path $stageDir "Torobyte Soporte Rapido.exe") -Force
+    Set-Content -LiteralPath (Join-Path $stageDir "torobyte_host_only.flag") -Value "1" -Encoding ASCII
     foreach ($helper in "crossdesk_privacy_cursor_helper.exe") {
       $hp = Join-Path $releaseDir $helper
       if (Test-Path -LiteralPath $hp -PathType Leaf) {
