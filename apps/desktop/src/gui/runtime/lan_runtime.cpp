@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <fstream>
 
 #include <display_stream_id.h>
 
@@ -81,8 +82,10 @@ void GuiRuntime::InitializeLan() {
       si.wShowWindow = SW_HIDE;
       PROCESS_INFORMATION pi{};
       std::string cmd =
-          "cmd.exe /C netsh advfirewall firewall show rule name=\"Torobyte Remote Direct IP\" >nul 2>&1 || "
-          "netsh advfirewall firewall add rule name=\"Torobyte Remote Direct IP\" dir=in action=allow protocol=TCP localport=52888 >nul 2>&1";
+          "cmd.exe /C (netsh advfirewall firewall show rule name=\"Torobyte Remote Direct IP\" >nul 2>&1 || "
+          "netsh advfirewall firewall add rule name=\"Torobyte Remote Direct IP\" dir=in action=allow protocol=TCP localport=52888 >nul 2>&1) & "
+          "(netsh advfirewall firewall show rule name=\"Torobyte Remote LAN Discovery\" >nul 2>&1 || "
+          "netsh advfirewall firewall add rule name=\"Torobyte Remote LAN Discovery\" dir=in action=allow protocol=UDP localport=52887 >nul 2>&1)";
       if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE,
                          CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         WaitForSingleObject(pi.hProcess, 4000);
@@ -205,8 +208,23 @@ void GuiRuntime::InitializeLan() {
       CloseRemoteSession(props);
   };
   try {
-    lan_ = std::make_unique<lan::SessionManager>(
-        LanDirectory(), std::move(hooks));
+    const auto dir = LanDirectory();
+    lan_ = std::make_unique<lan::SessionManager>(dir, std::move(hooks));
+    std::error_code ec;
+    if (std::filesystem::exists(dir / "personal_synced.flag", ec)) {
+      lan_personal_pw_synced_.store(true);
+    }
+    lan_discovery_.Start([this]() {
+      lan::LocalPeerAdvertisement adv;
+      {
+        std::lock_guard<std::mutex> lk(lan_adv_mutex_);
+        adv.id9 = lan_adv_id9_;
+      }
+      adv.lan_port = lan_active_port_.load();
+      adv.password_synced = lan_personal_pw_synced_.load();
+      adv.accepting = lan_accepting_state_.load();
+      return adv;
+    });
   } catch (const std::exception& error) {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
@@ -244,10 +262,30 @@ bool GuiRuntime::LanAvailable() const {
   return lan_ && !lan_stopping_ && !stopping_;
 }
 void GuiRuntime::TickLan() {
-  if (lan_) lan_->Tick();
+  if (lan_) {
+    lan_->Tick();
+    lan_accepting_state_.store(lan_->listening());
+    const auto& ifaces = lan_->interfaces();
+    const std::string addr = ifaces.empty() ? std::string{} : ifaces.front().address;
+    lan_active_port_.store(lan_->PortFor(addr));
+    std::string id_raw = std::string(client_id_);
+    if (id_raw.empty()) id_raw = settings_.ActiveIdentity();
+    std::string digits;
+    for (char c : id_raw) {
+      if (c >= '0' && c <= '9') digits.push_back(c);
+      if (digits.size() == 9) break;
+    }
+    if (digits.size() == 9) {
+      std::lock_guard<std::mutex> lk(lan_adv_mutex_);
+      if (lan_adv_id9_ != digits) lan_adv_id9_ = digits;
+    }
+  } else {
+    lan_accepting_state_.store(false);
+  }
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
     // Drain async authentication, media preparation and callbacks before
     // releasing the manager. A quick off/on waits here before rebinding.
+    lan_discovery_.Stop();
     lan_.reset();
     lan_stopping_ = false;
     if (!unattended_host_) InitializeLan();
@@ -348,6 +386,7 @@ void GuiRuntime::BeginShutdown() {
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   if (lan_) lan_->Stop();
+  lan_discovery_.Stop();
   CloseAllRemoteSessions();
   RestoreHostDisplayResolutions(true);
 }

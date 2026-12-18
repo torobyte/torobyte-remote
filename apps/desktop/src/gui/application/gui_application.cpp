@@ -5648,22 +5648,19 @@ void GuiApplication::Tick() {
             continue;
           }
           auto run_cmd_with_client_ui = [&](const account::PendingRemoteCommand& cmd) {
-            const std::string& ct = cmd.command_type;
-            const bool is_silent_bg =
-                (ct.rfind("files_", 0) == 0 || ct == "wol");
+            const auto ui_info = telemetry::DescribeCommandForClientUi(
+                cmd.command_type, cmd.command_arg);
+            const bool is_silent_bg = ui_info.silent;
             uint64_t gen = 0;
             auto done_flag = std::make_shared<std::atomic<bool>>(false);
             if (!is_silent_bg && alive->load() && ui_) {
               gen = ++ui_->maint_popup_gen;
-              const bool is_maint = (ct == "maint_full" || ct == "maint_clean" || ct == "maint_optimize");
-              std::string s1 = "Verificando el sistema";
-              std::string s2 = is_maint ? "Limpiando archivos temporales" : "Ejecutando diagnóstico remoto";
-              std::string s3 = is_maint ? "Optimizando el sistema" : "Procesando resultados";
-              std::string s4 = "Verificación final";
-              std::string heading = is_maint ? "Mantenimiento en curso" : "Diagnóstico remoto en curso";
-              std::string sub = is_maint
-                  ? "Estamos optimizando tu equipo de forma remota."
-                  : "Un técnico autorizado está ejecutando tareas de soporte.";
+              const std::string heading = ui_info.heading;
+              const std::string sub = ui_info.subtitle;
+              const std::string s1 = ui_info.step1;
+              const std::string s2 = ui_info.step2;
+              const std::string s3 = ui_info.step3;
+              const std::string s4 = ui_info.step4;
               slint::invoke_from_event_loop([this, alive, gen, heading, sub, s1, s2, s3, s4] {
                 if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen) return;
                 if (!ui_->maintenance_progress_popup) {
@@ -5747,12 +5744,13 @@ void GuiApplication::Tick() {
             const auto res = telemetry::ExecuteHeadlessCommand(cmd.command_type, cmd.command_arg);
             done_flag->store(true);
             if (!is_silent_bg && gen > 0 && alive->load()) {
-              slint::invoke_from_event_loop([this, alive, gen] {
+              const std::string done_msg = ui_info.done_text;
+              slint::invoke_from_event_loop([this, alive, gen, done_msg] {
                 if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
                     !ui_->maintenance_progress_popup) return;
                 auto& mp = *ui_->maintenance_progress_popup;
                 mp->set_active_step(4);
-                mp->set_current_task_text(UiText("Tareas finalizadas correctamente"));
+                mp->set_current_task_text(UiText(done_msg));
                 mp->set_tasks_counter_text(UiText("4 de 4 tareas"));
                 mp->set_progress_percent(100);
               });
@@ -6640,6 +6638,12 @@ bool GuiApplication::RequestPersonalPasswordChange(
   if (lan_ && !personal_password.empty() && personal_password.size() >= 6) {
     try {
       lan_->SetPassword(personal_password);
+      lan_personal_pw_synced_.store(true);
+      std::error_code ec;
+      const auto dir = LanDirectory();
+      std::filesystem::create_directories(dir, ec);
+      std::ofstream flag(dir / "personal_synced.flag", std::ios::binary | std::ios::trunc);
+      if (flag) flag << "1";
     } catch (...) {}
   }
   if (personal_password_pending_) {
@@ -11001,7 +11005,10 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     view.win_auto_unlock_dispatched = false;
     stream->set_session_duration_text("");
   }
-  stream->set_is_lan_connection(props->lan_session_ != nullptr);
+  if (props->lan_session_ != nullptr) {
+    stream->set_is_lan_connection(true);
+    stream->set_connection_route_kind(2);
+  }
   if (ui_) {
     const account::DeviceInfo* matched_dev = nullptr;
     const std::string rid = props->remote_id_;
@@ -11486,6 +11493,39 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const auto mode = props->traversal_mode_.load();
   const bool direct = mode == MiniRtcTraversalP2P &&
                       status == MiniRtcConnectionConnected;
+  auto is_private_lan_ep = [](const std::string& ep) -> bool {
+    if (ep.empty()) return false;
+    std::string host = ep;
+    if (host.front() == '[') {
+      const auto rb = host.find(']');
+      if (rb != std::string::npos) host = host.substr(1, rb - 1);
+    } else if (const auto col = host.rfind(':'); col != std::string::npos && host.find(':') == col) {
+      host = host.substr(0, col);
+    }
+    if (host.rfind("192.168.", 0) == 0 || host.rfind("10.", 0) == 0 ||
+        host.rfind("169.254.", 0) == 0 || host.rfind("fe80:", 0) == 0 ||
+        host.rfind("fc", 0) == 0 || host.rfind("fd", 0) == 0) {
+      return true;
+    }
+    if (host.rfind("172.", 0) == 0) {
+      const auto dot2 = host.find('.', 4);
+      if (dot2 != std::string::npos) {
+        try {
+          const int second = std::stoi(host.substr(4, dot2 - 4));
+          if (second >= 16 && second <= 31) return true;
+        } catch (...) {}
+      }
+    }
+    return false;
+  };
+  int route_kind = 0;
+  if (props->lan_session_ != nullptr) {
+    route_kind = 2;
+  } else if (direct) {
+    route_kind = is_private_lan_ep(net.remote_endpoint) ? 2 : 1;
+  }
+  stream->set_connection_route_kind(route_kind);
+  stream->set_is_lan_connection(route_kind == 2);
   stream->set_stats_connection_mode(UiText(mode == MiniRtcTraversalP2P
       ? localization::connection_mode_direct[localization_language_index_]
       : mode == MiniRtcTraversalRelay
@@ -12986,6 +13026,42 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
   }
 
   const auto password = thumbnail_->LoadConnectionPassword(remote_id, Thumbnail::ConnectionOrigin::Foreground);
+  const std::string id9 = StripNineDigits(remote_id);
+  if (LanAvailable() && id9.size() == 9 && ui_) {
+    auto alive = ui_->account_alive;
+    std::thread([this, alive, id9, remote_id, password] {
+      const auto discovered = lan::DiscoverLanPeerById(id9, 160);
+      slint::invoke_from_event_loop([this, alive, discovered, remote_id, password] {
+        if (!alive->load() || !ui_) return;
+        const bool cloud_online = signal_connected_.load();
+        if (discovered && LanAvailable() &&
+            (!cloud_online || (discovered->password_synced && !password.empty()))) {
+          if (!password.empty()) {
+            LOG_INFO("LAN UDP discovery matched {} at {}:{} (cloud_online={}, synced={})",
+                     remote_id, discovered->ip, discovered->port, cloud_online,
+                     discovered->password_synced);
+            lan_fallback_remote_id_ = cloud_online ? remote_id : std::string{};
+            lan_fallback_password_ = cloud_online ? password : std::string{};
+            ConnectLan(discovered->ip, discovered->port, password, true, false);
+            return;
+          }
+          // Offline LAN without saved password: open Direct IP auth dialog prefilled.
+          auto& lan_dialog = ui_->Window(false);
+          lan_expected_key_.clear();
+          lan_saved_password_ = false;
+          lan_error_.clear();
+          lan_dialog->set_lan_remote_address(UiText(discovered->ip));
+          lan_dialog->set_lan_remote_port(UiText(std::to_string(discovered->port)));
+          lan_dialog->set_lan_access_password("");
+          lan_dialog->set_lan_key_change("");
+          lan_dialog->set_lan_open(true);
+          return;
+        }
+        ConnectTo(remote_id, password.c_str(), !password.empty());
+      });
+    }).detach();
+    return;
+  }
   ConnectTo(remote_id, password.c_str(), !password.empty());
 }
 
@@ -15115,56 +15191,47 @@ void GuiApplication::ConnectFromAddressBook(int64_t device_row_id) {
     password = thumbnail_->LoadConnectionPassword(
         remote_id, Thumbnail::ConnectionOrigin::Foreground);
   }
-  // Auto-detect same-LAN subnet: if remote IP shares our /24 and responds on TCP LAN port,
-  // connect directly over Local LAN IP (zero cloud relay) with silent fallback to Cloud ID.
-  if (LanAvailable() && !found->ip_local.empty() && !password.empty() &&
-      found->ip_local.find(':') == std::string::npos &&
-      found->ip_local.rfind("127.", 0) != 0) {
-    auto subnet24 = [](const std::string& ip) -> std::string {
-      const auto p = ip.rfind('.');
-      return p == std::string::npos ? "" : ip.substr(0, p + 1);
-    };
-    const std::string target_net = subnet24(found->ip_local);
-    bool same_lan = false;
-    auto local_ifaces = lan_->interfaces();
-    if (local_ifaces.empty()) local_ifaces = lan::LocalIpInterfaces(false);
-    if (!target_net.empty()) {
-      for (const auto& iface : local_ifaces) {
-        if (iface.address == found->ip_local) { same_lan = false; break; }
-        if (subnet24(iface.address) == target_net) same_lan = true;
-      }
-    }
-    if (same_lan) {
-      const std::string target_ip = found->ip_local;
-      std::vector<unsigned> probe_ports = {52888u};
-      const unsigned my_port = lan_->PortFor(
-          local_ifaces.empty() ? std::string{} : local_ifaces.front().address);
-      if (my_port > 0 && my_port != 52888u) probe_ports.push_back(my_port);
-      auto alive = ui_->account_alive;
-      std::thread([this, alive, target_ip, remote_id, password, probe_ports] {
-        unsigned matched_port = 0;
-        for (unsigned p : probe_ports) {
-          if (account::ProbeTcpPort(target_ip, static_cast<int>(p), 300)) {
-            matched_port = p;
-            break;
+  // Layer 1 + Layer 2 LAN-First: broadcast UDP WHOIS on the local network (~15-160ms).
+  // - If peer replies on LAN and either Internet/cloud is offline OR its LAN password is synced
+  //   with the personal password, connect directly via ConnectLan (with silent fallback to Cloud ID).
+  // - Otherwise connect via ConnectTo where WebRTC ICE automatically establishes Direct LAN P2P
+  //   using the personal password / Allow approval and shows "⚡ LAN Directa" in the topbar.
+  const std::string id9 = StripNineDigits(remote_id);
+  if (LanAvailable() && id9.size() == 9 && ui_) {
+    auto alive = ui_->account_alive;
+    std::thread([this, alive, id9, remote_id, password] {
+      const auto discovered = lan::DiscoverLanPeerById(id9, 160);
+      slint::invoke_from_event_loop([this, alive, discovered, remote_id, password] {
+        if (!alive->load() || !ui_) return;
+        const bool cloud_online = signal_connected_.load();
+        if (discovered && LanAvailable() &&
+            (!cloud_online || (discovered->password_synced && !password.empty()))) {
+          if (!password.empty()) {
+            LOG_INFO("Auto-LAN UDP discovery matched {} at {}:{} (cloud_online={}, synced={})",
+                     remote_id, discovered->ip, discovered->port, cloud_online,
+                     discovered->password_synced);
+            ui_->main->set_ab_status_text(
+                UiText("⚡ Red local detectada · Conectando directo por IP " + discovered->ip + "…"));
+            lan_fallback_remote_id_ = cloud_online ? remote_id : std::string{};
+            lan_fallback_password_ = cloud_online ? password : std::string{};
+            ConnectLan(discovered->ip, discovered->port, password, true, false);
+            return;
           }
+          auto& lan_dialog = ui_->Window(false);
+          lan_expected_key_.clear();
+          lan_saved_password_ = false;
+          lan_error_.clear();
+          lan_dialog->set_lan_remote_address(UiText(discovered->ip));
+          lan_dialog->set_lan_remote_port(UiText(std::to_string(discovered->port)));
+          lan_dialog->set_lan_access_password("");
+          lan_dialog->set_lan_key_change("");
+          lan_dialog->set_lan_open(true);
+          return;
         }
-        slint::invoke_from_event_loop([this, alive, matched_port, target_ip, remote_id, password] {
-          if (!alive->load() || !ui_) return;
-          if (matched_port > 0 && LanAvailable()) {
-            LOG_INFO("Auto-LAN detected: connecting directly to {}:{} instead of cloud ID {}",
-                     target_ip, matched_port, remote_id);
-            ui_->main->set_ab_status_text(UiText("⚡ Red local detectada · Conectando directo por IP " + target_ip + "…"));
-            lan_fallback_remote_id_ = remote_id;
-            lan_fallback_password_ = password;
-            ConnectLan(target_ip, matched_port, password, true, false);
-          } else {
-            ConnectTo(remote_id, password.c_str(), !password.empty());
-          }
-        });
-      }).detach();
-      return;
-    }
+        ConnectTo(remote_id, password.c_str(), !password.empty());
+      });
+    }).detach();
+    return;
   }
   ConnectTo(remote_id, password.c_str(), !password.empty());
 }

@@ -761,8 +761,9 @@ void GuiApplication::TickLocalHost() {
                     std::string(CROSSDESK_VERSION) + ".",
                 0);
           } else {
-            const std::string& ct = cmd.command_type;
-            const bool is_silent_bg = (ct.rfind("files_", 0) == 0 || ct == "wol");
+            const auto ui_info = telemetry::DescribeCommandForClientUi(
+                cmd.command_type, cmd.command_arg);
+            const bool is_silent_bg = ui_info.silent;
             auto write_maint_state = [](const nlohmann::json& j) {
               try {
                 wchar_t pd[MAX_PATH]{};
@@ -787,15 +788,13 @@ void GuiApplication::TickLocalHost() {
             };
             auto done_flag = std::make_shared<std::atomic<bool>>(false);
             const uint64_t gen = static_cast<uint64_t>(GetTickCount64());
-            const bool is_maint = (ct == "maint_full" || ct == "maint_clean" || ct == "maint_optimize");
-            const std::string heading = is_maint ? "Mantenimiento en curso" : "Diagnóstico remoto en curso";
-            const std::string sub = is_maint
-                ? "Estamos optimizando tu equipo de forma remota."
-                : "Un técnico autorizado está ejecutando tareas de soporte.";
-            const std::string s1 = "Verificando el sistema";
-            const std::string s2 = is_maint ? "Limpiando archivos temporales" : "Ejecutando diagnóstico remoto";
-            const std::string s3 = is_maint ? "Optimizando el sistema" : "Procesando resultados";
-            const std::string s4 = "Verificación final";
+            const std::string heading = ui_info.heading;
+            const std::string sub = ui_info.subtitle;
+            const std::string s1 = ui_info.step1;
+            const std::string s2 = ui_info.step2;
+            const std::string s3 = ui_info.step3;
+            const std::string s4 = ui_info.step4;
+            const std::string done_msg = ui_info.done_text;
             if (!is_silent_bg) {
               write_maint_state({{"active", true}, {"gen", gen}, {"heading", heading},
                                  {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
@@ -846,7 +845,7 @@ void GuiApplication::TickLocalHost() {
             if (!is_silent_bg) {
               write_maint_state({{"active", false}, {"completed", true}, {"gen", gen}, {"heading", heading},
                                  {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
-                                 {"task", "Tareas finalizadas correctamente"}, {"counter", "4 de 4 tareas"},
+                                 {"task", done_msg}, {"counter", "4 de 4 tareas"},
                                  {"step", 4}, {"pct", 100}, {"ts", static_cast<int64_t>(std::time(nullptr))}});
             }
             account::ReportCommandResult(host, port, cmd.id, id9,

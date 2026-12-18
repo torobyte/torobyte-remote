@@ -72,8 +72,14 @@ int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
       } else if (enabled && !lan_stopping_) {
         const bool accept = !local_gui_ready_ && !SharedHostIdentity::GuiPresent();
         try {
-          if (accept && !lan_ && std::filesystem::exists(LanDirectory() / "identity.json"))
-            InitializeLan();
+          if (accept && !lan_) {
+            if (!std::filesystem::exists(LanDirectory() / "identity.json")) {
+              PrepareUnattendedLan();
+            }
+            if (std::filesystem::exists(LanDirectory() / "identity.json")) {
+              InitializeLan();
+            }
+          }
           if (lan_) lan_->SetAccepting(accept);
         } catch (const std::exception& failure) {
           LOG_WARN("Cannot resume unattended LAN listener: {}", failure.what());

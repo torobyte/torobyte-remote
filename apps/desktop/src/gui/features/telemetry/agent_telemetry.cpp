@@ -1538,4 +1538,238 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
   return res;
 }
 
+ClientCommandUiInfo DescribeCommandForClientUi(const std::string& command_type,
+                                               const std::string& command_arg) {
+  ClientCommandUiInfo info;
+  const std::string ct = ToLowerAscii(TrimStr(command_type));
+  const std::string arg_low = ToLowerAscii(command_arg);
+
+  if (ct.rfind("files_", 0) == 0 || ct.rfind("fs_", 0) == 0 ||
+      ct == "wol" || ct == "wake_on_lan" || ct == "open_call") {
+    info.silent = true;
+    return info;
+  }
+
+  if (ct == "maint_full") {
+    info.heading = "Mantención completa en curso";
+    info.subtitle = "Optimizando el rendimiento y liberando espacio de forma remota.";
+    info.step1 = "Analizando sistema y archivos temporales";
+    info.step2 = "Limpiando temporales, cachés y papelera";
+    info.step3 = "Optimizando red, DNS y memoria";
+    info.step4 = "Verificación final del equipo";
+    info.done_text = "Mantención completada correctamente";
+    return info;
+  }
+  if (ct == "maint_clean") {
+    info.heading = "Limpieza de archivos temporales";
+    info.subtitle = "Liberando espacio en disco de forma segura.";
+    info.step1 = "Escaneando carpetas temporales";
+    info.step2 = "Eliminando archivos temporales y cachés";
+    info.step3 = "Limpiando archivos residuales";
+    info.step4 = "Verificando espacio liberado";
+    info.done_text = "Limpieza completada correctamente";
+    return info;
+  }
+  if (ct == "maint_optimize") {
+    info.heading = "Optimización del sistema";
+    info.subtitle = "Ajustando servicios y rendimiento del equipo.";
+    info.step1 = "Revisando procesos y memoria";
+    info.step2 = "Limpiando caché de red y sistema";
+    info.step3 = "Optimizando servicios activos";
+    info.step4 = "Verificación final de rendimiento";
+    info.done_text = "Optimización completada correctamente";
+    return info;
+  }
+  if (ct == "remote_update") {
+    info.heading = "Actualización de Torobyte Remoto";
+    info.subtitle = "Instalando la versión más reciente de forma segura.";
+    info.step1 = "Verificando versión disponible";
+    info.step2 = "Descargando paquete oficial";
+    info.step3 = "Aplicando actualización del agente";
+    info.step4 = "Finalizando actualización";
+    info.done_text = "Actualización completada correctamente";
+    return info;
+  }
+  if (ct == "diag_net") {
+    info.heading = "Diagnóstico de red e IPs";
+    info.subtitle = "Revisando conectividad y adaptadores de red.";
+    info.step1 = "Detectando interfaces activas";
+    info.step2 = "Consultando direcciones IP y DNS";
+    info.step3 = "Verificando puerta de enlace";
+    info.step4 = "Enviando diagnóstico al técnico";
+    info.done_text = "Diagnóstico de red completado";
+    return info;
+  }
+  if (ct == "diag_ping") {
+    info.heading = "Prueba de conectividad de red";
+    info.subtitle = "Midiendo latencia y estabilidad de Internet.";
+    info.step1 = "Preparando prueba de conexión";
+    info.step2 = "Enviando paquetes de prueba (Ping)";
+    info.step3 = "Analizando latencia y pérdida";
+    info.step4 = "Enviando resultados al técnico";
+    info.done_text = "Prueba de conectividad completada";
+    return info;
+  }
+  if (ct == "diag_processes" || ct == "diag_top") {
+    info.heading = "Análisis de procesos (CPU / RAM)";
+    info.subtitle = "Midiendo el consumo de recursos en tiempo real.";
+    info.step1 = "Escaneando procesos en ejecución";
+    info.step2 = "Calculando uso de CPU y memoria RAM";
+    info.step3 = "Ordenando mayor consumo";
+    info.step4 = "Enviando informe al técnico";
+    info.done_text = "Análisis de procesos completado";
+    return info;
+  }
+  if (ct == "diag_sysinfo" || ct == "diag_sys") {
+    info.heading = "Información del sistema";
+    info.subtitle = "Recopilando datos de hardware y sistema operativo.";
+    info.step1 = "Leyendo versión del sistema operativo";
+    info.step2 = "Consultando hardware y memoria";
+    info.step3 = "Verificando tiempo de actividad";
+    info.step4 = "Enviando ficha técnica";
+    info.done_text = "Información del sistema recopilada";
+    return info;
+  }
+  if (ct == "diag_disk") {
+    info.heading = "Análisis de espacio en disco";
+    info.subtitle = "Revisando unidades de almacenamiento disponibles.";
+    info.step1 = "Detectando discos y particiones";
+    info.step2 = "Calculando espacio usado y libre";
+    info.step3 = "Evaluando almacenamiento disponible";
+    info.step4 = "Enviando reporte de disco";
+    info.done_text = "Análisis de disco completado";
+    return info;
+  }
+  if (ct == "diag_services") {
+    info.heading = "Revisión de servicios del sistema";
+    info.subtitle = "Verificando el estado de los servicios instalados.";
+    info.step1 = "Consultando servicios del sistema";
+    info.step2 = "Verificando servicios automáticos";
+    info.step3 = "Detectando posibles detenciones";
+    info.step4 = "Enviando reporte al técnico";
+    info.done_text = "Revisión de servicios completada";
+    return info;
+  }
+
+  // Inspect script/shell command content for specific preset processes
+  if (arg_low.find("flushdns") != std::string::npos ||
+      arg_low.find("dscacheutil") != std::string::npos ||
+      arg_low.find("flush-caches") != std::string::npos) {
+    info.heading = "Limpieza de caché DNS";
+    info.subtitle = "Actualizando la resolución de nombres de red.";
+    info.step1 = "Verificando adaptadores de red";
+    info.step2 = "Vaciando caché DNS del sistema";
+    info.step3 = "Renovando resolución de nombres";
+    info.step4 = "Confirmando estado de red";
+    info.done_text = "Caché DNS vaciada correctamente";
+    return info;
+  }
+  if (arg_low.find("spooler") != std::string::npos ||
+      arg_low.find("lpstat") != std::string::npos) {
+    const bool restart = arg_low.find("restart-service") != std::string::npos;
+    info.heading = restart ? "Reiniciando cola de impresión" : "Estado de impresoras";
+    info.subtitle = restart
+        ? "Destrabando documentos y reiniciando el servicio de impresión."
+        : "Consultando impresoras instaladas y trabajos pendientes.";
+    info.step1 = "Consultando impresoras configuradas";
+    info.step2 = restart ? "Deteniendo servicio Spooler" : "Revisando cola de impresión activa";
+    info.step3 = restart ? "Reiniciando servicio de impresión" : "Verificando estado de impresoras";
+    info.step4 = "Confirmando estado al técnico";
+    info.done_text = restart ? "Cola de impresión reiniciada" : "Estado de impresoras enviado";
+    return info;
+  }
+  if (arg_low.find("responding") != std::string::npos ||
+      arg_low.find("hung=") != std::string::npos) {
+    const bool kill_mode = (arg_low.find("stop-process") != std::string::npos ||
+                            arg_low.find("kill -9") != std::string::npos);
+    if (kill_mode) {
+      info.heading = "Destrabando programas congelados";
+      info.subtitle = "Detectando y reiniciando aplicaciones sin responder.";
+      info.step1 = "Analizando ventanas y procesos activos";
+      info.step2 = "Identificando programas congelados";
+      info.step3 = "Cerrando y reiniciando aplicaciones";
+      info.step4 = "Verificando estabilidad del equipo";
+      info.done_text = "Programas destrabados correctamente";
+    } else {
+      info.heading = "Revisión de programas en ejecución";
+      info.subtitle = "Analizando aplicaciones activas y posibles bloqueos.";
+      info.step1 = "Listando aplicaciones abiertas";
+      info.step2 = "Verificando consumo de memoria RAM";
+      info.step3 = "Detectando programas sin responder";
+      info.step4 = "Enviando informe al técnico";
+      info.done_text = "Revisión de programas completada";
+    }
+    return info;
+  }
+  if (arg_low.find("dism") != std::string::npos) {
+    info.heading = "Verificación de salud de Windows";
+    info.subtitle = "Comprobando integridad de archivos del sistema (DISM).";
+    info.step1 = "Iniciando herramienta DISM";
+    info.step2 = "Escaneando imagen del sistema";
+    info.step3 = "Verificando componentes críticos";
+    info.step4 = "Generando informe de integridad";
+    info.done_text = "Verificación DISM completada";
+    return info;
+  }
+  if (arg_low.find("explorer") != std::string::npos ||
+      arg_low.find("finder") != std::string::npos) {
+    info.heading = "Reiniciando entorno gráfico";
+    info.subtitle = "Restableciendo el escritorio sin cerrar tus aplicaciones.";
+    info.step1 = "Preparando reinicio seguro";
+    info.step2 = "Cerrando interfaz del escritorio";
+    info.step3 = "Iniciando Explorador / Finder";
+    info.step4 = "Confirmando escritorio activo";
+    info.done_text = "Entorno gráfico reiniciado";
+    return info;
+  }
+  if (arg_low.find("get-psdrive") != std::string::npos ||
+      arg_low.find("df -h") != std::string::npos ||
+      arg_low.find("du -sh") != std::string::npos) {
+    info.heading = "Análisis de espacio en disco";
+    info.subtitle = "Revisando unidades y carpetas de mayor tamaño.";
+    info.step1 = "Detectando unidades y volúmenes";
+    info.step2 = "Calculando espacio usado y libre";
+    info.step3 = "Analizando carpetas principales";
+    info.step4 = "Enviando reporte de almacenamiento";
+    info.done_text = "Análisis de disco completado";
+    return info;
+  }
+  if (arg_low.find("diskutil info") != std::string::npos ||
+      arg_low.find("smart") != std::string::npos ||
+      arg_low.find("pmset") != std::string::npos) {
+    info.heading = "Salud de disco y batería";
+    info.subtitle = "Consultando estado SMART del disco y condición de batería.";
+    info.step1 = "Consultando unidad principal";
+    info.step2 = "Verificando estado SMART";
+    info.step3 = "Leyendo ciclos y salud de batería";
+    info.step4 = "Enviando diagnóstico al técnico";
+    info.done_text = "Diagnóstico de salud completado";
+    return info;
+  }
+  if (arg_low.find("automatic") != std::string::npos ||
+      arg_low.find("systemctl") != std::string::npos) {
+    info.heading = "Revisión de servicios automáticos";
+    info.subtitle = "Detectando servicios detenidos que deberían estar activos.";
+    info.step1 = "Consultando servicios del sistema";
+    info.step2 = "Filtrando servicios de inicio automático";
+    info.step3 = "Verificando estado de ejecución";
+    info.step4 = "Enviando listado al técnico";
+    info.done_text = "Revisión de servicios completada";
+    return info;
+  }
+
+  // Generic authorized remote command fallback — show a concise, readable summary of the command
+  info.heading = "Ejecutando tarea técnica";
+  info.subtitle = "Un técnico autorizado está ejecutando un comando de soporte.";
+  std::string preview = TrimStr(command_arg);
+  if (auto nl = preview.find('\n'); nl != std::string::npos) preview = preview.substr(0, nl);
+  if (preview.size() > 42) preview = preview.substr(0, 39) + "...";
+  info.step1 = "Validando solicitud autorizada";
+  info.step2 = preview.empty() ? "Ejecutando proceso remoto" : ("Ejecutando: " + preview);
+  info.step3 = "Capturando resultado técnico";
+  info.step4 = "Enviando respuesta al técnico";
+  info.done_text = "Tarea técnica completada";
+  return info;
+}
+
 }  // namespace crossdesk::telemetry

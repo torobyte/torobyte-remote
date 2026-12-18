@@ -33,6 +33,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/input/remote_input_dispatcher.h"
 #include "features/settings/settings_manager.h"
 #include "features/settings/remote_resolution_store.h"
+#include "network/lan/lan_discovery.h"
 #include "network/lan/lan_session_manager.h"
 #include "privacy_controller.h"
 #include "runtime/gui_state.h"
@@ -92,6 +93,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::shared_ptr<PeerEventHandler> ControllerEvents(const std::string& id);
   std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
   std::unique_ptr<lan::SessionManager> lan_;
+  lan::LanDiscoveryResponder lan_discovery_;
+  std::mutex lan_adv_mutex_;
+  std::string lan_adv_id9_;
+  std::atomic<unsigned> lan_active_port_{52888};
+  std::atomic<bool> lan_accepting_state_{false};
+  std::atomic<bool> lan_personal_pw_synced_{false};
   std::string lan_error_, lan_expected_key_;
   std::string lan_fallback_remote_id_, lan_fallback_password_;
   bool lan_saved_password_ = false;

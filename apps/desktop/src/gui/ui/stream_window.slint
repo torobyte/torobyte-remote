@@ -915,6 +915,7 @@ export component StreamWindow inherits Window {
     in property <string> guest-limit-time-text: "";
     in property <string> session-duration-text: "";
     in property <bool> is-lan-connection: false;
+    in property <int> connection-route-kind: 0; // 0 = Relé Nube, 1 = P2P Directo, 2 = LAN Directa
     in property <string> connection-mode-tooltip: "";
     in property <bool> has-saved-win-creds: false;
     in property <string> saved-win-user: "";
@@ -1838,35 +1839,46 @@ export component StreamWindow inherits Window {
                     clicked => { root.close-control-menus(); root.toggle-fullscreen(); }
                 }
 
-                // Connection mode badge pill: LAN · IP vs ID · Nube
+                // Connection mode badge pill: LAN Directa (2) vs P2P Directo (1) vs Relé Nube (0)
                 if root.session-duration-text != "": Rectangle {
                     y: (parent.height - self.height) / 2;
-                    width: root.is-lan-connection ? 76px : 78px;
+                    width: (root.is-lan-connection || root.connection-route-kind == 2) ? 98px
+                        : root.connection-route-kind == 1 ? 96px : 88px;
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
-                    background: root.is-lan-connection
+                    background: (root.is-lan-connection || root.connection-route-kind == 2)
                         ? (UiSurface.dark-mode ? #10b98126 : #d1fae5)
-                        : (UiSurface.dark-mode ? #0284c726 : #e0f2fe);
+                        : root.connection-route-kind == 1
+                            ? (UiSurface.dark-mode ? #06b6d426 : #cffafe)
+                            : (UiSurface.dark-mode ? #0284c726 : #e0f2fe);
                     border-width: 1px;
-                    border-color: root.is-lan-connection
+                    border-color: (root.is-lan-connection || root.connection-route-kind == 2)
                         ? (UiSurface.dark-mode ? #10b98188 : #05966988)
-                        : (UiSurface.dark-mode ? #38bdf877 : #0284c777);
+                        : root.connection-route-kind == 1
+                            ? (UiSurface.dark-mode ? #22d3ee88 : #0891b288)
+                            : (UiSurface.dark-mode ? #38bdf877 : #0284c777);
                     HorizontalLayout {
                         padding-left: 7px; padding-right: 7px; spacing: 4px; alignment: center;
                         Text {
-                            text: root.is-lan-connection ? FontAwesomeIcons.bolt : "\u{f0ac}";
+                            text: (root.is-lan-connection || root.connection-route-kind == 2) ? FontAwesomeIcons.bolt
+                                : root.connection-route-kind == 1 ? "\u{f0c1}" : "\u{f0ac}";
                             font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px;
-                            color: root.is-lan-connection
+                            color: (root.is-lan-connection || root.connection-route-kind == 2)
                                 ? (UiSurface.dark-mode ? #34d399 : #047857)
-                                : (UiSurface.dark-mode ? #38bdf8 : #0369a1);
+                                : root.connection-route-kind == 1
+                                    ? (UiSurface.dark-mode ? #22d3ee : #0e7490)
+                                    : (UiSurface.dark-mode ? #38bdf8 : #0369a1);
                             vertical-alignment: center;
                         }
                         Text {
-                            text: root.is-lan-connection ? "LAN · IP" : "ID · Nube";
-                            color: root.is-lan-connection
+                            text: (root.is-lan-connection || root.connection-route-kind == 2) ? "LAN Directa"
+                                : root.connection-route-kind == 1 ? "P2P Directo" : "Relé Nube";
+                            color: (root.is-lan-connection || root.connection-route-kind == 2)
                                 ? (UiSurface.dark-mode ? #6ee7b7 : #065f46)
-                                : (UiSurface.dark-mode ? #7dd3fc : #075985);
+                                : root.connection-route-kind == 1
+                                    ? (UiSurface.dark-mode ? #67e8f9 : #155e75)
+                                    : (UiSurface.dark-mode ? #7dd3fc : #075985);
                             font-size: 10.5px; font-weight: 800;
                             vertical-alignment: center;
                         }
