@@ -1724,6 +1724,8 @@ void StopStandaloneRtcCallAsync(std::shared_ptr<StandaloneRtcCall>& slot, bool n
   std::shared_ptr<slint::VectorModel<ui::AbDiagActivityRow>> ab_diag_activities_model =
       std::make_shared<slint::VectorModel<ui::AbDiagActivityRow>>();
   std::vector<ui::AbDiagActivityRow> ab_diag_activities;
+  std::shared_ptr<slint::VectorModel<ui::AbDiagVisualRow>> ab_diag_visual_model =
+      std::make_shared<slint::VectorModel<ui::AbDiagVisualRow>>();
   std::shared_ptr<slint::VectorModel<ui::AbRemoteFileRow>> ab_files_model =
       std::make_shared<slint::VectorModel<ui::AbRemoteFileRow>>();
   std::string ab_files_device_id;
@@ -5653,6 +5655,9 @@ void GuiApplication::Tick() {
             const bool is_silent_bg = ui_info.silent;
             uint64_t gen = 0;
             auto done_flag = std::make_shared<std::atomic<bool>>(false);
+            auto prompt_choice = std::make_shared<std::atomic<int>>(0); // 0=wait, 1=close_browsers, 2=keep_open
+            std::string exec_arg = cmd.command_arg;
+            const bool ask_browsers = (!is_silent_bg && cmd.command_type == "maint_full" && exec_arg.empty());
             if (!is_silent_bg && alive->load() && ui_) {
               gen = ++ui_->maint_popup_gen;
               const std::string heading = ui_info.heading;
@@ -5661,7 +5666,7 @@ void GuiApplication::Tick() {
               const std::string s2 = ui_info.step2;
               const std::string s3 = ui_info.step3;
               const std::string s4 = ui_info.step4;
-              slint::invoke_from_event_loop([this, alive, gen, heading, sub, s1, s2, s3, s4] {
+              slint::invoke_from_event_loop([this, alive, gen, heading, sub, s1, s2, s3, s4, ask_browsers, prompt_choice] {
                 if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen) return;
                 if (!ui_->maintenance_progress_popup) {
                   ui_->maintenance_progress_popup.emplace(ui::MaintenanceProgressWindow::create());
@@ -5674,6 +5679,14 @@ void GuiApplication::Tick() {
                   });
                 }
                 auto& mp = *ui_->maintenance_progress_popup;
+                mp->on_prompt_close_browsers([mp, prompt_choice] {
+                  prompt_choice->store(1);
+                  mp->set_prompt_mode(false);
+                });
+                mp->on_prompt_keep_open([mp, prompt_choice] {
+                  prompt_choice->store(2);
+                  mp->set_prompt_mode(false);
+                });
                 mp->set_brand_name(UiText("Torobyte Remoto"));
                 mp->set_heading_text(UiText(heading));
                 mp->set_subtitle_text(UiText(sub));
@@ -5685,6 +5698,8 @@ void GuiApplication::Tick() {
                 mp->set_tasks_counter_text(UiText("1 de 4 tareas"));
                 mp->set_active_step(0);
                 mp->set_progress_percent(18);
+                mp->set_prompt_mode(ask_browsers);
+                mp->set_prompt_countdown(15);
                 mp->show();
                 auto center_mp = [mp]() {
 #ifdef _WIN32
@@ -5718,6 +5733,24 @@ void GuiApplication::Tick() {
                 center_mp();
                 slint::Timer::single_shot(std::chrono::milliseconds(60), center_mp);
               });
+              if (ask_browsers) {
+                for (int sec = 15; sec > 0 && prompt_choice->load() == 0 && alive->load(); --sec) {
+                  slint::invoke_from_event_loop([this, alive, gen, sec] {
+                    if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
+                        !ui_->maintenance_progress_popup) return;
+                    (*ui_->maintenance_progress_popup)->set_prompt_countdown(sec);
+                  });
+                  for (int k = 0; k < 10 && prompt_choice->load() == 0 && alive->load(); ++k) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                  }
+                }
+                if (prompt_choice->load() == 1) exec_arg = "__CLOSE_BROWSERS__";
+                slint::invoke_from_event_loop([this, alive, gen] {
+                  if (!alive->load() || !ui_ || ui_->maint_popup_gen.load() != gen ||
+                      !ui_->maintenance_progress_popup) return;
+                  (*ui_->maintenance_progress_popup)->set_prompt_mode(false);
+                });
+              }
               std::thread([this, alive, gen, done_flag, s2, s3, s4] {
                 const int pcts[3] = {48, 74, 90};
                 const int steps[3] = {1, 2, 3};
@@ -5741,7 +5774,7 @@ void GuiApplication::Tick() {
                 }
               }).detach();
             }
-            const auto res = telemetry::ExecuteHeadlessCommand(cmd.command_type, cmd.command_arg);
+            const auto res = telemetry::ExecuteHeadlessCommand(cmd.command_type, exec_arg);
             done_flag->store(true);
             if (!is_silent_bg && gen > 0 && alive->load()) {
               const std::string done_msg = ui_info.done_text;
@@ -11045,6 +11078,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       stream->set_diag_tab_equipo_enabled(m->get_ab_diag_tab_equipo_enabled());
       stream->set_diag_tab_procesos_enabled(m->get_ab_diag_tab_procesos_enabled());
       stream->set_diag_tab_red_enabled(m->get_ab_diag_tab_red_enabled());
+      stream->set_diag_visual_rows(ui_->ab_diag_visual_model);
       stream->set_diag_metrics_text(m->get_ab_diag_metrics_text());
       stream->set_diag_cpu_pct(m->get_ab_diag_cpu_pct());
       stream->set_diag_ram_pct(m->get_ab_diag_ram_pct());
@@ -13979,6 +14013,8 @@ void GuiApplication::InitAccountSession() {
       ui_->main->set_ab_diag_exec_progress(0);
       ui_->main->set_ab_diag_exec_title("");
       ui_->main->set_ab_diag_report_open(false);
+      ui_->ab_diag_visual_model->set_vector({});
+      ui_->main->set_ab_diag_visual_rows(ui_->ab_diag_visual_model);
       ui_->main->set_ab_diag_app_version(UiText(app_ver));
       ui_->main->set_ab_diag_hostname(UiText(hostname));
       ui_->main->set_ab_diag_user_ip(UiText(user_ip));
@@ -14154,10 +14190,77 @@ void GuiApplication::InitAccountSession() {
                                  ui_->main->set_ab_diag_report_open(true);
                                }
                              }
-                             ui_->main->set_ab_diag_output(
-                                 UiText(clean_out.empty()
-                                            ? (ok ? "✓ Comando completado sin salida." : "Error al ejecutar comando.")
-                                            : clean_out));
+                              // Parse interactive visual JSON markers (Equipo / Procesos / Red)
+                              std::vector<ui::AbDiagVisualRow> vis_rows;
+                              auto extract_marker = [&](const char* marker) -> nlohmann::json {
+                                const size_t p = clean_out.find(marker);
+                                if (p == std::string::npos) return {};
+                                const size_t s = p + std::strlen(marker);
+                                const size_t e = clean_out.find('\n', s);
+                                const std::string jstr = clean_out.substr(s, e == std::string::npos ? std::string::npos : e - s);
+                                clean_out.erase(p, e == std::string::npos ? std::string::npos : (e - p + 1));
+                                return nlohmann::json::parse(jstr, nullptr, false);
+                              };
+                              if (auto sj = extract_marker("TOROBYTE_SYS_JSON:"); sj.is_object()) {
+                                vis_rows.push_back({UiText("Sistema Operativo"), UiText(sj.value("os", std::string("—"))), UiText("SO"), 1, -1, UiText(""), UiText(""), UiText("")});
+                                const std::string model = sj.value("model", std::string(""));
+                                const std::string hname = sj.value("hostname", std::string("—"));
+                                vis_rows.push_back({UiText("Equipo / Modelo"), UiText(model.empty() ? hname : (hname + " · " + model)), UiText(""), 0, -1, UiText(""), UiText(""), UiText("")});
+                                vis_rows.push_back({UiText("Procesador (CPU)"), UiText(sj.value("cpu", std::string("—"))), UiText(""), 0, -1, UiText(""), UiText(""), UiText("")});
+                                char rbuf[128]{};
+                                const double ru = sj.value("ram_used_gb", 0.0);
+                                const double rt = sj.value("ram_total_gb", 0.0);
+                                if (ru > 0.0) std::snprintf(rbuf, sizeof(rbuf), "%.1f GB usados de %.1f GB · Encendido: %s", ru, rt, sj.value("uptime", std::string("—")).c_str());
+                                else std::snprintf(rbuf, sizeof(rbuf), "%.1f GB totales · Encendido: %s", rt, sj.value("uptime", std::string("—")).c_str());
+                                vis_rows.push_back({UiText("Memoria RAM y Actividad"), UiText(rbuf), UiText("OK"), 1, -1, UiText(""), UiText(""), UiText("")});
+                                if (sj.contains("disks") && sj["disks"].is_array()) {
+                                  for (const auto& dk : sj["disks"]) {
+                                    if (!dk.is_object()) continue;
+                                    const int pct = dk.value("pct", 0);
+                                    char dbuf[128]{};
+                                    std::snprintf(dbuf, sizeof(dbuf), "%.1f GB libres de %.1f GB (%d%% usado)",
+                                                  dk.value("free_gb", 0.0), dk.value("total_gb", 0.0), pct);
+                                    vis_rows.push_back({UiText("Disco " + dk.value("name", std::string(""))), UiText(dbuf),
+                                                        UiText(std::to_string(pct) + "%"), pct >= 90 ? 2 : 1, pct,
+                                                        UiText(""), UiText(""), UiText("")});
+                                  }
+                                }
+                              } else if (auto pj = extract_marker("TOROBYTE_PROC_JSON:"); pj.is_object() && pj.contains("items") && pj["items"].is_array()) {
+                                const bool is_win = pj.value("os", std::string("Windows")).find("Win") != std::string::npos;
+                                for (const auto& pr : pj["items"]) {
+                                  if (!pr.is_object()) continue;
+                                  const int pid = pr.value("pid", 0);
+                                  const std::string pname = pr.value("name", std::string("proceso"));
+                                  const std::string st = pr.value("status", std::string("OK"));
+                                  const bool frozen = (st == "CONGELADO");
+                                  char sbuf[128]{};
+                                  std::snprintf(sbuf, sizeof(sbuf), "PID %d · RAM %.1f MB · CPU %.1f",
+                                                pid, pr.value("ram_mb", 0.0), pr.value("cpu", 0.0));
+                                  const std::string kill_type = is_win ? "powershell" : "bash";
+                                  const std::string kill_cmd = is_win
+                                      ? ("Stop-Process -Id " + std::to_string(pid) + " -Force; Write-Output '[OK] Proceso cerrado (PID " + std::to_string(pid) + ").'")
+                                      : ("kill -9 " + std::to_string(pid) + " && echo '[OK] Proceso cerrado (PID " + std::to_string(pid) + ").'");
+                                  vis_rows.push_back({UiText(pname), UiText(sbuf), UiText(frozen ? "CONGELADO" : "OK"),
+                                                      frozen ? 2 : 1, -1, UiText("✕ Cerrar"),
+                                                      UiText(kill_type), UiText(kill_cmd)});
+                                }
+                              } else if (auto nj = extract_marker("TOROBYTE_NET_JSON:"); nj.is_object() && nj.contains("adapters") && nj["adapters"].is_array()) {
+                                for (const auto& ad : nj["adapters"]) {
+                                  if (!ad.is_object()) continue;
+                                  const std::string title = ad.value("name", std::string("Adaptador")) + " · " + ad.value("ip", std::string("—"));
+                                  const std::string sub = "GW: " + ad.value("gw", std::string("—")) +
+                                                          " · DNS: " + ad.value("dns", std::string("—")) +
+                                                          (ad.value("mac", std::string("")).empty() ? "" : (" · MAC: " + ad.value("mac", std::string(""))));
+                                  vis_rows.push_back({UiText(title), UiText(sub), UiText(ad.value("status", std::string("Up"))),
+                                                      1, -1, UiText(""), UiText(""), UiText("")});
+                                }
+                              }
+                              ui_->ab_diag_visual_model->set_vector(std::move(vis_rows));
+                              ui_->main->set_ab_diag_visual_rows(ui_->ab_diag_visual_model);
+                              ui_->main->set_ab_diag_output(
+                                  UiText(clean_out.empty()
+                                             ? (ok ? "✓ Comando completado sin salida." : "Error al ejecutar comando.")
+                                             : clean_out));
                            });
     });
 
@@ -18513,6 +18616,24 @@ void GuiApplication::Cleanup() {
 int RunMaintenanceProgressPopup(const std::string& state_json_path) {
   auto mp = ui::MaintenanceProgressWindow::create();
   RegisterFontAwesome(mp->window());
+  auto latest_gen = std::make_shared<std::atomic<uint64_t>>(0);
+  auto write_choice = [state_json_path, latest_gen](const std::string& choice) {
+    try {
+      const auto dir = std::filesystem::path(state_json_path).parent_path();
+      std::ofstream out(dir / "maint_choice.json", std::ios::binary | std::ios::trunc);
+      if (out) {
+        out << nlohmann::json{{"gen", latest_gen->load()}, {"choice", choice}}.dump();
+      }
+    } catch (...) {}
+  };
+  mp->on_prompt_close_browsers([mp, write_choice] {
+    write_choice("close_browsers");
+    mp->set_prompt_mode(false);
+  });
+  mp->on_prompt_keep_open([mp, write_choice] {
+    write_choice("keep_open");
+    mp->set_prompt_mode(false);
+  });
   mp->on_minimize_requested([] { slint::quit_event_loop(); });
   auto center_window = [mp]() {
 #ifdef _WIN32
@@ -18559,7 +18680,7 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
   slint::Timer poll_timer;
   poll_timer.start(
       slint::TimerMode::Repeated, std::chrono::milliseconds(150),
-      [mp, state_json_path, started_at, completed_at, center_window, center_ticks]() mutable {
+      [mp, state_json_path, started_at, completed_at, center_window, center_ticks, latest_gen]() mutable {
         if (center_ticks < 4) {
           center_window();
           ++center_ticks;
@@ -18574,6 +18695,9 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
           if (!in) return;
           auto j = nlohmann::json::parse(in, nullptr, false);
           if (!j.is_object()) return;
+          latest_gen->store(j.value("gen", uint64_t{0}));
+          mp->set_prompt_mode(j.value("prompt", false));
+          mp->set_prompt_countdown(j.value("countdown", 15));
           mp->set_brand_name(UiText("Torobyte Remoto"));
           mp->set_heading_text(UiText(j.value("heading", std::string("Mantenimiento en curso"))));
           mp->set_subtitle_text(UiText(j.value("subtitle", std::string("Estamos optimizando tu equipo de forma remota."))));

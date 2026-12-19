@@ -1319,22 +1319,53 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
 #ifdef _WIN32
   const std::string custom_arg = TrimStr(command_arg);
   if (command_type == "diag_sysinfo") {
-    if (!custom_arg.empty()) {
-      cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
-    } else {
-      cmd = "cmd /C \"systeminfo | findstr /B /C:\"OS\" /C:\"Nombre\" /C:\"System\" /C:\"Memoria\" /C:\"Total\"\" 2>&1";
-    }
+    const std::string ps_sys =
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$os = Get-CimInstance Win32_OperatingSystem\r\n"
+        "$cs = Get-CimInstance Win32_ComputerSystem\r\n"
+        "$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1\r\n"
+        "$up = if ($os -and $os.LastBootUpTime) { (Get-Date) - $os.LastBootUpTime } else { [TimeSpan]::Zero }\r\n"
+        "$upStr = ('{0}d {1}h {2}m' -f [int]$up.TotalDays, $up.Hours, $up.Minutes)\r\n"
+        "$ramTot = if ($os) { [math]::Round($os.TotalVisibleMemorySize / 1MB, 1) } else { 0 }\r\n"
+        "$ramFree = if ($os) { [math]::Round($os.FreePhysicalMemory / 1MB, 1) } else { 0 }\r\n"
+        "$ramUsed = [math]::Max(0, [math]::Round($ramTot - $ramFree, 1))\r\n"
+        "$disks = @(Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Used -ne $null -and ($_.Used + $_.Free) -gt 0 } | ForEach-Object {\r\n"
+        "  $u = [math]::Round($_.Used / 1GB, 1); $f = [math]::Round($_.Free / 1GB, 1); $t = [math]::Round(($_.Used + $_.Free) / 1GB, 1)\r\n"
+        "  @{ name = ($_.Name + ':'); used_gb = $u; free_gb = $f; total_gb = $t; pct = if($t -gt 0){[int][math]::Round(($u/$t)*100)}else{0} }\r\n"
+        "})\r\n"
+        "Write-Output ('Sistema: ' + $os.Caption + ' (' + $os.Version + ')')\r\n"
+        "Write-Output ('Equipo: ' + $env:COMPUTERNAME + ' | Modelo: ' + $cs.Manufacturer + ' ' + $cs.Model)\r\n"
+        "Write-Output ('CPU: ' + $cpu.Name)\r\n"
+        "Write-Output ('RAM: ' + $ramUsed + ' GB / ' + $ramTot + ' GB | Encendido: ' + $upStr)\r\n"
+        "$j = @{ os = [string]$os.Caption; version = [string]$os.Version; hostname = $env:COMPUTERNAME; model = (([string]$cs.Manufacturer + ' ' + [string]$cs.Model).Trim()); cpu = [string]$cpu.Name; ram_used_gb = $ramUsed; ram_total_gb = $ramTot; uptime = $upStr; disks = $disks }\r\n"
+        "Write-Output ('TOROBYTE_SYS_JSON:' + ($j | ConvertTo-Json -Compress -Depth 4))\r\n";
+    return RunWindowsTempPs1(ps_sys);
   } else if (command_type == "diag_net") {
-    if (!custom_arg.empty()) {
-      cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
-    } else {
-      cmd = "cmd /C \"ipconfig /all\" 2>&1";
-    }
+    const std::string ps_net =
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$adapters = @(Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | ForEach-Object {\r\n"
+        "  $ip = ($_.IPv4Address | Select-Object -First 1).IPAddress\r\n"
+        "  $gw = ($_.IPv4DefaultGateway | Select-Object -First 1).NextHop\r\n"
+        "  $dns = (($_.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | Select-Object -First 1).ServerAddresses -join ', ')\r\n"
+        "  $mac = if ($_.NetAdapter) { [string]$_.NetAdapter.MacAddress } else { '' }\r\n"
+        "  $st = if ($_.NetAdapter) { [string]$_.NetAdapter.Status } else { 'Up' }\r\n"
+        "  @{ name = [string]$_.InterfaceAlias; ip = [string]$ip; gw = [string]$gw; dns = [string]$dns; mac = $mac; status = $st }\r\n"
+        "})\r\n"
+        "ipconfig /all | Select-String -Pattern 'adapter|adaptador|IPv4|Gateway|Puerta|DNS|Physical|Física' | ForEach-Object { Write-Output $_.Line }\r\n"
+        "$j = @{ hostname = $env:COMPUTERNAME; adapters = $adapters }\r\n"
+        "Write-Output ('TOROBYTE_NET_JSON:' + ($j | ConvertTo-Json -Compress -Depth 4))\r\n";
+    return RunWindowsTempPs1(ps_net);
   } else if (command_type == "diag_processes") {
-    if (!custom_arg.empty()) {
-      return RunWindowsTempPs1(custom_arg);
-    }
-    cmd = "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name,Id,CPU,@{N='RAM_MB';E={[math]::Round($_.WorkingSet64/1MB,1)}} | Format-Table -AutoSize\" 2>&1";
+    const std::string ps_proc =
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$procs = @(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 18 | ForEach-Object {\r\n"
+        "  $st = if ($_.MainWindowHandle -ne 0 -and -not $_.Responding) { 'CONGELADO' } else { 'OK' }\r\n"
+        "  @{ pid = [int]$_.Id; name = [string]$_.ProcessName; cpu = [math]::Round([double]$_.CPU, 1); ram_mb = [math]::Round($_.WorkingSet64 / 1MB, 1); status = $st }\r\n"
+        "})\r\n"
+        "$procs | ForEach-Object { Write-Output ('PID ' + $_.pid + ' | ' + $_.name + ' | RAM ' + $_.ram_mb + ' MB | CPU ' + $_.cpu + 's | ' + $_.status) }\r\n"
+        "$j = @{ os = 'Windows'; items = $procs }\r\n"
+        "Write-Output ('TOROBYTE_PROC_JSON:' + ($j | ConvertTo-Json -Compress -Depth 4))\r\n";
+    return RunWindowsTempPs1(ps_proc);
   } else if (command_type == "diag_ping") {
     if (custom_arg.find(' ') != std::string::npos) {
       cmd = "cmd /C \"chcp 65001>nul & " + custom_arg + "\" 2>&1";
@@ -1342,12 +1373,19 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
       cmd = "ping -n 4 " + SanitizeHostArg(command_arg) + " 2>&1";
     }
   } else if (command_type == "maint_full") {
-    if (!custom_arg.empty()) {
-      return RunWindowsTempPs1(custom_arg);
-    }
+    const bool close_browsers = (custom_arg == "__CLOSE_BROWSERS__");
+    const std::string close_block = close_browsers
+        ? "Write-Output '[INFO] Cerrando navegadores solicitados por el usuario...'\r\n"
+          "@('chrome','msedge','brave','firefox','opera') | ForEach-Object {\r\n"
+          "  Get-Process -Name $_ -EA SilentlyContinue | ForEach-Object { try { $_.CloseMainWindow() | Out-Null } catch {} }\r\n"
+          "}\r\n"
+          "Start-Sleep -Milliseconds 1800\r\n"
+          "@('chrome','msedge','brave','firefox','opera') | ForEach-Object { Stop-Process -Name $_ -Force -EA SilentlyContinue }\r\n"
+        : "";
     const std::string ps_script =
         "$ErrorActionPreference = 'SilentlyContinue'\r\n"
-        "$ProgressPreference = 'SilentlyContinue'\r\n"
+        "$ProgressPreference = 'SilentlyContinue'\r\n" +
+        close_block +
         "$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\r\n"
         "$drv = Get-PSDrive -Name C\r\n"
         "$before = [double]$drv.Free\r\n"
@@ -1433,7 +1471,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "$rWu = Clean-DirSafe @('C:\\Windows\\SoftwareDistribution\\Download', 'C:\\Windows\\SoftwareDistribution\\DeliveryOptimization', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportQueue', 'C:\\ProgramData\\Microsoft\\Windows\\WER\\ReportArchive') 8\r\n"
         "if ($wuStopped) { Run-Bounded 'sc.exe' 'start wuauserv' 3000 | Out-Null }\r\n"
         "$steps += @{ name = 'Windows Update y reportes WER'; ok = $true; detail = ($rWu.files.ToString() + ' arch. / ' + $rWu.mb + ' MB') }\r\n"
-        "# 4) Browser caches (Chrome/Edge/Brave/Firefox - passwords & sessions untouched)\r\n"
+        "# 4) Browser caches + Windows Explorer Thumbnail/Icon & DirectX Shader caches\r\n"
         "$bDirs = @()\r\n"
         "foreach ($up in $userProfiles) {\r\n"
         "  $bDirs += (Join-Path $up 'AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data')\r\n"
@@ -1441,9 +1479,14 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "  $bDirs += (Join-Path $up 'AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data')\r\n"
         "  $bDirs += (Join-Path $up 'AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Code Cache')\r\n"
         "  $bDirs += (Join-Path $up 'AppData\\Local\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data')\r\n"
+        "  $bDirs += (Join-Path $up 'AppData\\Local\\D3DSCache')\r\n"
         "  $ffBase = Join-Path $up 'AppData\\Local\\Mozilla\\Firefox\\Profiles'\r\n"
         "  if (Test-Path $ffBase) {\r\n"
         "    Get-ChildItem $ffBase -Directory -EA SilentlyContinue | ForEach-Object { $bDirs += (Join-Path $_.FullName 'cache2') }\r\n"
+        "  }\r\n"
+        "  $expDir = Join-Path $up 'AppData\\Local\\Microsoft\\Windows\\Explorer'\r\n"
+        "  if (Test-Path $expDir) {\r\n"
+        "    Get-ChildItem $expDir -Filter 'thumbcache_*.db' -EA SilentlyContinue | ForEach-Object { try { Remove-Item $_.FullName -Force -EA Stop } catch {} }\r\n"
         "  }\r\n"
         "}\r\n"
         "$rBrowser = Clean-DirSafe $bDirs 10\r\n"
@@ -1513,20 +1556,52 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
 #elif defined(__APPLE__)
   const std::string custom_arg = TrimStr(command_arg);
   if (command_type == "diag_sysinfo") {
-    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
-    cmd = "sw_vers && uname -a && uptime && df -h / 2>&1";
+    const std::string mac_sys =
+        "OS_NAME=\"macOS $(sw_vers -productVersion 2>/dev/null)\"\n"
+        "HOST=$(scutil --get ComputerName 2>/dev/null || hostname)\n"
+        "MODEL=$(sysctl -n hw.model 2>/dev/null || echo 'Mac')\n"
+        "CPU=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)\n"
+        "RAM_BYTES=$(sysctl -n hw.memsize 2>/dev/null || echo 0)\n"
+        "RAM_TOT=$(awk -v b=\"$RAM_BYTES\" 'BEGIN{printf \"%.1f\", b/1073741824}')\n"
+        "UP=$(uptime | sed 's/^.*up *//; s/, *[0-9]* user.*//')\n"
+        "DF_LINE=$(df -k / | awk 'NR==2{print $2,$3,$4}')\n"
+        "TOT_K=$(echo $DF_LINE | awk '{print $1}'); USED_K=$(echo $DF_LINE | awk '{print $2}'); FREE_K=$(echo $DF_LINE | awk '{print $3}')\n"
+        "TOT_G=$(awk -v k=\"$TOT_K\" 'BEGIN{printf \"%.1f\", k/1048576}')\n"
+        "USED_G=$(awk -v k=\"$USED_K\" 'BEGIN{printf \"%.1f\", k/1048576}')\n"
+        "FREE_G=$(awk -v k=\"$FREE_K\" 'BEGIN{printf \"%.1f\", k/1048576}')\n"
+        "PCT=$(awk -v u=\"$USED_K\" -v t=\"$TOT_K\" 'BEGIN{if(t>0) printf \"%d\", (u*100)/t; else print 0}')\n"
+        "echo \"Sistema: $OS_NAME | Equipo: $HOST ($MODEL)\"\n"
+        "echo \"CPU: $CPU | RAM: ${RAM_TOT} GB | Encendido: $UP\"\n"
+        "echo \"Disco /: ${USED_G} GB usados / ${TOT_G} GB total (${FREE_G} GB libres)\"\n"
+        "printf 'TOROBYTE_SYS_JSON:{\"os\":\"%s\",\"hostname\":\"%s\",\"model\":\"%s\",\"cpu\":\"%s\",\"ram_used_gb\":0,\"ram_total_gb\":%s,\"uptime\":\"%s\",\"disks\":[{\"name\":\"Macintosh HD (/)\",\"used_gb\":%s,\"free_gb\":%s,\"total_gb\":%s,\"pct\":%s}]}\\n' \"$OS_NAME\" \"$HOST\" \"$MODEL\" \"$CPU\" \"$RAM_TOT\" \"$UP\" \"$USED_G\" \"$FREE_G\" \"$TOT_G\" \"$PCT\"\n";
+    return RunPosixTempScript(mac_sys);
   } else if (command_type == "diag_net") {
-    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
-    cmd = "ifconfig | grep -E '^[a-z]|inet ' 2>&1";
+    const std::string mac_net =
+        "HOST=$(hostname)\n"
+        "GW=$(route -n get default 2>/dev/null | awk '/gateway:/{print $2}' | head -n1)\n"
+        "DNS=$(scutil --dns 2>/dev/null | awk '/nameserver\\[0\\]/{print $3}' | head -n2 | paste -sd ',' -)\n"
+        "ifconfig | grep -E '^[a-z]|inet '\n"
+        "ADAPTERS=$(ifconfig | awk -v gw=\"$GW\" -v dns=\"$DNS\" '/^[a-z0-9]+:/{sub(/:$/,\"\",$1); cur=$1; mac=\"\"} /ether /{mac=$2} /inet / && $2!=\"127.0.0.1\"{if(n++) printf \",\"; printf \"{\\\"name\\\":\\\"%s\\\",\\\"ip\\\":\\\"%s\\\",\\\"gw\\\":\\\"%s\\\",\\\"dns\\\":\\\"%s\\\",\\\"mac\\\":\\\"%s\\\",\\\"status\\\":\\\"Up\\\"}\", cur,$2,gw,dns,mac}')\n"
+        "printf 'TOROBYTE_NET_JSON:{\"hostname\":\"%s\",\"adapters\":[%s]}\\n' \"$HOST\" \"$ADAPTERS\"\n";
+    return RunPosixTempScript(mac_net);
   } else if (command_type == "diag_processes") {
-    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
-    cmd = "ps -Ao pid,pcpu,pmem,comm -r | head -n 16 2>&1";
+    const std::string mac_proc =
+        "ps -Ao pid,pcpu,rss,stat,comm -r | head -n 19\n"
+        "ITEMS=$(ps -Ao pid,pcpu,rss,stat,comm -r | awk 'NR>1 && NR<=19 {name=$5; sub(/^.*\\//,\"\",name); gsub(/\"/,\"\",name); st=($4 ~ /[TU]/)?\"CONGELADO\":\"OK\"; if(n++) printf \",\"; printf \"{\\\"pid\\\":%d,\\\"name\\\":\\\"%s\\\",\\\"cpu\\\":%.1f,\\\"ram_mb\\\":%.1f,\\\"status\\\":\\\"%s\\\"}\", $1,name,$2+0,$3/1024.0,st}')\n"
+        "printf 'TOROBYTE_PROC_JSON:{\"os\":\"macOS\",\"items\":[%s]}\\n' \"$ITEMS\"\n";
+    return RunPosixTempScript(mac_proc);
   } else if (command_type == "diag_ping") {
     if (custom_arg.find(' ') != std::string::npos) return RunPosixTempScript(custom_arg);
     cmd = "ping -c 4 " + SanitizeHostArg(command_arg) + " 2>&1";
   } else if (command_type == "maint_full") {
-    if (!custom_arg.empty()) return RunPosixTempScript(custom_arg);
+    const bool close_browsers = (custom_arg == "__CLOSE_BROWSERS__");
+    const std::string close_mac = close_browsers
+        ? "echo '[INFO] Cerrando navegadores solicitados por el usuario...'\n"
+          "for app in 'Google Chrome' 'Safari' 'Microsoft Edge' 'Brave Browser' 'Firefox'; do osascript -e \"tell application \\\"$app\\\" to quit\" 2>/dev/null || true; done\n"
+          "sleep 2\n"
+        : "";
     const std::string mac_script =
+        close_mac +
         "echo '=== MANTENCION PROFUNDA Y ACELERACION TOROBYTE (macOS) ==='\n"
         "BEFORE=$(df -k / | awk 'NR==2{print $4}')\n"
         "SNAP_DETAIL='Verificado'\n"
@@ -1535,7 +1610,7 @@ CommandExecResult ExecuteHeadlessCommand(const std::string& command_type,
         "fi\n"
         "find \"$HOME/Library/Caches\" -mindepth 1 -maxdepth 2 -mtime +1 -exec rm -rf {} + 2>/dev/null || true\n"
         "find \"$HOME/Library/Logs\" -type f -mtime +3 -delete 2>/dev/null || true\n"
-        "rm -rf \"$HOME/Library/Caches/Google/Chrome/Default/Cache\" \"$HOME/Library/Caches/Google/Chrome/Default/Code Cache\" \"$HOME/Library/Caches/Microsoft Edge/Default/Cache\" \"$HOME/Library/Caches/com.apple.Safari/Cache.db\" 2>/dev/null || true\n"
+        "rm -rf \"$HOME/Library/Logs/DiagnosticReports\"/* \"$HOME/Library/Caches/Google/Chrome/Default/Cache\" \"$HOME/Library/Caches/Google/Chrome/Default/Code Cache\" \"$HOME/Library/Caches/Microsoft Edge/Default/Cache\" \"$HOME/Library/Caches/BraveSoftware/Brave-Browser/Default/Cache\" \"$HOME/Library/Caches/Firefox/Profiles\"/*/cache2 \"$HOME/Library/Caches/com.apple.Safari/Cache.db\" 2>/dev/null || true\n"
         "qlmanage -r cache >/dev/null 2>&1 || true\n"
         "dscacheutil -flushcache 2>/dev/null || true\n"
         "AFTER=$(df -k / | awk 'NR==2{print $4}')\n"

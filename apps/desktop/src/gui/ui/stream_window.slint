@@ -7,7 +7,7 @@ import { SettingsSelect } from "settings_controls.slint";
 import { RemoteCursor, AdjustedPointer } from "remote_cursor.slint";
 import { DetailPopup, DetailPopupRow, EndpointPopup } from "detail_popup.slint";
 import { FontAwesomeIcons, IconButton, PrimaryButton, SecondaryButton, DialogSurface, ImGuiFontStyle, ControlStyle, ButtonStyle, ScrollingText, HoverTooltip, ToggleSwitch } from "common.slint";
-import { AbScriptRow, AbDiagActivityRow } from "address_book.slint";
+import { AbScriptRow, AbDiagActivityRow, AbDiagVisualRow } from "address_book.slint";
 import { DiagnosticsCenterOverlay } from "diagnostics_overlay.slint";
 
 export struct FileTransferEntry {
@@ -927,6 +927,7 @@ export component StreamWindow inherits Window {
     in property <bool> diag-tab-equipo-enabled: true;
     in property <bool> diag-tab-procesos-enabled: true;
     in property <bool> diag-tab-red-enabled: true;
+    in property <[AbDiagVisualRow]> diag-visual-rows: [];
     in property <string> diag-metrics-text: "";
     in property <int> diag-cpu-pct: 0;
     in property <int> diag-ram-pct: 0;
@@ -2937,6 +2938,7 @@ export component StreamWindow inherits Window {
                 diag-tab-equipo-enabled: root.diag-tab-equipo-enabled;
                 diag-tab-procesos-enabled: root.diag-tab-procesos-enabled;
                 diag-tab-red-enabled: root.diag-tab-red-enabled;
+                diag-visual-rows: root.diag-visual-rows;
                 diag-metrics-text: root.diag-metrics-text;
                 diag-cpu-pct: root.diag-cpu-pct;
                 diag-ram-pct: root.diag-ram-pct;

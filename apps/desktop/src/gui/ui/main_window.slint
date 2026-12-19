@@ -1,6 +1,6 @@
 import { Slider } from "std-widgets.slint";
 import { LinuxTitlebar, LinuxTitlebarStyle } from "linux_titlebar.slint";
-import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbDiagActivityRow, AbRemoteFileRow } from "address_book.slint";
+import { AddressBookPanel, AddressBookFolder, AddressBookDevice, AddressBookShare, AddressBookTechnician, AbScriptRow, AbDiagActivityRow, AbRemoteFileRow, AbDiagVisualRow } from "address_book.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { TrustedDevicesDialog, TrustedDeviceEntry, TrustStrings } from "trusted_devices.slint";
 import { ControllerEntry, ServerPanel, ServerStrings } from "server_window.slint";
@@ -545,6 +545,7 @@ export component MainWindow inherits Window {
     in property <bool> ab-diag-tab-equipo-enabled: true;
     in property <bool> ab-diag-tab-procesos-enabled: true;
     in property <bool> ab-diag-tab-red-enabled: true;
+    in property <[AbDiagVisualRow]> ab-diag-visual-rows: [];
     in property <string> ab-diag-metrics-text: "";
     in property <int> ab-diag-cpu-pct: 0;
     in property <int> ab-diag-ram-pct: 0;
@@ -2248,6 +2249,7 @@ export component MainWindow inherits Window {
             diag-tab-equipo-enabled: root.ab-diag-tab-equipo-enabled;
             diag-tab-procesos-enabled: root.ab-diag-tab-procesos-enabled;
             diag-tab-red-enabled: root.ab-diag-tab-red-enabled;
+            diag-visual-rows: root.ab-diag-visual-rows;
             diag-metrics-text: root.ab-diag-metrics-text;
             diag-cpu-pct: root.ab-diag-cpu-pct;
             diag-ram-pct: root.ab-diag-ram-pct;

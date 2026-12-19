@@ -795,21 +795,31 @@ void GuiApplication::TickLocalHost() {
             const std::string s3 = ui_info.step3;
             const std::string s4 = ui_info.step4;
             const std::string done_msg = ui_info.done_text;
+            std::string exec_arg = cmd.command_arg;
             if (!is_silent_bg) {
-              write_maint_state({{"active", true}, {"gen", gen}, {"heading", heading},
+              const bool ask_browsers = (cmd.command_type == "maint_full" && exec_arg.empty());
+              std::filesystem::path state_dir;
+              {
+                wchar_t pd[MAX_PATH]{};
+                state_dir = (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
+                                ? (std::filesystem::path(pd) / L"TorobyteRemoto")
+                                : std::filesystem::path(L"C:\\ProgramData\\TorobyteRemoto");
+              }
+              const auto choice_file = state_dir / L"maint_choice.json";
+              {
+                std::error_code ec;
+                std::filesystem::remove(choice_file, ec);
+              }
+              write_maint_state({{"active", true}, {"prompt", ask_browsers}, {"countdown", 15},
+                                 {"gen", gen}, {"heading", heading},
                                  {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
                                  {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
                                  {"ts", static_cast<int64_t>(std::time(nullptr))}});
               try {
                 wchar_t self_exe[MAX_PATH]{};
-                wchar_t pd[MAX_PATH]{};
                 if (GetModuleFileNameW(nullptr, self_exe, MAX_PATH) > 0) {
-                  std::filesystem::path dir =
-                      (GetEnvironmentVariableW(L"ProgramData", pd, MAX_PATH) > 0)
-                          ? (std::filesystem::path(pd) / L"TorobyteRemoto")
-                          : std::filesystem::path(L"C:\\ProgramData\\TorobyteRemoto");
                   std::wstring cmdline = L"\"" + std::wstring(self_exe) + L"\" --maint-popup \"" +
-                                         (dir / L"maint_ui_state.json").wstring() + L"\"";
+                                         (state_dir / L"maint_ui_state.json").wstring() + L"\"";
                   STARTUPINFOW si{};
                   si.cb = sizeof(si);
                   wchar_t desk[] = L"winsta0\\default";
@@ -822,6 +832,36 @@ void GuiApplication::TickLocalHost() {
                   }
                 }
               } catch (...) {}
+              if (ask_browsers) {
+                for (int sec = 15; sec > 0; --sec) {
+                  write_maint_state({{"active", true}, {"prompt", true}, {"countdown", sec},
+                                     {"gen", gen}, {"heading", heading},
+                                     {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
+                                     {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
+                                     {"ts", static_cast<int64_t>(std::time(nullptr))}});
+                  bool decided = false;
+                  for (int step10 = 0; step10 < 10; ++step10) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    std::ifstream cin_f(choice_file, std::ios::binary);
+                    if (cin_f) {
+                      auto cj = nlohmann::json::parse(cin_f, nullptr, false);
+                      if (cj.is_object() && cj.value("gen", uint64_t{0}) == gen) {
+                        if (cj.value("choice", std::string("")) == "close_browsers") {
+                          exec_arg = "__CLOSE_BROWSERS__";
+                        }
+                        decided = true;
+                        break;
+                      }
+                    }
+                  }
+                  if (decided) break;
+                }
+                write_maint_state({{"active", true}, {"prompt", false}, {"countdown", 0},
+                                   {"gen", gen}, {"heading", heading},
+                                   {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
+                                   {"task", s1}, {"counter", "1 de 4 tareas"}, {"step", 0}, {"pct", 18},
+                                   {"ts", static_cast<int64_t>(std::time(nullptr))}});
+              }
               std::thread([write_maint_state, done_flag, gen, heading, sub, s1, s2, s3, s4] {
                 const int pcts[3] = {48, 74, 90};
                 const int steps[3] = {1, 2, 3};
@@ -832,7 +872,7 @@ void GuiApplication::TickLocalHost() {
                     std::this_thread::sleep_for(std::chrono::milliseconds(150));
                   }
                   if (done_flag->load()) return;
-                  write_maint_state({{"active", true}, {"gen", gen}, {"heading", heading},
+                  write_maint_state({{"active", true}, {"prompt", false}, {"gen", gen}, {"heading", heading},
                                      {"subtitle", sub}, {"s1", s1}, {"s2", s2}, {"s3", s3}, {"s4", s4},
                                      {"task", lbls[i]}, {"counter", ctrs[i]}, {"step", steps[i]}, {"pct", pcts[i]},
                                      {"ts", static_cast<int64_t>(std::time(nullptr))}});
@@ -840,7 +880,7 @@ void GuiApplication::TickLocalHost() {
               }).detach();
             }
             const auto res = telemetry::ExecuteHeadlessCommand(
-                cmd.command_type, cmd.command_arg);
+                cmd.command_type, exec_arg);
             done_flag->store(true);
             if (!is_silent_bg) {
               write_maint_state({{"active", false}, {"completed", true}, {"gen", gen}, {"heading", heading},

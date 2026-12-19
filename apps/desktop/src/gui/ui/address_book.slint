@@ -30,6 +30,17 @@ export global AbTheme {
     out property <color> err-text: UiSurface.dark-mode ? #fca5a5 : #b91c1c;
 }
 
+export struct AbDiagVisualRow {
+    title: string,
+    subtitle: string,
+    badge: string,
+    badge-kind: int, // 0=neutral, 1=ok, 2=warn/frozen
+    pct: int,        // -1 = no bar, 0..100 = usage bar
+    action-label: string,
+    action-cmd-type: string,
+    action-cmd-arg: string,
+}
+
 export struct AddressBookFolder {
     id: int,
     parent-id: int,
@@ -301,6 +312,8 @@ export component AddressBookPanel inherits Rectangle {
     in property <bool> diag-tab-equipo-enabled: true;
     in property <bool> diag-tab-procesos-enabled: true;
     in property <bool> diag-tab-red-enabled: true;
+    in property <[AbDiagVisualRow]> diag-visual-rows: [];
+    in-out property <bool> diag-show-raw: false;
     in property <string> diag-metrics-text: "";
     in property <int> diag-cpu-pct: 0;
     in property <int> diag-ram-pct: 0;
@@ -2863,6 +2876,11 @@ export component AddressBookPanel inherits Rectangle {
                                                 font-size: 11px; font-weight: 800; color: #f8fafc;
                                                 vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                             }
+                                            if root.diag-visual-rows.length > 0: AbButton {
+                                                width: 72px; height: 20px; font-size: 8.5px;
+                                                text: root.diag-show-raw ? "✦ Visual" : ">_ Consola";
+                                                clicked => { root.diag-show-raw = !root.diag-show-raw; }
+                                            }
                                             Rectangle {
                                                 width: 78px; height: 18px; border-radius: 9px;
                                                 background: root.diag-exec-status == 2 ? #10b98126 : (root.diag-exec-status == 3 ? #ef444426 : #0ea5e926);
@@ -2919,8 +2937,71 @@ export component AddressBookPanel inherits Rectangle {
                                     ScrollView {
                                         vertical-stretch: 1;
                                         VerticalLayout {
-                                            padding: 3px; spacing: 4px;
-                                            Text {
+                                            padding: 3px; spacing: 5px;
+                                            if root.diag-visual-rows.length > 0 && !root.diag-show-raw: VerticalLayout {
+                                                spacing: 5px;
+                                                for vr in root.diag-visual-rows: Rectangle {
+                                                    border-radius: 7px;
+                                                    background: #0f1c30;
+                                                    border-width: 1px;
+                                                    border-color: vr.badge-kind == 2 ? #ef444466 : #1f3354;
+                                                    VerticalLayout {
+                                                        padding: 7px; spacing: 4px;
+                                                        HorizontalLayout {
+                                                            spacing: 6px;
+                                                            VerticalLayout {
+                                                                horizontal-stretch: 1; spacing: 1px;
+                                                                Text { text: vr.title; font-size: 11px; font-weight: 800; color: #f8fafc; overflow: elide; }
+                                                                if vr.subtitle != "": Text { text: vr.subtitle; font-size: 9.5px; color: #94a3b8; overflow: elide; }
+                                                            }
+                                                            if vr.badge != "": Rectangle {
+                                                                height: 18px; width: 64px; y: (parent.height - self.height) / 2;
+                                                                border-radius: 9px;
+                                                                background: vr.badge-kind == 2 ? #ef444428 : (vr.badge-kind == 1 ? #10b98128 : #38bdf822);
+                                                                Text {
+                                                                    text: vr.badge; font-size: 8.5px; font-weight: 800;
+                                                                    color: vr.badge-kind == 2 ? #f87171 : (vr.badge-kind == 1 ? #34d399 : #7dd3fc);
+                                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                                }
+                                                            }
+                                                            if vr.action-label != "": Rectangle {
+                                                                height: 20px; width: 66px; y: (parent.height - self.height) / 2;
+                                                                border-radius: 6px;
+                                                                background: vr-act-ta.has-hover ? #ef4444 : #ef444426;
+                                                                border-width: 1px; border-color: #ef444477;
+                                                                Text {
+                                                                    text: vr.action-label; font-size: 8.5px; font-weight: 800;
+                                                                    color: vr-act-ta.has-hover ? white : #fca5a5;
+                                                                    horizontal-alignment: center; vertical-alignment: center;
+                                                                }
+                                                                vr-act-ta := TouchArea {
+                                                                    mouse-cursor: pointer;
+                                                                    clicked => {
+                                                                        root.diag-confirm-title = vr.action-label + ": " + vr.title;
+                                                                        root.diag-confirm-desc = "Se ejecutará esta acción sobre " + vr.title + " (" + vr.subtitle + ").";
+                                                                        root.diag-confirm-engine = vr.action-cmd-type;
+                                                                        root.diag-confirm-cmd-type = vr.action-cmd-type;
+                                                                        root.diag-confirm-cmd-arg = vr.action-cmd-arg;
+                                                                        root.diag-confirm-accent = #ef4444;
+                                                                        root.diag-confirm-icon = 6;
+                                                                        root.diag-confirm-warn = true;
+                                                                        root.diag-confirm-open = true;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        if vr.pct >= 0: Rectangle {
+                                                            height: 5px; border-radius: 2.5px; background: #1e293b;
+                                                            Rectangle {
+                                                                x: 0; y: 0; height: parent.height; border-radius: 2.5px;
+                                                                width: parent.width * max(0.03, min(1.0, vr.pct / 100.0));
+                                                                background: vr.pct >= 90 ? #ef4444 : (vr.pct >= 75 ? #f59e0b : #38bdf8);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if root.diag-visual-rows.length == 0 || root.diag-show-raw: Text {
                                                 text: root.diag-output != "" ? root.diag-output : "Selecciona un comando a la izquierda para ver su salida técnica aquí en tiempo real.";
                                                 font-size: 10.5px;
                                                 color: root.diag-exec-status == 2 ? #86efac : (root.diag-exec-status == 3 ? #fca5a5 : #cbd5e1);
