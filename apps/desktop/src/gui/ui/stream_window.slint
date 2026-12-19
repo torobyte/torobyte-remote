@@ -924,6 +924,9 @@ export component StreamWindow inherits Window {
     // Full Diagnostics Center Overlay state (identical to main window Diagnostics Center)
     in property <string> diag-device-id: "";
     in property <string> diag-device-name: "";
+    in property <bool> diag-tab-equipo-enabled: true;
+    in property <bool> diag-tab-procesos-enabled: true;
+    in property <bool> diag-tab-red-enabled: true;
     in property <string> diag-metrics-text: "";
     in property <int> diag-cpu-pct: 0;
     in property <int> diag-ram-pct: 0;
@@ -1839,49 +1842,36 @@ export component StreamWindow inherits Window {
                     clicked => { root.close-control-menus(); root.toggle-fullscreen(); }
                 }
 
-                // Connection mode badge pill: LAN Directa (2) vs P2P Directo (1) vs Relé Nube (0)
+                // Compact referential icon badge: Ethernet (LAN Directa) vs Cloud (P2P / Nube)
                 if root.session-duration-text != "": Rectangle {
                     y: (parent.height - self.height) / 2;
-                    width: (root.is-lan-connection || root.connection-route-kind == 2) ? 98px
-                        : root.connection-route-kind == 1 ? 96px : 88px;
+                    width: 30px;
                     height: 26px;
                     horizontal-stretch: 0;
                     border-radius: 13px;
                     background: (root.is-lan-connection || root.connection-route-kind == 2)
-                        ? (UiSurface.dark-mode ? #10b98126 : #d1fae5)
+                        ? (UiSurface.dark-mode ? #10b98128 : #d1fae5)
                         : root.connection-route-kind == 1
-                            ? (UiSurface.dark-mode ? #06b6d426 : #cffafe)
-                            : (UiSurface.dark-mode ? #0284c726 : #e0f2fe);
+                            ? (UiSurface.dark-mode ? #06b6d428 : #cffafe)
+                            : (UiSurface.dark-mode ? #0284c728 : #e0f2fe);
                     border-width: 1px;
                     border-color: (root.is-lan-connection || root.connection-route-kind == 2)
-                        ? (UiSurface.dark-mode ? #10b98188 : #05966988)
+                        ? (UiSurface.dark-mode ? #10b98199 : #05966999)
                         : root.connection-route-kind == 1
-                            ? (UiSurface.dark-mode ? #22d3ee88 : #0891b288)
-                            : (UiSurface.dark-mode ? #38bdf877 : #0284c777);
-                    HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px; spacing: 4px; alignment: center;
-                        Text {
-                            text: (root.is-lan-connection || root.connection-route-kind == 2) ? FontAwesomeIcons.bolt
-                                : root.connection-route-kind == 1 ? "\u{f0c1}" : "\u{f0ac}";
-                            font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 9.5px;
-                            color: (root.is-lan-connection || root.connection-route-kind == 2)
-                                ? (UiSurface.dark-mode ? #34d399 : #047857)
-                                : root.connection-route-kind == 1
-                                    ? (UiSurface.dark-mode ? #22d3ee : #0e7490)
-                                    : (UiSurface.dark-mode ? #38bdf8 : #0369a1);
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: (root.is-lan-connection || root.connection-route-kind == 2) ? "LAN Directa"
-                                : root.connection-route-kind == 1 ? "P2P Directo" : "Relé Nube";
-                            color: (root.is-lan-connection || root.connection-route-kind == 2)
-                                ? (UiSurface.dark-mode ? #6ee7b7 : #065f46)
-                                : root.connection-route-kind == 1
-                                    ? (UiSurface.dark-mode ? #67e8f9 : #155e75)
-                                    : (UiSurface.dark-mode ? #7dd3fc : #075985);
-                            font-size: 10.5px; font-weight: 800;
-                            vertical-alignment: center;
-                        }
+                            ? (UiSurface.dark-mode ? #22d3ee99 : #0891b299)
+                            : (UiSurface.dark-mode ? #38bdf888 : #0284c788);
+                    Text {
+                        text: (root.is-lan-connection || root.connection-route-kind == 2)
+                            ? "\u{f796}" // FontAwesome ethernet RJ45
+                            : "\u{f0c2}"; // FontAwesome cloud
+                        font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                        color: (root.is-lan-connection || root.connection-route-kind == 2)
+                            ? (UiSurface.dark-mode ? #34d399 : #047857)
+                            : root.connection-route-kind == 1
+                                ? (UiSurface.dark-mode ? #22d3ee : #0e7490)
+                                : (UiSurface.dark-mode ? #38bdf8 : #0369a1);
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
                 }
 
@@ -2944,6 +2934,9 @@ export component StreamWindow inherits Window {
                 diag-translucent <=> root.diag-translucent;
                 diag-device-id: root.diag-device-id;
                 diag-device-name: root.diag-device-name;
+                diag-tab-equipo-enabled: root.diag-tab-equipo-enabled;
+                diag-tab-procesos-enabled: root.diag-tab-procesos-enabled;
+                diag-tab-red-enabled: root.diag-tab-red-enabled;
                 diag-metrics-text: root.diag-metrics-text;
                 diag-cpu-pct: root.diag-cpu-pct;
                 diag-ram-pct: root.diag-ram-pct;

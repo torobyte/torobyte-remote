@@ -1647,7 +1647,10 @@ ClientCommandUiInfo DescribeCommandForClientUi(const std::string& command_type,
   const std::string arg_low = ToLowerAscii(command_arg);
 
   if (ct.rfind("files_", 0) == 0 || ct.rfind("fs_", 0) == 0 ||
-      ct == "wol" || ct == "wake_on_lan" || ct == "open_call") {
+      ct == "wol" || ct == "wake_on_lan" || ct == "open_call" ||
+      ct == "diag_sysinfo" || ct == "diag_sys" ||
+      ct == "diag_processes" || ct == "diag_top" ||
+      ct == "diag_net") {
     info.silent = true;
     return info;
   }

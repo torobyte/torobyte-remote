@@ -542,6 +542,9 @@ export component MainWindow inherits Window {
     in-out property <bool> ab-diag-modal-open: false;
     in property <string> ab-diag-device-id: "";
     in property <string> ab-diag-device-name: "";
+    in property <bool> ab-diag-tab-equipo-enabled: true;
+    in property <bool> ab-diag-tab-procesos-enabled: true;
+    in property <bool> ab-diag-tab-red-enabled: true;
     in property <string> ab-diag-metrics-text: "";
     in property <int> ab-diag-cpu-pct: 0;
     in property <int> ab-diag-ram-pct: 0;
@@ -2242,6 +2245,9 @@ export component MainWindow inherits Window {
             diag-modal-open <=> root.ab-diag-modal-open;
             diag-device-id: root.ab-diag-device-id;
             diag-device-name: root.ab-diag-device-name;
+            diag-tab-equipo-enabled: root.ab-diag-tab-equipo-enabled;
+            diag-tab-procesos-enabled: root.ab-diag-tab-procesos-enabled;
+            diag-tab-red-enabled: root.ab-diag-tab-red-enabled;
             diag-metrics-text: root.ab-diag-metrics-text;
             diag-cpu-pct: root.ab-diag-cpu-pct;
             diag-ram-pct: root.ab-diag-ram-pct;

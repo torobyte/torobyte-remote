@@ -10,6 +10,9 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
     in-out property <bool> diag-modal-open: false;
     in property <string> diag-device-id: "";
     in property <string> diag-device-name: "";
+    in property <bool> diag-tab-equipo-enabled: true;
+    in property <bool> diag-tab-procesos-enabled: true;
+    in property <bool> diag-tab-red-enabled: true;
     in property <string> diag-metrics-text: "";
     in property <int> diag-cpu-pct: 0;
     in property <int> diag-ram-pct: 0;
@@ -127,38 +130,55 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                         padding-left: 10px; padding-right: 8px; padding-top: 6px; padding-bottom: 6px;
                         spacing: 8px;
 
-                        // Device Icon + Name + ID + En linea
+                        // Official OS Icon + Prominent Device Name + High-Contrast Metadata
                         HorizontalLayout {
-                            spacing: 8px;
-                            horizontal-stretch: 1.15;
+                            spacing: 10px;
+                            horizontal-stretch: 1.2;
                             Rectangle {
-                                width: 38px; height: 38px; y: (parent.height - self.height) / 2;
-                                border-radius: 9px;
-                                background: AbTheme.canvas-alt;
-                                border-width: 1px; border-color: AbTheme.border-subtle;
-                                Text {
-                                    text: FontAwesomeIcons.display;
+                                width: 42px; height: 42px; y: (parent.height - self.height) / 2;
+                                border-radius: 11px;
+                                background: root.diag-os-kind == 2 ? #8b5cf61e
+                                    : root.diag-os-kind == 3 ? #f59e0b1e : #0ea5e91e;
+                                border-width: 1px;
+                                border-color: root.diag-os-kind == 2 ? #8b5cf655
+                                    : root.diag-os-kind == 3 ? #f59e0b55 : #0ea5e955;
+                                if root.diag-os-kind == 2: Path {
+                                    width: 22px; height: 22px;
+                                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                    viewbox-width: 24; viewbox-height: 24;
+                                    fill: UiSurface.dark-mode ? #c4b5fd : #6d28d9;
+                                    commands: "M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3z";
+                                }
+                                if root.diag-os-kind == 1: Path {
+                                    width: 20px; height: 20px;
+                                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                    viewbox-width: 24; viewbox-height: 24;
+                                    fill: UiSurface.dark-mode ? #38bdf8 : #0284c7;
+                                    commands: "M3 5.55 L10.35 4.5 L10.35 11.6 L3 11.6 Z M11.25 4.37 L21 3 L21 11.6 L11.25 11.6 Z M3 12.45 L10.35 12.45 L10.35 19.5 L3 18.45 Z M11.25 12.45 L21 12.45 L21 21 L11.25 19.62 Z";
+                                }
+                                if root.diag-os-kind == 3: Text {
+                                    text: "\u{f120}";
                                     font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 16px;
-                                    color: #0ea5e9;
+                                    color: #f59e0b;
                                     horizontal-alignment: center; vertical-alignment: center;
                                 }
                             }
                             VerticalLayout {
-                                horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                horizontal-stretch: 1; alignment: center; spacing: 2px;
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: 7px;
                                     Text {
                                         text: root.diag-device-name != "" ? root.diag-device-name : root.diag-hostname;
-                                        font-size: 12.5px; font-weight: 800; color: AbTheme.text-primary;
+                                        font-size: 15px; font-weight: 800; color: AbTheme.text-primary;
                                         vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
                                     }
                                     Rectangle {
-                                        width: 54px; height: 15px; y: (parent.height - self.height) / 2;
-                                        border-radius: 7.5px;
-                                        background: #10b98124; border-width: 1px; border-color: #10b98166;
+                                        width: 58px; height: 17px; y: (parent.height - self.height) / 2;
+                                        border-radius: 8.5px;
+                                        background: #10b98126; border-width: 1px; border-color: #10b98177;
                                         Text {
                                             text: "● En línea";
-                                            font-size: 8px; font-weight: 800; color: #10b981;
+                                            font-size: 8.5px; font-weight: 800; color: #10b981;
                                             horizontal-alignment: center; vertical-alignment: center;
                                         }
                                     }
@@ -167,11 +187,11 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                                     text: "ID " + root.diag-device-id
                                         + (root.diag-hostname != "" && root.diag-hostname != "—" && root.diag-hostname != root.diag-device-name ? " · " + root.diag-hostname : "")
                                         + " · " + root.diag-os-name;
-                                    font-size: 9.5px; color: AbTheme.text-muted; overflow: elide;
+                                    font-size: 10.5px; font-weight: 600; color: UiSurface.dark-mode ? #cbd5e1 : #334155; overflow: elide;
                                 }
                                 Text {
                                     text: (root.diag-user-ip != "" ? root.diag-user-ip : "") + (root.diag-app-version != "" ? " · v" + root.diag-app-version : "");
-                                    font-size: 9px; color: AbTheme.text-muted; overflow: elide;
+                                    font-size: 9.5px; font-weight: 500; color: AbTheme.text-muted; overflow: elide;
                                 }
                             }
                         }
@@ -634,34 +654,55 @@ export component DiagnosticsCenterOverlay inherits Rectangle {
                                     primary: root.diag-active-tab == 0; text: "Consola";
                                     clicked => { root.diag-active-tab = 0; }
                                 }
-                                AbButton {
+                                if root.diag-tab-equipo-enabled: AbButton {
                                     horizontal-stretch: 1; height: 25px; font-size: 9.5px;
                                     primary: root.diag-active-tab == 1; text: "Equipo";
                                     enabled: !root.diag-busy;
                                     clicked => {
                                         root.diag-active-tab = 1;
-                                        root.diag-exec-title = "Información del equipo";
-                                        root.run-diag-command(root.diag-device-id, "diag_sysinfo", "");
+                                        root.diag-confirm-title = "Información del equipo";
+                                        root.diag-confirm-desc = "Consulta edición del sistema, hardware y memoria en segundo plano (sin ventana en el cliente).";
+                                        root.diag-confirm-engine = "Informativo";
+                                        root.diag-confirm-cmd-type = "diag_sysinfo";
+                                        root.diag-confirm-cmd-arg = "";
+                                        root.diag-confirm-accent = #3b82f6;
+                                        root.diag-confirm-icon = 5;
+                                        root.diag-confirm-warn = false;
+                                        root.diag-confirm-open = true;
                                     }
                                 }
-                                AbButton {
+                                if root.diag-tab-procesos-enabled: AbButton {
                                     horizontal-stretch: 1; height: 25px; font-size: 9.5px;
                                     primary: root.diag-active-tab == 2; text: "Procesos";
                                     enabled: !root.diag-busy;
                                     clicked => {
                                         root.diag-active-tab = 2;
-                                        root.diag-exec-title = "Top procesos (CPU / RAM)";
-                                        root.run-diag-command(root.diag-device-id, "diag_processes", "");
+                                        root.diag-confirm-title = "Top procesos (CPU / RAM)";
+                                        root.diag-confirm-desc = "Lista los procesos con mayor consumo de CPU y memoria en segundo plano (sin ventana en el cliente).";
+                                        root.diag-confirm-engine = "Informativo";
+                                        root.diag-confirm-cmd-type = "diag_processes";
+                                        root.diag-confirm-cmd-arg = "";
+                                        root.diag-confirm-accent = #ec4899;
+                                        root.diag-confirm-icon = 4;
+                                        root.diag-confirm-warn = false;
+                                        root.diag-confirm-open = true;
                                     }
                                 }
-                                AbButton {
+                                if root.diag-tab-red-enabled: AbButton {
                                     horizontal-stretch: 1; height: 25px; font-size: 9.5px;
                                     primary: root.diag-active-tab == 3; text: "Red";
                                     enabled: !root.diag-busy;
                                     clicked => {
                                         root.diag-active-tab = 3;
-                                        root.diag-exec-title = "Diagnóstico Red / IPs";
-                                        root.run-diag-command(root.diag-device-id, "diag_net", "");
+                                        root.diag-confirm-title = "Diagnóstico Red / IPs";
+                                        root.diag-confirm-desc = "Consulta interfaces de red, direcciones IP y DNS en segundo plano (sin ventana en el cliente).";
+                                        root.diag-confirm-engine = "Informativo";
+                                        root.diag-confirm-cmd-type = "diag_net";
+                                        root.diag-confirm-cmd-arg = "";
+                                        root.diag-confirm-accent = #0284c7;
+                                        root.diag-confirm-icon = 2;
+                                        root.diag-confirm-warn = false;
+                                        root.diag-confirm-open = true;
                                     }
                                 }
                                 AbButton {

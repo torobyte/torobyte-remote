@@ -11042,6 +11042,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       auto& m = ui_->main;
       stream->set_diag_device_id(m->get_ab_diag_device_id());
       stream->set_diag_device_name(m->get_ab_diag_device_name());
+      stream->set_diag_tab_equipo_enabled(m->get_ab_diag_tab_equipo_enabled());
+      stream->set_diag_tab_procesos_enabled(m->get_ab_diag_tab_procesos_enabled());
+      stream->set_diag_tab_red_enabled(m->get_ab_diag_tab_red_enabled());
       stream->set_diag_metrics_text(m->get_ab_diag_metrics_text());
       stream->set_diag_cpu_pct(m->get_ab_diag_cpu_pct());
       stream->set_diag_ram_pct(m->get_ab_diag_ram_pct());
@@ -11120,7 +11123,12 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+      if (ui_ && ui_->main->window().is_visible() && !ui_->main->window().is_minimized()) {
+        ui_->main->window().set_minimized(true);
+      }
+    }
   }
   const bool visible = view.Visible();
   const bool became_visible = visible && !view.was_visible;
@@ -14005,6 +14013,7 @@ void GuiApplication::InitAccountSession() {
           const std::string want_os = (diag_os_kind == 2) ? "macos" : (diag_os_kind == 3 ? "linux" : "windows");
           std::vector<ui::AbScriptRow> rows;
           if (!scripts.empty()) {
+            bool eq_en = false, pr_en = false, rd_en = false;
             // Use the technician's cloud-synced Diagnostics Center catalog!
             for (const auto& s : scripts) {
               if (!s.enabled) continue;
@@ -14015,6 +14024,9 @@ void GuiApplication::InitAccountSession() {
               std::string ct = s.command_type;
               std::transform(ct.begin(), ct.end(), ct.begin(),
                              [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+              if (ct == "diag_sysinfo" || ct == "diag_sys") eq_en = true;
+              if (ct == "diag_processes" || ct == "diag_top") pr_en = true;
+              if (ct == "diag_net") rd_en = true;
               if (os_t == "all") {
                 if (diag_os_kind != 1 && ct == "powershell") continue;
                 if (diag_os_kind == 1 && ct == "bash") continue;
@@ -14026,7 +14038,13 @@ void GuiApplication::InitAccountSession() {
                               UiText(s.command_type), UiText(s.command_text),
                               parse_hex_color(s.color_hex), s.icon_kind, s.warn_confirm});
             }
+            ui_->main->set_ab_diag_tab_equipo_enabled(eq_en);
+            ui_->main->set_ab_diag_tab_procesos_enabled(pr_en);
+            ui_->main->set_ab_diag_tab_red_enabled(rd_en);
           } else {
+            ui_->main->set_ab_diag_tab_equipo_enabled(true);
+            ui_->main->set_ab_diag_tab_procesos_enabled(true);
+            ui_->main->set_ab_diag_tab_red_enabled(true);
             rows = build_native_diag_rows(diag_os_kind);
           }
           ui_->ab_all_diag_rows = std::move(rows);
@@ -15903,6 +15921,9 @@ void GuiApplication::ShowStreamWindow(const std::shared_ptr<RemoteSession>& sess
     auto& window = view->window->window();
     window.set_minimized(false);
     view->window->show();
+    if (ui_ && ui_->main->window().is_visible() && !ui_->main->window().is_minimized()) {
+      ui_->main->window().set_minimized(true);
+    }
 #if defined(__APPLE__)
     MacActivateWindow(window.appkit_view());
 #elif defined(_WIN32)
