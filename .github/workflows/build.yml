@@ -394,6 +394,9 @@ jobs:
       - name: Initialize submodules
         run: git submodule update --init --recursive
 
+      - name: Apply Torobyte MiniRTC video quality tuning
+        run: python3 scripts/patch_minirtc_quality.py
+
       - name: Patch minirtc for macOS 10.15+ compatibility
         shell: bash
         run: |
@@ -616,6 +619,9 @@ jobs:
 
       - name: Initialize submodules
         run: git submodule update --init --recursive
+
+      - name: Apply Torobyte MiniRTC video quality tuning
+        run: python scripts/patch_minirtc_quality.py
 
       - name: Ensure minimum Xmake version
         uses: ./.github/actions/ensure-xmake
