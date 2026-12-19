@@ -94,6 +94,11 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       local_host_->Reconnect();
     }
   }
+  if (!local_gui_ready_ && stream == file_feedback_label_) {
+    // Allow unattended host's outgoing Remote Print jobs to receive transfer ACKs
+    // when no user-session GUI is attached.
+    return false;
+  }
   return user_stream || user_control;
 }
 

@@ -5608,9 +5608,7 @@ void GuiApplication::Tick() {
   HandlePasswordChangeResult();
   HandlePersonalPasswordChangeResult();
   HandleCredentialRecovery();
-  if (!managed_host_frontend_) {
-    PollRemotePrintSpool();
-  }
+  PollRemotePrintSpool();
   SyncHostWallpaperState();
   SyncHostInputBlockState();
   // Handle headless remote update request queued from Portal Técnico

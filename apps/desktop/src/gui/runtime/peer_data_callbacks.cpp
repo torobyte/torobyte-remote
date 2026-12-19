@@ -152,10 +152,18 @@ void PeerEventHandler::OnReceiveDataBuffer(
     if (!trusted) return;
   }
   // The service-owned host runs as SYSTEM. Do not expose filesystem or
-  // clipboard operations in that security context.
+  // clipboard operations in that security context. Allow file_feedback_label_
+  // only when no user-session GUI is attached so outgoing Remote Print jobs
+  // can receive transfer ACKs.
+#ifdef _WIN32
+  const bool block_feedback =
+      source_id == runtime->file_feedback_label_ && runtime->local_gui_ready_.load();
+#else
+  const bool block_feedback = source_id == runtime->file_feedback_label_;
+#endif
   if (runtime->unattended_host_ &&
       (source_id == runtime->file_label_ ||
-       source_id == runtime->file_feedback_label_ ||
+       block_feedback ||
        source_id == runtime->clipboard_label_ ||
        source_id == kClipboardFilesStream ||
        source_id == web_clipboard::kStream))

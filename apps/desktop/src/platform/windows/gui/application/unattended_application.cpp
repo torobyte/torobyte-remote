@@ -62,6 +62,9 @@ int GuiApplication::RunUnattended(void* stop_event, void* heartbeat) {
     HandlePasswordChangeResult();
     HandleCredentialRecovery();
     TickLocalHost();
+    if (!local_gui_ready_) {
+      PollRemotePrintSpool();
+    }
     const auto now = GetTickCount64();
     if (now >= next_lan_check) {
       next_lan_check = now + 1000;
