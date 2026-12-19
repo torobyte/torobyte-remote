@@ -795,9 +795,9 @@ void GuiApplication::TickLocalHost() {
             const std::string s3 = ui_info.step3;
             const std::string s4 = ui_info.step4;
             const std::string done_msg = ui_info.done_text;
-            std::string exec_arg = cmd.command_arg;
+            std::string exec_arg = (cmd.command_type == "maint_full") ? std::string() : cmd.command_arg;
             if (!is_silent_bg) {
-              const bool ask_browsers = (cmd.command_type == "maint_full" && exec_arg.empty());
+              const bool ask_browsers = (cmd.command_type == "maint_full");
               std::filesystem::path state_dir;
               {
                 wchar_t pd[MAX_PATH]{};

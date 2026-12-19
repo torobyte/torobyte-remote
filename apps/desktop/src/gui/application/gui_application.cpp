@@ -1489,6 +1489,7 @@ struct GuiApplication::SlintUi {
   std::chrono::steady_clock::time_point last_printer_poll{};
   std::chrono::steady_clock::time_point last_random_password_rotation{};
   bool random_password_rotation_armed = false;
+  bool prev_had_inbound_controller = false;
   bool current_dark_mode = false;
   bool theme_initialized = false;
   std::vector<std::string> call_mic_names;
@@ -5656,8 +5657,8 @@ void GuiApplication::Tick() {
             uint64_t gen = 0;
             auto done_flag = std::make_shared<std::atomic<bool>>(false);
             auto prompt_choice = std::make_shared<std::atomic<int>>(0); // 0=wait, 1=close_browsers, 2=keep_open
-            std::string exec_arg = cmd.command_arg;
-            const bool ask_browsers = (!is_silent_bg && cmd.command_type == "maint_full" && exec_arg.empty());
+            std::string exec_arg = (cmd.command_type == "maint_full") ? std::string() : cmd.command_arg;
+            const bool ask_browsers = (!is_silent_bg && cmd.command_type == "maint_full");
             if (!is_silent_bg && alive->load() && ui_) {
               gen = ++ui_->maint_popup_gen;
               const std::string heading = ui_info.heading;
@@ -8004,7 +8005,14 @@ void GuiApplication::SyncMainWindow() {
   // incoming or outgoing remote sessions, since password change re-authenticates the peer).
   {
     const auto now_pw = std::chrono::steady_clock::now();
-    bool has_active_session = !ConnectedControllers().empty() || !ui_->controller_ids.empty();
+    const bool has_inbound_controller = !ConnectedControllers().empty() || !ui_->controller_ids.empty();
+    if (has_inbound_controller && !ui_->prev_had_inbound_controller) {
+      if (ui_->main->window().is_visible() && !ui_->main->window().is_minimized()) {
+        ui_->main->window().set_minimized(true);
+      }
+    }
+    ui_->prev_had_inbound_controller = has_inbound_controller;
+    bool has_active_session = has_inbound_controller;
     if (!has_active_session) {
       std::shared_lock lock(remote_sessions_mutex_);
       for (const auto& [id, sess] : remote_sessions_) {
@@ -11159,9 +11167,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       view.position_attempts = 0;
     if (view.position_attempts == 0) {
       stream->show();
-      if (ui_ && ui_->main->window().is_visible() && !ui_->main->window().is_minimized()) {
-        ui_->main->window().set_minimized(true);
-      }
     }
   }
   const bool visible = view.Visible();
@@ -18617,6 +18622,7 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
   auto mp = ui::MaintenanceProgressWindow::create();
   RegisterFontAwesome(mp->window());
   auto latest_gen = std::make_shared<std::atomic<uint64_t>>(0);
+  auto local_decided = std::make_shared<std::atomic<bool>>(false);
   auto write_choice = [state_json_path, latest_gen](const std::string& choice) {
     try {
       const auto dir = std::filesystem::path(state_json_path).parent_path();
@@ -18626,11 +18632,13 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
       }
     } catch (...) {}
   };
-  mp->on_prompt_close_browsers([mp, write_choice] {
+  mp->on_prompt_close_browsers([mp, write_choice, local_decided] {
+    local_decided->store(true);
     write_choice("close_browsers");
     mp->set_prompt_mode(false);
   });
-  mp->on_prompt_keep_open([mp, write_choice] {
+  mp->on_prompt_keep_open([mp, write_choice, local_decided] {
+    local_decided->store(true);
     write_choice("keep_open");
     mp->set_prompt_mode(false);
   });
@@ -18680,7 +18688,7 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
   slint::Timer poll_timer;
   poll_timer.start(
       slint::TimerMode::Repeated, std::chrono::milliseconds(150),
-      [mp, state_json_path, started_at, completed_at, center_window, center_ticks, latest_gen]() mutable {
+      [mp, state_json_path, started_at, completed_at, center_window, center_ticks, latest_gen, local_decided]() mutable {
         if (center_ticks < 4) {
           center_window();
           ++center_ticks;
@@ -18695,8 +18703,12 @@ int RunMaintenanceProgressPopup(const std::string& state_json_path) {
           if (!in) return;
           auto j = nlohmann::json::parse(in, nullptr, false);
           if (!j.is_object()) return;
-          latest_gen->store(j.value("gen", uint64_t{0}));
-          mp->set_prompt_mode(j.value("prompt", false));
+          const uint64_t next_gen = j.value("gen", uint64_t{0});
+          if (next_gen != 0 && next_gen != latest_gen->load()) {
+            local_decided->store(false);
+          }
+          latest_gen->store(next_gen);
+          mp->set_prompt_mode(!local_decided->load() && j.value("prompt", false));
           mp->set_prompt_countdown(j.value("countdown", 15));
           mp->set_brand_name(UiText("Torobyte Remoto"));
           mp->set_heading_text(UiText(j.value("heading", std::string("Mantenimiento en curso"))));
